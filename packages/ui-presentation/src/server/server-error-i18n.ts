@@ -333,6 +333,91 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'HTTP 429 Too Many Requests: ກົດເອີ້ນພະນັກງານຖີ່ເກີນໄປ ກະລຸນາລໍຖ້າຈັກໜ່ອຍ',
     'HTTP 429 Too Many Requests: Too many staff call requests. Please wait a moment',
   ],
+  [
+    'HTTP 409 บิลพักเต็มจำนวนสูงสุด 100 บิลต่อสาขา กรุณาชำระเงินหรือยกเลิกบิลเก่าก่อน',
+    'HTTP 409 ບິນພັກເຕັມຈຳນວນສູງສຸດ 100 ບິນຕໍ່ສາຂາ ກະລຸນາຊຳລະເງິນ ຫຼື ຍົກເລີກບິນເກົ່າກ່ອນ',
+    'HTTP 409 Held bills limit reached (max 100 per outlet). Please settle or void an existing bill first',
+  ],
+  [
+    'HTTP 400 จำนวนดวงสติกเกอร์ต้องเป็นตัวเลขตั้งแต่ 1 ขึ้นไป',
+    'HTTP 400 ຈຳນວນດວງສະຕິກເກີຕ້ອງເປັນຕົວເລກຕັ້ງແຕ່ 1 ຂຶ້ນໄປ',
+    'HTTP 400 Label copies must be a finite number of at least 1',
+  ],
+  [
+    'จำกัดจำนวนสติกเกอร์รวมต่อครั้งสำหรับเครื่องพิมพ์ใบเสร็จ ESC/POS ไม่เกิน 500 ดวง',
+    'ຈຳກັດຈຳນວນສະຕິກເກີລວມຕໍ່ຄັ້ງສຳລັບເຄື່ອງພິມໃບບິນ ESC/POS ບໍ່ເກີນ 500 ດວງ',
+    'ESC/POS receipt printer label batch is limited to 500 labels per job',
+  ],
+  [
+    'HTTP 400 จำกัดจำนวนสติกเกอร์รวมต่อครั้งสำหรับเครื่องพิมพ์ใบเสร็จ ESC/POS ไม่เกิน 500 ดวง',
+    'HTTP 400 ຈຳກັດຈຳນວນສະຕິກເກີລວມຕໍ່ຄັ້ງສຳລັບເຄື່ອງພິມໃບບິນ ESC/POS ບໍ່ເກີນ 500 ດວງ',
+    'HTTP 400 ESC/POS receipt printer label batch is limited to 500 labels per job',
+  ],
+  [
+    'ไม่ทราบธนาคาร',
+    'ບໍ່ຮູ້ຈັກທະນາຄານ',
+    'Unknown Bank',
+  ],
+  [
+    'ธนาคารกรุงเทพ (BBL)',
+    'ທະນາຄານກຸງເທບ (BBL)',
+    'Bangkok Bank (BBL)',
+  ],
+  [
+    'ธนาคารกสิกรไทย (KBANK)',
+    'ທະນາຄານກະສິກອນໄທ (KBANK)',
+    'Kasikornbank (KBANK)',
+  ],
+  [
+    'ธนาคารกรุงไทย (KTB)',
+    'ທະນາຄານກຸງໄທ (KTB)',
+    'Krungthai Bank (KTB)',
+  ],
+  [
+    'ธนาคารทหารไทยธนชาต (ttb)',
+    'ທະນາຄານທະຫານໄທທະນະຊາດ (ttb)',
+    'TMBThanachart Bank (ttb)',
+  ],
+  [
+    'ธนาคารไทยพาณิชย์ (SCB)',
+    'ທະນາຄານໄທພານິດ (SCB)',
+    'Siam Commercial Bank (SCB)',
+  ],
+  [
+    'ธนาคารกรุงศรีอยุธยา (BAY)',
+    'ທະນາຄານກຸງສີອະຍຸດທະຍາ (BAY)',
+    'Bank of Ayudhya (BAY)',
+  ],
+  [
+    'ธนาคารออมสิน (GSB)',
+    'ທະນາຄານອອມສິນ (GSB)',
+    'Government Savings Bank (GSB)',
+  ],
+  [
+    'รูปแบบ QR ไม่ใช่สลิปโอนเงินมาตรฐานธนาคารแห่งประเทศไทย (Invalid BOT Slip Mini-QR)',
+    'ຮູບແບບ QR ບໍ່ແມ່ນສະລິບໂອນເງິນມາດຕະຖານທະນາຄານແຫ່ງປະເທດໄທ (Invalid BOT Slip Mini-QR)',
+    'QR payload is not a valid Bank of Thailand slip (Invalid BOT Slip Mini-QR)',
+  ],
+  [
+    'ความยาว TLV หรือรหัสอ้างอิงธุรกรรม (TransRef) ใน Mini-QR ไม่สมบูรณ์',
+    'ຄວາມຍາວ TLV ຫຼື ລະຫັດອ້າງອີງທຸລະກຳ (TransRef) ໃນ Mini-QR ບໍ່ສົມບູນ',
+    'Incomplete TLV length or transaction reference (TransRef) in BOT Mini-QR',
+  ],
+  [
+    'โปรดตรวจสอบยอดเงินบนสลิป/แจ้งเตือนเงินเข้าให้ตรงกับยอดสุทธิขนาดใหญ่ด้านบน (ป้องกันสลิปโอน 1 บาทตัดต่อตัวเลข)',
+    'ກະລຸນາກວດສອບຍອດເງິນໃນສະລິບ/ແຈ້ງເຕືອນເງິນເຂົ້າໃຫ້ກົງກັບຍອດສຸດທິດ້ານເທິງ (ປ້ອງກັນສະລິບໂອນປອມແປງຕົວເລກ)',
+    'Verify that the slip or bank alert amount matches the large net total above (anti-1-baht forged slip protection)',
+  ],
+  [
+    'กรุณากรอกหรือสแกนเลขที่อ้างอิงสลิปโอนเงิน (อย่างน้อย 4 ตัวอักษร)',
+    'ກະລຸນາປ້ອນ ຫຼື ສະແກນເລກອ້າງອີງສະລິບໂອນເງິນ (ຢ່າງໜ້ອຍ 4 ຕົວອັກສອນ)',
+    'Please enter or scan the bank transfer slip reference (at least 4 characters)',
+  ],
+  [
+    'โปรดตรวจสอบยอดเงินกีบในแอปธนาคาร/เสียงแจ้งเตือน OnePay ให้ตรงกับยอดสุทธิขนาดใหญ่ด้านบนก่อนกดยืนยัน',
+    'ກະລຸນາກວດສອບຍອດເງິນກີບໃນແອັບທະນາຄານ/ສຽງແຈ້ງເຕືອນ OnePay ໃຫ້ກົງກັບຍອດສຸດທິດ້ານເທິງກ່ອນກົດຢືນຢັນ',
+    'Verify the LAK amount in your banking app or OnePay voice alert matches the large net total above before confirming',
+  ],
 ];
 
 const EXACT_MAP = new Map<string, readonly [string, string]>(
@@ -557,6 +642,26 @@ const PATTERN_RULES: ReadonlyArray<PatternRule> = [
         loc,
         `HTTP 409 ອໍເດີ ${m[1]} ຖືກດຳເນີນການໄປແລ້ວ (ສະຖານະ: ${m[2]})`,
         `HTTP 409 Order ${m[1]} has already been processed (status: ${m[2]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^รหัสธนาคาร ([A-Za-z0-9_]+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `ລະຫັດທະນາຄານ ${m[1]}`,
+        `Bank Code ${m[1]}`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 409 Variant (.+) is inactive or deleted$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 409 ສິນຄ້າ (${m[1]}) ຖືກພັກຂາຍ ຫຼື ຖືກລຶບແລ້ວ`,
+        orig,
         orig
       ),
   },

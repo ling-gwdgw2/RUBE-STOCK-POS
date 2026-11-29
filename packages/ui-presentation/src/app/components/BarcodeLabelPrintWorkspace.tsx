@@ -64,6 +64,31 @@ export interface BarcodeQueueEntry {
   overridePriceFormatted?: string | undefined;
 }
 
+export function getBarcodeQueueEntryKey(
+  entry: Pick<
+    BarcodeQueueEntry,
+    'variantId' | 'overrideBarcode' | 'overrideSubLabel' | 'overridePriceFormatted'
+  >
+): string {
+  return `${entry.variantId}::${entry.overrideBarcode ?? ''}::${entry.overrideSubLabel ?? ''}::${entry.overridePriceFormatted ?? ''}`;
+}
+
+export function upsertBarcodeQueueEntry(
+  prev: ReadonlyArray<BarcodeQueueEntry>,
+  entry: BarcodeQueueEntry
+): BarcodeQueueEntry[] {
+  const entryKey = getBarcodeQueueEntryKey(entry);
+  const exists = prev.find((q) => getBarcodeQueueEntryKey(q) === entryKey);
+  if (exists) {
+    return prev.map((q) =>
+      getBarcodeQueueEntryKey(q) === entryKey
+        ? { ...entry, copies: Math.min(500, q.copies + entry.copies) }
+        : q
+    );
+  }
+  return [...prev, entry];
+}
+
 interface BarcodeLabelPrintWorkspaceProps {
   outletId: string;
   bootstrap: BootstrapPayload;
@@ -84,6 +109,126 @@ function getDefaultPresetForTargetMode(
   }
   return '50x30mm';
 }
+
+export function filterBarcodePresetsForTargetMode(
+  mode: BarcodeLabelTargetMode
+): ReadonlyArray<(typeof BARCODE_LABEL_SIZE_PRESETS)[number]> {
+  return BARCODE_LABEL_SIZE_PRESETS.filter((p) => {
+    if (mode === 'A4_SHEET') return p.kind === 'A4_SHEET';
+    if (mode === 'ESCPOS_RECEIPT_PRINTER') return p.kind === 'RECEIPT_STRIP';
+    if (mode === 'THERMAL_LABEL_DIALOG') {
+      return p.kind === 'THERMAL_LABEL' || p.kind === 'RECEIPT_STRIP';
+    }
+    return p.kind === 'THERMAL_LABEL';
+  });
+}
+
+const BarcodeHardwareTargetFields: React.FC<{
+  uidPrefix: string;
+  config: BarcodeLabelPrinterConfigDto;
+  setConfig: React.Dispatch<React.SetStateAction<BarcodeLabelPrinterConfigDto>>;
+  winPrinters: ReadonlyArray<{ name: string; portName: string; isDefault: boolean }>;
+}> = ({ uidPrefix, config, setConfig, winPrinters }) => {
+  const { pick } = useI18n();
+  return (
+    <>
+      {(config.mode === 'TSPL_RAW_USB' || config.mode === 'ZPL_RAW_USB') && (
+        <div>
+          <label htmlFor={`${uidPrefix}-winprn`} className="block text-ink-muted mb-1">
+            {pick('เลือกเครื่องพิมพ์บาร์โค้ด USB ใน Windows', 'ເລືອກເຄື່ອງພິມບາໂຄດ USB ໃນ Windows', 'Select Windows USB Label Printer')}
+          </label>
+          {winPrinters.length > 0 ? (
+            <select
+              id={`${uidPrefix}-winprn`}
+              value={config.windowsPrinterName}
+              onChange={(e) =>
+                setConfig((prev) => ({ ...prev, windowsPrinterName: e.target.value }))
+              }
+              className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
+            >
+              <option value="">{pick('-- เลือกเครื่องพิมพ์ USB --', '-- ເລືອກເຄື່ອງພິມ USB --', '-- Select USB Printer --')}</option>
+              {winPrinters.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name} ({p.portName})
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id={`${uidPrefix}-winprn`}
+              type="text"
+              placeholder={pick('เช่น Xprinter XP-365B', 'ເຊັ່ນ Xprinter XP-365B', 'e.g. Xprinter XP-365B')}
+              value={config.windowsPrinterName}
+              onChange={(e) =>
+                setConfig((prev) => ({ ...prev, windowsPrinterName: e.target.value }))
+              }
+              className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusControl}`}
+            />
+          )}
+        </div>
+      )}
+
+      {(config.mode === 'TSPL_LAN_9100' || config.mode === 'ZPL_LAN_9100') && (
+        <>
+          <div>
+            <label htmlFor={`${uidPrefix}-host`} className="block text-ink-muted mb-1">
+              {pick('IP เครื่องพิมพ์บาร์โค้ด LAN', 'IP ເຄື່ອງພິມບາໂຄດ LAN', 'LAN Label Printer IP')}
+            </label>
+            <input
+              id={`${uidPrefix}-host`}
+              type="text"
+              value={config.tcpHost}
+              onChange={(e) =>
+                setConfig((prev) => ({ ...prev, tcpHost: e.target.value }))
+              }
+              className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${uidPrefix}-port`} className="block text-ink-muted mb-1">
+              {pick('พอร์ต TCP', 'ພອດ TCP', 'TCP Port')}
+            </label>
+            <input
+              id={`${uidPrefix}-port`}
+              type="number"
+              value={config.tcpPort}
+              onChange={(e) =>
+                setConfig((prev) => ({
+                  ...prev,
+                  tcpPort: Math.max(1, Math.min(65535, Number(e.target.value) || 9100)),
+                }))
+              }
+              className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+            />
+          </div>
+        </>
+      )}
+
+      {(config.mode === 'TSPL_RAW_USB' || config.mode === 'TSPL_LAN_9100') && (
+        <div>
+          <label htmlFor={`${uidPrefix}-gap`} className="block text-ink-muted mb-1">
+            {pick('ระยะช่องว่างระหว่างสติกเกอร์ (Gap มม.)', 'ໄລຍະຊ່ອງວ່າງລະຫວ່າງສະຕິກເກີ (Gap ມມ.)', 'Label Gap Spacing (mm)')}
+          </label>
+          <input
+            id={`${uidPrefix}-gap`}
+            type="number"
+            min={0}
+            max={15}
+            value={config.gapMm}
+            onChange={(e) => {
+              const parsed = Number(e.target.value);
+              setConfig((prev) => ({
+                ...prev,
+                gapMm: Math.max(0, Math.min(15, Number.isFinite(parsed) ? Math.trunc(parsed) : 0)),
+              }));
+            }}
+            className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+          />
+        </div>
+      )}
+    </>
+  );
+};
 
 function resolveEffectiveScaleConfig(
   variant: CatalogVariantDetailDto,
@@ -520,7 +665,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
     Array<{ name: string; portName: string; isDefault: boolean }>
   >([]);
   const [busy, setBusy] = useState<boolean>(false);
-  const [selectedPreviewVariantId, setSelectedPreviewVariantId] = useState<string>('');
+  const [selectedPreviewEntryKey, setSelectedPreviewEntryKey] = useState<string>('');
 
   useEffect(() => {
     const synced = normalizeBarcodeLabelConfig(bootstrap.barcodeLabelConfig);
@@ -565,8 +710,10 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
     );
   }, [bootstrap.catalogDetailed, bootstrap.profile, catalogFilter, showAllProfiles]);
 
-  const resolvedPrintItems = useMemo<BarcodeLabelPrintItemDto[]>(() => {
-    const list: BarcodeLabelPrintItemDto[] = [];
+  const resolvedQueueItems = useMemo<
+    Array<{ key: string; entry: BarcodeQueueEntry; item: BarcodeLabelPrintItemDto }>
+  >(() => {
+    const list: Array<{ key: string; entry: BarcodeQueueEntry; item: BarcodeLabelPrintItemDto }> = [];
     for (const entry of queueEntries) {
       const v = variantById.get(entry.variantId);
       if (!v) continue;
@@ -574,81 +721,71 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
       const priceFormatted =
         entry.overridePriceFormatted ?? (v.priceSatang > 0 ? money(v.priceSatang) : '');
       list.push({
-        variantId: v.id,
-        itemName: v.itemName,
-        variantName: v.variantName,
-        sku: v.sku,
-        barcodeValue,
-        unitName: v.unitName,
-        priceSatang: v.priceSatang,
-        priceFormatted,
-        copies: Math.max(1, Math.min(500, Math.trunc(entry.copies))),
-        ...(entry.overrideSubLabel ? { customSubLabel: entry.overrideSubLabel } : {}),
+        key: getBarcodeQueueEntryKey(entry),
+        entry,
+        item: {
+          variantId: v.id,
+          itemName: v.itemName,
+          variantName: v.variantName,
+          sku: v.sku,
+          barcodeValue,
+          unitName: v.unitName,
+          priceSatang: v.priceSatang,
+          priceFormatted,
+          copies: Math.max(1, Math.min(500, Math.trunc(entry.copies))),
+          ...(entry.overrideSubLabel ? { customSubLabel: entry.overrideSubLabel } : {}),
+        },
       });
     }
     return list;
   }, [money, queueEntries, variantById]);
 
+  const resolvedPrintItems = useMemo<BarcodeLabelPrintItemDto[]>(
+    () => resolvedQueueItems.map((pair) => pair.item),
+    [resolvedQueueItems]
+  );
+
   const activePreset = getBarcodeLabelSizePreset(presetId);
   const totalLabelsCount = resolvedPrintItems.reduce((sum, it) => sum + it.copies, 0);
 
   const previewItem: BarcodeLabelPrintItemDto | null = useMemo(() => {
-    if (selectedPreviewVariantId) {
-      const fromQueue = resolvedPrintItems.find(
-        (it) => it.variantId === selectedPreviewVariantId
+    const buildSinglePreview = (v: CatalogVariantDetailDto): BarcodeLabelPrintItemDto => ({
+      variantId: v.id,
+      itemName: v.itemName,
+      variantName: v.variantName,
+      sku: v.sku,
+      barcodeValue: (v.barcode?.trim() || v.sku).trim(),
+      unitName: v.unitName,
+      priceSatang: v.priceSatang,
+      priceFormatted: v.priceSatang > 0 ? money(v.priceSatang) : '',
+      copies: 1,
+    });
+    if (selectedPreviewEntryKey) {
+      const fromQueue = resolvedQueueItems.find(
+        (pair) => pair.key === selectedPreviewEntryKey
       );
-      if (fromQueue) return fromQueue;
-      const v = variantById.get(selectedPreviewVariantId);
-      if (v) {
-        return {
-          variantId: v.id,
-          itemName: v.itemName,
-          variantName: v.variantName,
-          sku: v.sku,
-          barcodeValue: (v.barcode?.trim() || v.sku).trim(),
-          unitName: v.unitName,
-          priceSatang: v.priceSatang,
-          priceFormatted: v.priceSatang > 0 ? money(v.priceSatang) : '',
-          copies: 1,
-        };
-      }
+      if (fromQueue) return fromQueue.item;
+      const baseVariantId = selectedPreviewEntryKey.split('::')[0] ?? selectedPreviewEntryKey;
+      const v = variantById.get(baseVariantId);
+      if (v) return buildSinglePreview(v);
     }
     if (resolvedPrintItems[0]) return resolvedPrintItems[0];
     const firstCatalog = scopedCatalog[0] ?? bootstrap.catalogDetailed[0];
     if (!firstCatalog) return null;
-    return {
-      variantId: firstCatalog.id,
-      itemName: firstCatalog.itemName,
-      variantName: firstCatalog.variantName,
-      sku: firstCatalog.sku,
-      barcodeValue: (firstCatalog.barcode?.trim() || firstCatalog.sku).trim(),
-      unitName: firstCatalog.unitName,
-      priceSatang: firstCatalog.priceSatang,
-      priceFormatted: firstCatalog.priceSatang > 0 ? money(firstCatalog.priceSatang) : '',
-      copies: 1,
-    };
+    return buildSinglePreview(firstCatalog);
   }, [
     bootstrap.catalogDetailed,
     money,
     resolvedPrintItems,
+    resolvedQueueItems,
     scopedCatalog,
-    selectedPreviewVariantId,
+    selectedPreviewEntryKey,
     variantById,
   ]);
 
   const addOrIncrementQueue = (variant: CatalogVariantDetailDto, copies = 1) => {
-    setSelectedPreviewVariantId(variant.id);
-    setQueueEntries((prev) => {
-      const existing = prev.find((e) => e.variantId === variant.id);
-      if (existing) {
-        return prev.map((e) =>
-          e.variantId === variant.id
-            ? { ...e, copies: Math.min(500, e.copies + copies) }
-            : e
-        );
-      }
-      return [...prev, { variantId: variant.id, copies }];
-    });
+    setSelectedPreviewEntryKey(getBarcodeQueueEntryKey({ variantId: variant.id }));
+    setQueueEntries((prev) => upsertBarcodeQueueEntry(prev, { variantId: variant.id, copies }));
   };
 
   const handleAssignValidEan13 = async (variant: CatalogVariantDetailDto) => {
@@ -871,7 +1008,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                 }));
                 setQueueEntries(nextEntries);
                 if (nextEntries[0]) {
-                  setSelectedPreviewVariantId(nextEntries[0].variantId);
+                  setSelectedPreviewEntryKey(getBarcodeQueueEntryKey(nextEntries[0]));
                 }
                 onToast(
                   pick(
@@ -908,7 +1045,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                   return;
                 }
                 setQueueEntries(withStock);
-                setSelectedPreviewVariantId(withStock[0]!.variantId);
+                setSelectedPreviewEntryKey(getBarcodeQueueEntryKey(withStock[0]!));
                 onToast(
                   pick(
                     `เพิ่มสินค้า ${withStock.length} รายการตามจำนวนสต็อกคงเหลือลงคิวพิมพ์แล้ว`,
@@ -950,7 +1087,10 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
             </div>
           ) : (
             scopedCatalog.map((v) => {
-              const queued = queueEntries.find((q) => q.variantId === v.id);
+              const queuedCopies = queueEntries.reduce(
+                (sum, q) => (q.variantId === v.id ? sum + q.copies : sum),
+                0
+              );
               const effectiveCode = (v.barcode?.trim() || v.sku).trim();
               return (
                 <div
@@ -959,7 +1099,9 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                 >
                   <div
                     className="min-w-0 flex-1 cursor-pointer"
-                    onClick={() => setSelectedPreviewVariantId(v.id)}
+                    onClick={() =>
+                      setSelectedPreviewEntryKey(getBarcodeQueueEntryKey({ variantId: v.id }))
+                    }
                   >
                     <div className="font-medium text-ink flex items-center gap-1.5 truncate">
                       <span className="truncate">{v.itemName}</span>
@@ -968,9 +1110,9 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                           <Scale className="h-3 w-3" /> {pick('ตราชั่ง', 'ຊິງຊັ່ງ', 'Scale')}
                         </span>
                       )}
-                      {queued && (
+                      {queuedCopies > 0 && (
                         <span className="rounded-[48px] bg-primary px-2 py-0.5 text-[10px] font-medium text-white tabular-nums-google shrink-0">
-                          {pick('ในคิว', 'ໃນຄິວ', 'Queued')} ×{queued.copies}
+                          {pick('ในคิว', 'ໃນຄິວ', 'Queued')} ×{queuedCopies}
                         </span>
                       )}
                     </div>
@@ -1009,7 +1151,9 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                     )}
                     <button
                       type="button"
-                      onClick={() => setSelectedPreviewVariantId(v.id)}
+                      onClick={() =>
+                        setSelectedPreviewEntryKey(getBarcodeQueueEntryKey({ variantId: v.id }))
+                      }
                       title={pick('ดูตัวอย่างป้ายสติกเกอร์', 'ເບິ່ງຕົວຢ່າງປ້າຍສະຕິກເກີ', 'Preview label')}
                       aria-label={pick(`ดูตัวอย่างป้าย ${v.itemName}`, `ເບິ່ງຕົວຢ່າງປ້າຍ ${v.itemName}`, `Preview label for ${v.itemName}`)}
                       className={`flex h-8 w-8 items-center justify-center rounded-full border border-hairline bg-canvas text-ink-muted hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
@@ -1117,7 +1261,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
           </div>
 
           <div className="divide-y divide-hairline max-h-56 overflow-y-auto">
-            {resolvedPrintItems.length === 0 ? (
+            {resolvedQueueItems.length === 0 ? (
               <div className="py-8 text-center text-xs text-ink-muted">
                 {pick(
                   'ยังไม่มีสินค้าในคิวพิมพ์ — กดปุ่ม "+ เพิ่ม" จากตารางสินค้าทางซ้าย',
@@ -1126,14 +1270,14 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                 )}
               </div>
             ) : (
-              resolvedPrintItems.map((it) => (
+              resolvedQueueItems.map(({ key: queueKey, item: it }) => (
                 <div
-                  key={it.variantId}
+                  key={queueKey}
                   className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-surface-1"
                 >
                   <div
                     className="min-w-0 flex-1 cursor-pointer"
-                    onClick={() => setSelectedPreviewVariantId(it.variantId)}
+                    onClick={() => setSelectedPreviewEntryKey(queueKey)}
                   >
                     <div className="font-medium text-ink truncate">{it.itemName}</div>
                     <div className="text-[11px] text-ink-muted tabular-nums-google truncate">
@@ -1156,7 +1300,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                         const val = Math.max(1, Math.min(500, Math.trunc(Number(e.target.value) || 1)));
                         setQueueEntries((prev) =>
                           prev.map((q) =>
-                            q.variantId === it.variantId ? { ...q, copies: val } : q
+                            getBarcodeQueueEntryKey(q) === queueKey ? { ...q, copies: val } : q
                           )
                         );
                       }}
@@ -1166,7 +1310,9 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                       type="button"
                       aria-label={pick(`นำ ${it.itemName} ออกจากคิวพิมพ์`, `ນຳ ${it.itemName} ອອກຈາກຄິວພິມ`, `Remove ${it.itemName} from queue`)}
                       onClick={() =>
-                        setQueueEntries((prev) => prev.filter((q) => q.variantId !== it.variantId))
+                        setQueueEntries((prev) =>
+                          prev.filter((q) => getBarcodeQueueEntryKey(q) !== queueKey)
+                        )
                       }
                       className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
                     >
@@ -1245,14 +1391,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                 onChange={(e) => setPresetId(e.target.value as BarcodeLabelSizePresetId)}
                 className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
               >
-                {BARCODE_LABEL_SIZE_PRESETS.filter((p) => {
-                  if (config.mode === 'A4_SHEET') return p.kind === 'A4_SHEET';
-                  if (config.mode === 'ESCPOS_RECEIPT_PRINTER') return p.kind === 'RECEIPT_STRIP';
-                  if (config.mode === 'THERMAL_LABEL_DIALOG') {
-                    return p.kind === 'THERMAL_LABEL' || p.kind === 'RECEIPT_STRIP';
-                  }
-                  return p.kind === 'THERMAL_LABEL';
-                }).map((p) => (
+                {filterBarcodePresetsForTargetMode(config.mode).map((p) => (
                   <option key={p.id} value={p.id}>
                     {getLocalizedBarcodePresetLabel(p, locale)}
                   </option>
@@ -1286,99 +1425,12 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
               </select>
             </div>
 
-            {(config.mode === 'TSPL_RAW_USB' || config.mode === 'ZPL_RAW_USB') && (
-              <div>
-                <label htmlFor={`${uid}-lbl-winprn`} className="block text-ink-muted mb-1">
-                  {pick('เลือกเครื่องพิมพ์บาร์โค้ด USB ใน Windows', 'ເລືອກເຄື່ອງພິມບາໂຄດ USB ໃນ Windows', 'Select Windows USB Label Printer')}
-                </label>
-                {winPrinters.length > 0 ? (
-                  <select
-                    id={`${uid}-lbl-winprn`}
-                    value={config.windowsPrinterName}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, windowsPrinterName: e.target.value }))
-                    }
-                    className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
-                  >
-                    <option value="">{pick('-- เลือกเครื่องพิมพ์ USB --', '-- ເລືອກເຄື່ອງພິມ USB --', '-- Select USB Printer --')}</option>
-                    {winPrinters.map((p) => (
-                      <option key={p.name} value={p.name}>
-                        {p.name} ({p.portName})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    id={`${uid}-lbl-winprn`}
-                    type="text"
-                    placeholder={pick('เช่น Xprinter XP-365B', 'ເຊັ່ນ Xprinter XP-365B', 'e.g. Xprinter XP-365B')}
-                    value={config.windowsPrinterName}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, windowsPrinterName: e.target.value }))
-                    }
-                    className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusControl}`}
-                  />
-                )}
-              </div>
-            )}
-
-            {(config.mode === 'TSPL_LAN_9100' || config.mode === 'ZPL_LAN_9100') && (
-              <>
-                <div>
-                  <label htmlFor={`${uid}-lbl-host`} className="block text-ink-muted mb-1">
-                    {pick('IP เครื่องพิมพ์บาร์โค้ด LAN', 'IP ເຄື່ອງພິມບາໂຄດ LAN', 'LAN Label Printer IP')}
-                  </label>
-                  <input
-                    id={`${uid}-lbl-host`}
-                    type="text"
-                    value={config.tcpHost}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, tcpHost: e.target.value }))
-                    }
-                    className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                  />
-                </div>
-                <div>
-                  <label htmlFor={`${uid}-lbl-port`} className="block text-ink-muted mb-1">
-                    {pick('พอร์ต TCP', 'ພອດ TCP', 'TCP Port')}
-                  </label>
-                  <input
-                    id={`${uid}-lbl-port`}
-                    type="number"
-                    value={config.tcpPort}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        tcpPort: Math.max(1, Math.min(65535, Number(e.target.value) || 9100)),
-                      }))
-                    }
-                    className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                  />
-                </div>
-              </>
-            )}
-
-            {(config.mode === 'TSPL_RAW_USB' || config.mode === 'TSPL_LAN_9100') && (
-              <div>
-                <label htmlFor={`${uid}-lbl-gap`} className="block text-ink-muted mb-1">
-                  {pick('ระยะช่องว่างระหว่างสติกเกอร์ (Gap มม.)', 'ໄລຍະຊ່ອງວ່າງລະຫວ່າງສະຕິກເກີ (Gap ມມ.)', 'Label Gap Spacing (mm)')}
-                </label>
-                <input
-                  id={`${uid}-lbl-gap`}
-                  type="number"
-                  min={0}
-                  max={15}
-                  value={config.gapMm}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      gapMm: Math.max(0, Math.min(15, Math.trunc(Number(e.target.value) || 0))),
-                    }))
-                  }
-                  className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-            )}
+            <BarcodeHardwareTargetFields
+              uidPrefix={`${uid}-lbl`}
+              config={config}
+              setConfig={setConfig}
+              winPrinters={winPrinters}
+            />
 
             {activePreset.kind === 'A4_SHEET' && (
               <div>
@@ -1518,6 +1570,23 @@ export const QuickBarcodePrintModal: React.FC<QuickBarcodePrintModalProps> = ({
     currencyCode === 'LAK' ? '50000' : '90.00'
   );
   const [busy, setBusy] = useState<boolean>(false);
+  const [winPrinters, setWinPrinters] = useState<
+    Array<{ name: string; portName: string; isDefault: boolean }>
+  >([]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void posTransport
+      .listWindowsPrinters()
+      .then((r) => {
+        if (!cancelled) setWinPrinters(r.printers);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   useEffect(() => {
     const synced = normalizeBarcodeLabelConfig(bootstrap.barcodeLabelConfig);
@@ -1852,17 +1921,20 @@ export const QuickBarcodePrintModal: React.FC<QuickBarcodePrintModalProps> = ({
               onChange={(e) => setPresetId(e.target.value as BarcodeLabelSizePresetId)}
               className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
             >
-              {BARCODE_LABEL_SIZE_PRESETS.filter((p) => {
-                if (config.mode === 'A4_SHEET') return p.kind === 'A4_SHEET';
-                if (config.mode === 'ESCPOS_RECEIPT_PRINTER') return p.kind === 'RECEIPT_STRIP';
-                return p.kind !== 'A4_SHEET';
-              }).map((p) => (
+              {filterBarcodePresetsForTargetMode(config.mode).map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.id} ({p.widthMm}×{p.heightMm}mm)
+                  {getLocalizedBarcodePresetLabel(p, locale)}
                 </option>
               ))}
             </select>
           </div>
+
+          <BarcodeHardwareTargetFields
+            uidPrefix={`${uid}-qbp`}
+            config={config}
+            setConfig={setConfig}
+            winPrinters={winPrinters}
+          />
         </div>
 
         <div className="flex flex-wrap gap-1.5">

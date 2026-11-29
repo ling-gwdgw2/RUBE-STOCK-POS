@@ -501,9 +501,468 @@ describe('Product Barcode Label Printing System (Phase 9 E2E)', () => {
         }),
       });
       assert.equal(reservedPortTcpRes.status, 400);
+
+      // 8. Phase 2 Regressions (L4, M4): saveBarcodeLabelConfig SSRF guard, gapMm=0, NaN copies, ESC/POS 250 vs 501
+      for (const badCfg of [
+        { mode: 'TSPL_LAN_9100', tcpHost: '127.0.0.1', tcpPort: 9100 },
+        { mode: 'ZPL_LAN_9100', tcpHost: 'localhost', tcpPort: 9100 },
+        { mode: 'TSPL_LAN_9100', tcpHost: '192.168.1.200', tcpPort: 4173 },
+      ]) {
+        const badCfgRes = await fetch(`${url}/api/warehouse/barcode-label-config`, {
+          method: 'POST',
+          headers: whHeaders,
+          body: JSON.stringify(badCfg),
+        });
+        assert.equal(badCfgRes.status, 400, `Unsafe LAN barcode config must be rejected on save: ${JSON.stringify(badCfg)}`);
+      }
+
+      const zeroGapCfgRes = await fetch(`${url}/api/warehouse/barcode-label-config`, {
+        method: 'POST',
+        headers: whHeaders,
+        body: JSON.stringify({
+          mode: 'TSPL_LAN_9100',
+          tcpHost: '192.168.1.200',
+          tcpPort: 9100,
+          gapMm: 0,
+          defaultPresetId: '50x30mm',
+        }),
+      });
+      assert.equal(zeroGapCfgRes.status, 200);
+      const zeroGapCfgJson = (await zeroGapCfgRes.json()) as {
+        barcodeLabelConfig: { gapMm: number };
+      };
+      assert.equal(zeroGapCfgJson.barcodeLabelConfig.gapMm, 0);
+
+      const zeroGapPrintRes = await fetch(`${url}/api/warehouse/print-barcode-labels`, {
+        method: 'POST',
+        headers: whHeaders,
+        body: JSON.stringify({
+          targetMode: 'TSPL_LAN_9100',
+          tcpHost: '192.168.1.200',
+          tcpPort: 9100,
+          gapMm: 0,
+          dryRun: true,
+          frames: [
+            {
+              variantId: 'VAR-RET-001',
+              sku: '8851952350161',
+              barcodeValue: '8851952350161',
+              packedBitmapBase64: labelBitmap400x240,
+              widthPx: 400,
+              heightPx: 240,
+              labelWidthMm: 50,
+              labelHeightMm: 30,
+              copies: 1,
+            },
+          ],
+        }),
+      });
+      assert.equal(zeroGapPrintRes.status, 200);
+
+      const nanCopiesRes = await fetch(`${url}/api/warehouse/print-barcode-labels`, {
+        method: 'POST',
+        headers: { ...whHeaders, 'X-Rube-Locale': 'en' },
+        body: JSON.stringify({
+          targetMode: 'TSPL_RAW_USB',
+          dryRun: true,
+          frames: [
+            {
+              variantId: 'VAR-RET-001',
+              sku: '8851952350161',
+              barcodeValue: '8851952350161',
+              packedBitmapBase64: labelBitmap400x240,
+              widthPx: 400,
+              heightPx: 240,
+              labelWidthMm: 50,
+              labelHeightMm: 30,
+              copies: 'abc',
+            },
+          ],
+        }),
+      });
+      assert.equal(nanCopiesRes.status, 400);
+      const nanCopiesErr = (await nanCopiesRes.json()) as { error: string };
+      assert.equal(/[\u0E01-\u0E3A\u0E40-\u0E7F]/.test(nanCopiesErr.error), false);
+
+      const esc250Res = await fetch(`${url}/api/warehouse/print-barcode-labels`, {
+        method: 'POST',
+        headers: whHeaders,
+        body: JSON.stringify({
+          targetMode: 'ESCPOS_RECEIPT_PRINTER',
+          dryRun: true,
+          frames: [
+            {
+              variantId: 'VAR-RET-001',
+              sku: '8851952350161',
+              barcodeValue: '8851952350161',
+              packedBitmapBase64: labelBitmap576x280,
+              widthPx: 576,
+              heightPx: 280,
+              labelWidthMm: 72,
+              labelHeightMm: 35,
+              copies: 250,
+            },
+          ],
+        }),
+      });
+      assert.equal(esc250Res.status, 200);
+      const esc250Json = (await esc250Res.json()) as {
+        totalLabelsCount: number;
+        packetsCount: number;
+      };
+      assert.equal(esc250Json.totalLabelsCount, 250);
+      assert.equal(esc250Json.packetsCount, 750);
+
+      const esc501Res = await fetch(`${url}/api/warehouse/print-barcode-labels`, {
+        method: 'POST',
+        headers: { ...whHeaders, 'X-Rube-Locale': 'lo' },
+        body: JSON.stringify({
+          targetMode: 'ESCPOS_RECEIPT_PRINTER',
+          dryRun: true,
+          frames: [
+            {
+              variantId: 'VAR-RET-001',
+              sku: '8851952350161',
+              barcodeValue: '8851952350161',
+              packedBitmapBase64: labelBitmap576x280,
+              widthPx: 576,
+              heightPx: 280,
+              labelWidthMm: 72,
+              labelHeightMm: 35,
+              copies: 501,
+            },
+          ],
+        }),
+      });
+      assert.equal(esc501Res.status, 400);
+      const esc501Err = (await esc501Res.json()) as { error: string };
+      assert.equal(/[\u0E01-\u0E3A\u0E40-\u0E7F]/.test(esc501Err.error), false);
     } finally {
       await appServer.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('Phase 9.4: Regression checks for gapMm=0 wire, zero-price unit omission, QR 203-DPI bottom collision guard, composite queue keys & QuickModal presets', async () => {
+    // 1. TSPL gapMm=0 must emit GAP 0 mm,0 mm rather than 0 || 2 -> GAP 2 mm
+    const zeroGapWire = buildTsplLabelBatchWirePayload([
+      {
+        packedMonochromeBitmap: new Uint8Array(50 * 240).fill(0xff),
+        widthPx: 400,
+        heightPx: 240,
+        labelWidthMm: 50,
+        labelHeightMm: 30,
+        gapMm: 0,
+        copies: 1,
+      },
+    ]);
+    const zeroGapAscii = Buffer.from(zeroGapWire).toString('ascii');
+    assert.ok(zeroGapAscii.includes('GAP 0 mm,0 mm\r\n'));
+
+    const esbuild = await import('esbuild');
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { createRequire } = await import('node:module');
+
+    const appDir = path.resolve(import.meta.dirname, '../../packages/ui-presentation/src/app');
+    const toImport = (rel: string) => path.join(appDir, rel);
+    const entrySource = [
+      `export { I18nProvider } from ${JSON.stringify(toImport('i18n/index.tsx'))};`,
+      `export { renderBarcodeLabelsDocumentHtml, renderBarcodeLabelTo203DpiCanvasRaster } from ${JSON.stringify(toImport('utils/barcode-label-renderer.ts'))};`,
+      `export { QuickBarcodePrintModal, filterBarcodePresetsForTargetMode, getBarcodeQueueEntryKey, upsertBarcodeQueueEntry } from ${JSON.stringify(toImport('components/BarcodeLabelPrintWorkspace.tsx'))};`,
+    ].join('\n');
+
+    const built = await esbuild.build({
+      stdin: { contents: entrySource, resolveDir: appDir, loader: 'tsx' },
+      bundle: true,
+      write: false,
+      platform: 'node',
+      format: 'cjs',
+      jsx: 'automatic',
+      packages: 'external',
+      logLevel: 'silent',
+    });
+
+    const req = createRequire(import.meta.url);
+    const cjsModule: { exports: Record<string, unknown> } = { exports: {} };
+    new Function('exports', 'require', 'module', built.outputFiles[0]!.text)(
+      cjsModule.exports,
+      req,
+      cjsModule
+    );
+    const mod = cjsModule.exports as {
+      I18nProvider: React.FC<{ fiscalConfig: unknown; children: React.ReactNode }>;
+      renderBarcodeLabelsDocumentHtml: (input: Record<string, unknown>) => string | null;
+      renderBarcodeLabelTo203DpiCanvasRaster: (params: Record<string, unknown>) => Record<string, unknown>;
+      QuickBarcodePrintModal: React.FC<Record<string, unknown>>;
+      filterBarcodePresetsForTargetMode: (mode: string) => Array<{ id: string; kind: string }>;
+      getBarcodeQueueEntryKey: (entry: Record<string, unknown>) => string;
+      upsertBarcodeQueueEntry: (
+        prev: ReadonlyArray<Record<string, unknown>>,
+        entry: Record<string, unknown>
+      ) => Array<Record<string, unknown>>;
+    };
+
+    const baseTemplate = {
+      showStoreName: true,
+      showItemName: true,
+      showVariantName: true,
+      showPrice: true,
+      showSku: true,
+      showUnit: true,
+      showBarcodeText: true,
+      symbology: 'CODE_128',
+    };
+
+    // 2. HTML Renderer (M4): zero-price item with showUnit=true must NOT emit stray "/ขวด" or unit-tag
+    for (const sym of ['CODE_128', 'QR_CODE'] as const) {
+      const zeroPriceHtml = mod.renderBarcodeLabelsDocumentHtml({
+        storeName: 'ร้านทดสอบ',
+        locale: 'th',
+        presetId: '50x30mm',
+        template: { ...baseTemplate, symbology: sym },
+        items: [
+          {
+            variantId: 'VAR-FREE-1',
+            itemName: 'สินค้าตัวอย่างไม่มีราคา',
+            variantName: 'Default',
+            sku: 'SKU-ZERO-1',
+            barcodeValue: 'SKU-ZERO-1',
+            unitName: 'ขวด',
+            priceSatang: 0,
+            priceFormatted: '',
+            copies: 1,
+          },
+        ],
+      });
+      assert.ok(zeroPriceHtml);
+      assert.equal(zeroPriceHtml.includes('class="unit-tag"'), false);
+      assert.equal(zeroPriceHtml.includes('/ขวด'), false);
+    }
+
+    // 3. 203-DPI Canvas Renderer (M4 & L2): capture fillText calls with fake 2D canvas
+    const recordedDraws: Array<{ text: string; x: number; y: number; fontPx: number }> = [];
+    const prevDocument = (globalThis as Record<string, unknown>).document;
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    try {
+      (globalThis as Record<string, unknown>).window = {
+        btoa: (bin: string) => Buffer.from(bin, 'binary').toString('base64'),
+      };
+      (globalThis as Record<string, unknown>).document = {
+        createElement: (tag: string) => {
+          if (tag !== 'canvas') throw new Error(`Unexpected tag ${tag}`);
+          const canvasObj = {
+            width: 0,
+            height: 0,
+            toDataURL: () => 'data:image/png;base64,',
+            getContext: () => {
+              let currentFont = '500 14px sans-serif';
+              return {
+                fillStyle: '#000000',
+                textBaseline: 'top',
+                get font() {
+                  return currentFont;
+                },
+                set font(v: string) {
+                  currentFont = v;
+                },
+                fillRect: () => {},
+                measureText: (txt: string) => ({ width: txt.length * 7 }),
+                fillText: (text: string, x: number, y: number) => {
+                  const m = /(\d+)px/.exec(currentFont);
+                  const fontPx = m ? Number(m[1]) : 14;
+                  recordedDraws.push({ text, x, y, fontPx });
+                },
+                getImageData: (_x: number, _y: number, w: number, h: number) => ({
+                  data: new Uint8ClampedArray(w * h * 4).fill(255),
+                }),
+                putImageData: () => {},
+              };
+            },
+          };
+          return canvasObj;
+        },
+      };
+
+      // M4: zero-price 1D 203-DPI draw calls must NOT contain "/" or unitName
+      mod.renderBarcodeLabelTo203DpiCanvasRaster({
+        storeName: 'Rube Store',
+        presetId: '50x30mm',
+        template: baseTemplate,
+        item: {
+          variantId: 'VAR-ZERO',
+          itemName: 'Zero Price Sample',
+          variantName: 'Default',
+          sku: 'ZERO-001',
+          barcodeValue: '8851952350161',
+          unitName: 'ขวด',
+          priceSatang: 0,
+          priceFormatted: '',
+          copies: 1,
+        },
+      });
+      assert.equal(
+        recordedDraws.some((d) => d.text.includes('/ ขวด') || d.text.includes('/ขวด')),
+        false
+      );
+
+      // L2: QR_CODE on tight 32x25mm must guard upper lines against colliding with bottom price line
+      recordedDraws.length = 0;
+      mod.renderBarcodeLabelTo203DpiCanvasRaster({
+        storeName: 'Very Long Store Name',
+        presetId: '32x25mm',
+        template: { ...baseTemplate, symbology: 'QR_CODE' },
+        item: {
+          variantId: 'VAR-TIGHT',
+          itemName: 'Multi Word Long Product Title That Wraps Two Lines',
+          variantName: 'Default',
+          sku: 'TIGHT-QR-001',
+          barcodeValue: '8851952350161',
+          unitName: 'ชิ้น',
+          priceSatang: 9_900,
+          priceFormatted: '฿99.00',
+          copies: 1,
+          customSubLabel: 'Lot 2026-11 Extra SubLabel',
+        },
+      });
+      const priceDraw = recordedDraws.find((d) => d.text.includes('99.00'));
+      assert.ok(priceDraw, 'Expected QR 203-DPI layout to draw bottom price');
+      for (const d of recordedDraws) {
+        if (d === priceDraw) continue;
+        assert.ok(
+          d.y + d.fontPx <= priceDraw.y - 4,
+          `Upper line "${d.text}" (bottom=${d.y + d.fontPx}) overlaps price at y=${priceDraw.y}`
+        );
+      }
+    } finally {
+      if (prevDocument === undefined) {
+        delete (globalThis as Record<string, unknown>).document;
+      } else {
+        (globalThis as Record<string, unknown>).document = prevDocument;
+      }
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
+
+    // 4. Composite Queue Key & QuickBarcodePrintModal Presets / Hardware Fields (L1, L3)
+    const entryHalfKg = {
+      variantId: 'VAR-SCALE-1',
+      copies: 1,
+      overrideBarcode: '2000010050007',
+      overrideSubLabel: '0.500 kg',
+      overridePriceFormatted: '฿120.00',
+    };
+    const entryFullKg = {
+      variantId: 'VAR-SCALE-1',
+      copies: 2,
+      overrideBarcode: '2000010120000',
+      overrideSubLabel: '1.200 kg',
+      overridePriceFormatted: '฿288.00',
+    };
+    assert.notEqual(
+      mod.getBarcodeQueueEntryKey(entryHalfKg),
+      mod.getBarcodeQueueEntryKey(entryFullKg)
+    );
+    let queue = mod.upsertBarcodeQueueEntry([], entryHalfKg);
+    queue = mod.upsertBarcodeQueueEntry(queue, entryFullKg);
+    queue = mod.upsertBarcodeQueueEntry(queue, { ...entryHalfKg, copies: 3 });
+    assert.equal(queue.length, 2);
+    assert.equal(queue[0]?.copies, 4);
+    assert.equal(queue[1]?.copies, 2);
+
+    const tsplPresets = mod.filterBarcodePresetsForTargetMode('TSPL_LAN_9100');
+    assert.ok(tsplPresets.every((p) => p.kind === 'THERMAL_LABEL'));
+    assert.equal(tsplPresets.some((p) => p.id === 'RECEIPT_80MM' || p.id === 'A4_30UP'), false);
+
+    const baseCfg = normalizeBarcodeLabelConfig({
+      mode: 'TSPL_LAN_9100',
+      tcpHost: '192.168.1.222',
+      tcpPort: 9100,
+      gapMm: 0,
+      defaultPresetId: '50x30mm',
+    });
+    const quickModalHtml = renderToStaticMarkup(
+      React.createElement(
+        mod.I18nProvider,
+        {
+          fiscalConfig: {
+            countryCode: 'TH',
+            currencyCode: 'THB',
+            currencySymbol: '฿',
+            currencyDecimals: 2,
+            uiLocale: 'en',
+            receiptLocale: 'th',
+            vatRateBps: 700,
+            defaultTaxMode: 'INCLUSIVE',
+            cashRoundingStepMajor: 0,
+            scalePriceEmbeddedMultiplier: 100,
+            laoQrStaticTemplate: '',
+            laoQrVerificationPolicy: 'STRICT_REF',
+            fxRates: { enabled: false, thbToLakRate: 640, usdToLakRate: 21_500 },
+          },
+          children: React.createElement(mod.QuickBarcodePrintModal, {
+            open: true,
+            outletId: 'OUTLET-HQ',
+            variant: {
+              id: 'VAR-1',
+              productId: 'PRD-1',
+              sku: '8851952350161',
+              barcode: '8851952350161',
+              itemName: 'Mineral Water',
+              variantName: 'Default',
+              category: 'BEVERAGE',
+              unitName: 'Bottle',
+              priceSatang: 1_500,
+              costMicroBaht: 8_000_000,
+              inStockMilli: 50_000,
+              isWeightedScale: false,
+              isComposite: false,
+              active: true,
+            },
+            bootstrap: {
+              profile: 'RETAIL',
+              catalogDetailed: [],
+              fiscalConfig: {
+                countryCode: 'TH',
+                currencyCode: 'THB',
+                currencySymbol: '฿',
+                currencyDecimals: 2,
+                uiLocale: 'en',
+                receiptLocale: 'th',
+                vatRateBps: 700,
+                defaultTaxMode: 'INCLUSIVE',
+                cashRoundingStepMajor: 0,
+                scalePriceEmbeddedMultiplier: 100,
+                laoQrStaticTemplate: '',
+                laoQrVerificationPolicy: 'STRICT_REF',
+                fxRates: { enabled: false, thbToLakRate: 640, usdToLakRate: 21_500 },
+              },
+              barcodeLabelConfig: baseCfg,
+              printerConfig: { paperWidthMm: 80, mode: 'SIMULATED_MEMORY', autoKickDrawerOnCash: false },
+              storeSettings: { storeName: 'Rube', taxId: '0105559999999', branchCode: '00000', rdPosRegNo: 'E0101' },
+            },
+            currentUser: {
+              id: 'USR-OWNER-01',
+              username: 'owner',
+              displayName: 'Owner',
+              role: 'OWNER',
+              active: true,
+              createdAt: '2026-11-28T00:00:00Z',
+            },
+            onClose: () => {},
+            onAddToBatchQueue: () => {},
+            onRefreshState: async () => {},
+            onToast: () => {},
+          }),
+        }
+      )
+    );
+    assert.ok(quickModalHtml.includes('192.168.1.222'));
+    assert.ok(quickModalHtml.includes('Label Gap Spacing (mm)'));
+    assert.equal(quickModalHtml.includes('value="RECEIPT_80MM"'), false);
+    assert.equal(quickModalHtml.includes('value="RECEIPT_58MM"'), false);
   });
 });

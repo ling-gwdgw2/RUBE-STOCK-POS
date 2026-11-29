@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Camera, ImagePlus, ScanBarcode, X } from 'lucide-react';
 import {
   createVideoBarcodeScannerSession,
@@ -52,7 +52,43 @@ export const BarcodeCameraScannerModal: React.FC<BarcodeCameraScannerModalProps>
   const streamRef = useRef<MediaStream | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraErrorState, setCameraErrorState] = useState<
+    { kind: 'UNSUPPORTED' } | { kind: 'FAILED'; detail: string } | null
+  >(null);
+  const cameraError = useMemo(() => {
+    if (!cameraErrorState) return null;
+    if (cameraErrorState.kind === 'UNSUPPORTED') {
+      return mode === 'BARCODE'
+        ? pick(
+            'อุปกรณ์หรือหน้าต่างนี้ไม่รองรับการเปิดกล้องเว็บแคม — สามารถใช้ปืนสแกนบาร์โค้ด USB/Bluetooth หรือเลือกสแกนจากไฟล์รูปบาร์โค้ดด้านล่างได้ทันที',
+            'ອຸປະກອນ ຫຼື ໜ້າຕ່າງນີ້ບໍ່ຮອງຮັບການເປີດກ້ອງເວັບແຄມ — ສາມາດໃຊ້ປືນສະແກນບາໂຄດ USB/Bluetooth ຫຼື ເລືອກສະແກນຈາກໄຟລ໌ຮູບບາໂຄດດ້ານລຸ່ມໄດ້ທັນທີ',
+            'Webcam unavailable in this window — use a USB/Bluetooth barcode scanner or scan from an image file below'
+          )
+        : pick(
+            'อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับการเปิดกล้องเว็บแคม — กรุณาใช้ปุ่มอัปโหลดรูปจากไฟล์แทน',
+            'ອຸປະກອນ ຫຼື ບຣາວເຊີນີ້ບໍ່ຮອງຮັບການເປີດກ້ອງເວັບແຄມ — ກະລຸນາໃຊ້ປຸ່ມອັບໂຫຼດຮູບຈາກໄຟລ໌ແທນ',
+            'Webcam unavailable in this browser — please upload an image file instead'
+          );
+    }
+    const detail = cameraErrorState.detail;
+    return pick(
+      `ไม่สามารถเปิดกล้องได้ (${detail || 'ไม่พบกล้องหรือไม่ได้รับอนุญาต'}) — ${
+        mode === 'BARCODE'
+          ? 'คุณสามารถใช้ปืนสแกนบาร์โค้ด USB หรือเลือกไฟล์รูปบาร์โค้ดด้านล่างได้ทันที'
+          : 'กรุณาใช้ปุ่มเลือกรูปสินค้าจากเครื่องแทน'
+      }`,
+      `ບໍ່ສາມາດເປີດກ້ອງໄດ້ (${detail || 'ບໍ່ພົບກ້ອງ ຫຼື ບໍ່ໄດ້ຮັບອະນຸຍາດ'}) — ${
+        mode === 'BARCODE'
+          ? 'ທ່ານສາມາດໃຊ້ປືນສະແກນບາໂຄດ USB ຫຼື ເລືອກໄຟລ໌ຮູບບາໂຄດດ້ານລຸ່ມໄດ້ທັນທີ'
+          : 'ກະລຸນາໃຊ້ປຸ່ມເລືອກຮູບສິນຄ້າຈາກເຄື່ອງແທນ'
+      }`,
+      `Unable to open camera (${detail || 'Camera not found or permission denied'}) — ${
+        mode === 'BARCODE'
+          ? 'Use a USB barcode scanner or select a barcode image below'
+          : 'Choose a product image file from your device instead'
+      }`
+    );
+  }, [cameraErrorState, mode, pick]);
   const [cameraReady, setCameraReady] = useState<boolean>(false);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
@@ -77,23 +113,11 @@ export const BarcodeCameraScannerModal: React.FC<BarcodeCameraScannerModalProps>
     }
 
     let cancelled = false;
-    setCameraError(null);
+    setCameraErrorState(null);
     setDecodeFeedbackMsg(null);
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError(
-        mode === 'BARCODE'
-          ? pick(
-              'อุปกรณ์หรือหน้าต่างนี้ไม่รองรับการเปิดกล้องเว็บแคม — สามารถใช้ปืนสแกนบาร์โค้ด USB/Bluetooth หรือเลือกสแกนจากไฟล์รูปบาร์โค้ดด้านล่างได้ทันที',
-              'ອຸປະກອນ ຫຼື ໜ້າຕ່າງນີ້ບໍ່ຮອງຮັບການເປີດກ້ອງເວັບແຄມ — ສາມາດໃຊ້ປືນສະແກນບາໂຄດ USB/Bluetooth ຫຼື ເລືອກສະແກນຈາກໄຟລ໌ຮູບບາໂຄດດ້ານລຸ່ມໄດ້ທັນທີ',
-              'Webcam unavailable in this window — use a USB/Bluetooth barcode scanner or scan from an image file below'
-            )
-          : pick(
-              'อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับการเปิดกล้องเว็บแคม — กรุณาใช้ปุ่มอัปโหลดรูปจากไฟล์แทน',
-              'ອຸປະກອນ ຫຼື ບຣາວເຊີນີ້ບໍ່ຮອງຮັບການເປີດກ້ອງເວັບແຄມ — ກະລຸນາໃຊ້ປຸ່ມອັບໂຫຼດຮູບຈາກໄຟລ໌ແທນ',
-              'Webcam unavailable in this browser — please upload an image file instead'
-            )
-      );
+      setCameraErrorState({ kind: 'UNSUPPORTED' });
       return;
     }
 
@@ -139,25 +163,10 @@ export const BarcodeCameraScannerModal: React.FC<BarcodeCameraScannerModalProps>
       })
       .catch((err) => {
         if (!cancelled) {
-          setCameraError(
-            pick(
-              `ไม่สามารถเปิดกล้องได้ (${err instanceof Error ? err.message : 'ไม่พบกล้องหรือไม่ได้รับอนุญาต'}) — ${
-                mode === 'BARCODE'
-                  ? 'คุณสามารถใช้ปืนสแกนบาร์โค้ด USB หรือเลือกไฟล์รูปบาร์โค้ดด้านล่างได้ทันที'
-                  : 'กรุณาใช้ปุ่มเลือกรูปสินค้าจากเครื่องแทน'
-              }`,
-              `ບໍ່ສາມາດເປີດກ້ອງໄດ້ (${err instanceof Error ? err.message : 'ບໍ່ພົບກ້ອງ ຫຼື ບໍ່ໄດ້ຮັບອະນຸຍາດ'}) — ${
-                mode === 'BARCODE'
-                  ? 'ທ່ານສາມາດໃຊ້ປືນສະແກນບາໂຄດ USB ຫຼື ເລືອກໄຟລ໌ຮູບບາໂຄດດ້ານລຸ່ມໄດ້ທັນທີ'
-                  : 'ກະລຸນາໃຊ້ປຸ່ມເລືອກຮູບສິນຄ້າຈາກເຄື່ອງແທນ'
-              }`,
-              `Unable to open camera (${err instanceof Error ? err.message : 'Camera not found or permission denied'}) — ${
-                mode === 'BARCODE'
-                  ? 'Use a USB barcode scanner or select a barcode image below'
-                  : 'Choose a product image file from your device instead'
-              }`
-            )
-          );
+          setCameraErrorState({
+            kind: 'FAILED',
+            detail: err instanceof Error ? err.message : '',
+          });
         }
       });
 
@@ -165,7 +174,7 @@ export const BarcodeCameraScannerModal: React.FC<BarcodeCameraScannerModalProps>
       cancelled = true;
       stopStream();
     };
-  }, [mode, open, pick, selectedDeviceId, stopStream]);
+  }, [mode, open, selectedDeviceId, stopStream]);
 
   // Real-time Offline 1D/2D Barcode Detection loop (Native BarcodeDetector + @zxing/library JS Fallback)
   useEffect(() => {

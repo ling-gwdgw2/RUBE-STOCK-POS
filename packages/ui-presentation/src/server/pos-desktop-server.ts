@@ -15,6 +15,7 @@ import * as http from 'node:http';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { extractHttpStatusCodeFromErrorMessage } from './http-error-status.ts';
 import { localizeServerMessage, resolveRequestLocale } from './server-error-i18n.ts';
 import { KeystoreEnvelopeManager } from '../../../core-engine/src/runtime/keystore-envelope.ts';
 import {
@@ -689,6 +690,9 @@ export class RubePosInteractiveAppServer {
     actorUserId = 'USR-OWNER-01'
   ): Promise<BarcodeLabelPrinterConfigDto> {
     const clean = normalizeBarcodeLabelConfig(cfg);
+    if (clean.mode === 'TSPL_LAN_9100' || clean.mode === 'ZPL_LAN_9100') {
+      this.validatePrinterTcpTarget(clean.tcpHost, clean.tcpPort);
+    }
     await this.engine.executeWriteImmediate((db) => {
       db.prepare(
         `INSERT INTO store_config (key, value, is_protected, updated_by)
@@ -2110,7 +2114,7 @@ export class RubePosInteractiveAppServer {
             return authed;
           } catch (authErr) {
             const errMsg = authErr instanceof Error ? authErr.message : String(authErr);
-            if (errMsg.includes('401')) {
+            if (extractHttpStatusCodeFromErrorMessage(errMsg) === 401) {
               const recordFailure = (key: string): boolean => {
                 const cur = this.pinFailTrackers.get(key) ?? {
                   count: 0,
@@ -2431,11 +2435,11 @@ export class RubePosInteractiveAppServer {
               }
             : {}),
           bankCode: modal.senderBankCode,
-          bankDisplayNameThai: modal.senderBankNameThai,
+          bankDisplayNameThai: localizeServerMessage(modal.senderBankNameThai, reqLocale),
           transRefLast4: modal.transRefLast4,
           slipTransRefHash: modal.verification.transRefSha256Hex,
           expectedAmountFormatted: modal.expectedAmountFormatted,
-          visualPromptThai: modal.antiFraudWarningBannerThai,
+          visualPromptThai: localizeServerMessage(modal.antiFraudWarningBannerThai, reqLocale),
         });
         return;
       }
@@ -2461,6 +2465,7 @@ export class RubePosInteractiveAppServer {
           skipKdsEnqueue?: boolean;
           heldBillId?: string;
           expectedHeldBillVersion?: number;
+          heldBillClaimToken?: string;
           lines: Array<{
             variantId: string;
             itemName?: string;
@@ -2538,6 +2543,9 @@ export class RubePosInteractiveAppServer {
           ...(body.heldBillId?.trim() ? { heldBillId: body.heldBillId.trim() } : {}),
           ...(body.expectedHeldBillVersion !== undefined
             ? { expectedHeldBillVersion: Number(body.expectedHeldBillVersion) }
+            : {}),
+          ...(body.heldBillClaimToken?.trim()
+            ? { heldBillClaimToken: body.heldBillClaimToken.trim() }
             : {}),
           lines: checkoutLines,
         });
@@ -2863,7 +2871,12 @@ export class RubePosInteractiveAppServer {
             };
           }),
           subtotalFormatted: fmt(target.subtotalSatang),
-          discountFormatted: fmt(target.discountSatang),
+          discountFormatted: fmt(
+            Math.max(0, target.discountSatang - (target.cashRoundingDiscountSatang ?? 0))
+          ),
+          ...(target.cashRoundingDiscountSatang && target.cashRoundingDiscountSatang > 0
+            ? { cashRoundingDiscountFormatted: fmt(target.cashRoundingDiscountSatang) }
+            : {}),
           netBeforeTaxFormatted: fmt(target.netBeforeTaxSatang),
           taxFormatted: fmt(target.taxSatang),
           totalFormatted: fmt(target.totalSatang),
@@ -3527,10 +3540,15 @@ export class RubePosInteractiveAppServer {
         const windowsPrinterName = (
           body.windowsPrinterName ?? storedCfg.windowsPrinterName
         ).trim();
-        const gapMm = Math.max(
-          0,
-          Math.min(15, Math.trunc(Number(body.gapMm ?? storedCfg.gapMm) || 2))
-        );
+        const gapCandidate =
+          body.gapMm === undefined ||
+          body.gapMm === null ||
+          (typeof body.gapMm === 'string' && body.gapMm.trim() === '')
+            ? storedCfg.gapMm
+            : Number(body.gapMm);
+        const gapMm = Number.isFinite(gapCandidate)
+          ? Math.max(0, Math.min(15, Math.trunc(gapCandidate)))
+          : storedCfg.gapMm;
         if (targetMode === 'TSPL_LAN_9100' || targetMode === 'ZPL_LAN_9100') {
           this.validatePrinterTcpTarget(tcpHost, tcpPort);
         }
@@ -3543,17 +3561,28 @@ export class RubePosInteractiveAppServer {
           throw new Error('จำกัดจำนวนรายการต่อชุดพิมพ์ไม่เกิน 500 รายการต่อครั้ง');
         }
 
-        const bitmapFrames: BitmapLabelFrameInput[] = rawFrames.map((f) => ({
-          packedMonochromeBitmap: new Uint8Array(Buffer.from(String(f.packedBitmapBase64 ?? ''), 'base64')),
-          widthPx: Math.trunc(Number(f.widthPx ?? 0)),
-          heightPx: Math.trunc(Number(f.heightPx ?? 0)),
-          labelWidthMm: Math.trunc(Number(f.labelWidthMm ?? 50)),
-          labelHeightMm: Math.trunc(Number(f.labelHeightMm ?? 30)),
-          gapMm,
-          copies: Math.max(1, Math.min(999, Math.trunc(Number(f.copies ?? 1)))),
-        }));
+        const bitmapFrames: BitmapLabelFrameInput[] = rawFrames.map((f) => {
+          const rawCopies = Number(f.copies ?? 1);
+          if (!Number.isFinite(rawCopies) || rawCopies < 1) {
+            throw new Error('HTTP 400 จำนวนดวงสติกเกอร์ต้องเป็นตัวเลขตั้งแต่ 1 ขึ้นไป');
+          }
+          return {
+            packedMonochromeBitmap: new Uint8Array(Buffer.from(String(f.packedBitmapBase64 ?? ''), 'base64')),
+            widthPx: Math.trunc(Number(f.widthPx ?? 0)),
+            heightPx: Math.trunc(Number(f.heightPx ?? 0)),
+            labelWidthMm: Math.trunc(Number(f.labelWidthMm ?? 50)),
+            labelHeightMm: Math.trunc(Number(f.labelHeightMm ?? 30)),
+            gapMm,
+            copies: Math.max(1, Math.min(999, Math.trunc(rawCopies))),
+          };
+        });
 
         const totalLabelsCount = bitmapFrames.reduce((sum, f) => sum + f.copies, 0);
+        if (targetMode === 'ESCPOS_RECEIPT_PRINTER' && totalLabelsCount > 500) {
+          throw new Error(
+            'HTTP 400 จำกัดจำนวนสติกเกอร์รวมต่อครั้งสำหรับเครื่องพิมพ์ใบเสร็จ ESC/POS ไม่เกิน 500 ดวง'
+          );
+        }
         let protocol: 'TSPL' | 'ZPL' | 'ESC_POS' = 'TSPL';
         let wirePayloadBytes: Uint8Array;
         let packetsCount = bitmapFrames.length;
@@ -4235,23 +4264,7 @@ export class RubePosInteractiveAppServer {
       this.sendJson(res, 404, { error: `Route not found: ${method} ${url.pathname}` });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const statusCode = message.includes('401')
-        ? 401
-        : message.includes('403')
-          ? 403
-          : message.includes('404')
-            ? 404
-            : message.includes('409') || message.includes('Duplicate')
-              ? 409
-              : message.includes('413')
-                ? 413
-                : message.includes('422') || message.includes('Circular')
-                  ? 422
-                  : message.includes('423') || message.includes('QUARANTINE')
-                    ? 423
-                    : message.includes('429')
-                      ? 429
-                      : 400;
+      const statusCode = extractHttpStatusCodeFromErrorMessage(message);
       const reqLocale = this.getSafeRequestLocale(req);
       this.sendJson(res, statusCode, { error: localizeServerMessage(message, reqLocale) });
     }

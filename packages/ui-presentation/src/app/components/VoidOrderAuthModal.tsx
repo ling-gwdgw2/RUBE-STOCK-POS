@@ -152,15 +152,15 @@ export const VoidOrderAuthModal: React.FC<VoidOrderAuthModalProps> = ({
     if (open) {
       const nextPresets =
         (order?.mode ?? 'SALES_ORDER_VOID') === 'SALES_ORDER_VOID'
-          ? getSalesVoidReasonPresets(locale)
-          : getHeldBillVoidReasonPresets(locale);
+          ? getSalesVoidReasonPresets('th')
+          : getHeldBillVoidReasonPresets('th');
       setSelectedPresetId(nextPresets[0]!.id);
       setCustomNote('');
       setManagerPin('');
       setErrorMsg(null);
       setSubmitting(false);
     }
-  }, [locale, open, order?.salesOrderId, order?.mode, order?.subtitle]);
+  }, [open, order?.salesOrderId, order?.mode]);
 
   const appendDigit = useCallback((digit: string) => {
     setErrorMsg(null);

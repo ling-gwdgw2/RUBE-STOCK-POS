@@ -56,6 +56,7 @@ import { BarcodeCameraScannerModal } from './BarcodeCameraScannerModal.tsx';
 import {
   BarcodeLabelPrintWorkspace,
   QuickBarcodePrintModal,
+  upsertBarcodeQueueEntry,
   type BarcodeQueueEntry,
 } from './BarcodeLabelPrintWorkspace.tsx';
 import { ConfirmDialog, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
@@ -3317,17 +3318,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         currentUser={currentUser}
         onClose={() => setQuickBarcodeTarget(null)}
         onAddToBatchQueue={(entry) => {
-          setBarcodeQueue((prev) => {
-            const exists = prev.find((q) => q.variantId === entry.variantId);
-            if (exists) {
-              return prev.map((q) =>
-                q.variantId === entry.variantId
-                  ? { ...entry, copies: Math.min(500, q.copies + entry.copies) }
-                  : q
-              );
-            }
-            return [...prev, entry];
-          });
+          setBarcodeQueue((prev) => upsertBarcodeQueueEntry(prev, entry));
         }}
         onRefreshState={onRefreshState}
         onToast={onToast}

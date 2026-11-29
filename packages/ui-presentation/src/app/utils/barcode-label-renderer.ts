@@ -284,9 +284,12 @@ export function renderBarcodeLabelTo203DpiCanvasRaster(params: {
 
     const rightX = qrX + actualQrSize + 10;
     const rightWidth = Math.max(40, widthPx - rightX - padX);
+    const hasPrice = params.template.showPrice && params.item.priceFormatted.trim().length > 0;
+    const priceY = heightPx - padY - priceFontPx - 2;
+    const maxUpperBottomY = hasPrice ? priceY - 4 : heightPx - padY;
     let ry = padY;
 
-    if (params.template.showStoreName && params.storeName.trim()) {
+    if (params.template.showStoreName && params.storeName.trim() && ry + smallFontPx <= maxUpperBottomY) {
       ctx.font = `600 ${smallFontPx}px ${THERMAL_FONT_FAMILY}`;
       ctx.fillText(truncateTextToWidth(ctx, params.storeName.trim(), rightWidth), rightX, ry);
       ry += Math.round(smallFontPx * 1.25);
@@ -295,23 +298,27 @@ export function renderBarcodeLabelTo203DpiCanvasRaster(params: {
       ctx.font = `700 ${titleFontPx}px ${THERMAL_FONT_FAMILY}`;
       const lines = wrapTextLines(ctx, displayName, rightWidth).slice(0, 2);
       for (const ln of lines) {
+        if (ry + titleFontPx > maxUpperBottomY) break;
         ctx.fillText(ln, rightX, ry);
         ry += Math.round(titleFontPx * 1.25);
       }
     }
-    if (params.item.customSubLabel) {
+    if (params.item.customSubLabel && ry + smallFontPx <= maxUpperBottomY) {
       ctx.font = `600 ${smallFontPx}px ${THERMAL_FONT_FAMILY}`;
       ctx.fillText(truncateTextToWidth(ctx, params.item.customSubLabel, rightWidth), rightX, ry);
       ry += Math.round(smallFontPx * 1.25);
     }
     if (params.template.showBarcodeText || params.template.showSku) {
-      const codeStr = params.template.showBarcodeText
-        ? params.item.barcodeValue
-        : params.item.sku;
-      ctx.font = `500 ${Math.max(12, smallFontPx - 1)}px ${THERMAL_FONT_FAMILY}`;
-      ctx.fillText(truncateTextToWidth(ctx, codeStr, rightWidth), rightX, ry);
+      const codeFontPx = Math.max(12, smallFontPx - 1);
+      if (ry + codeFontPx <= maxUpperBottomY) {
+        const codeStr = params.template.showBarcodeText
+          ? params.item.barcodeValue
+          : params.item.sku;
+        ctx.font = `500 ${codeFontPx}px ${THERMAL_FONT_FAMILY}`;
+        ctx.fillText(truncateTextToWidth(ctx, codeStr, rightWidth), rightX, ry);
+      }
     }
-    if (params.template.showPrice) {
+    if (hasPrice) {
       ctx.font = `700 ${priceFontPx}px ${THERMAL_FONT_FAMILY}`;
       const priceStr = params.template.showUnit && params.item.unitName
         ? `${params.item.priceFormatted}/${params.item.unitName}`
@@ -320,7 +327,7 @@ export function renderBarcodeLabelTo203DpiCanvasRaster(params: {
       ctx.fillText(
         truncateTextToWidth(ctx, priceStr, rightWidth),
         Math.max(rightX, widthPx - padX - Math.min(m.width, rightWidth)),
-        heightPx - padY - priceFontPx - 2
+        priceY
       );
     }
 
@@ -363,7 +370,8 @@ export function renderBarcodeLabelTo203DpiCanvasRaster(params: {
     cursorY += Math.round(smallFontPx * 1.22);
   }
 
-  const hasFooter = params.template.showPrice || params.template.showSku;
+  const hasPrice = params.template.showPrice && params.item.priceFormatted.trim().length > 0;
+  const hasFooter = hasPrice || (params.template.showSku && Boolean(params.item.sku));
   const footerHeight = hasFooter ? Math.max(priceFontPx + 6, smallFontPx + 8) : 0;
   const barcodeZoneTop = cursorY + 3;
   const barcodeZoneBottom = heightPx - padY - footerHeight;
@@ -413,7 +421,7 @@ export function renderBarcodeLabelTo203DpiCanvasRaster(params: {
 
   if (hasFooter) {
     const footerBottomY = heightPx - padY;
-    if (params.template.showPrice) {
+    if (hasPrice) {
       ctx.font = `700 ${priceFontPx}px ${THERMAL_FONT_FAMILY}`;
       const priceStr =
         params.template.showUnit && params.item.unitName
@@ -501,7 +509,7 @@ function buildSingleLabelCardHtml(
           ${template.showSku ? `<div class="sku-line">SKU: ${escHtml(item.sku)}</div>` : ''}
           ${template.showBarcodeText ? `<div class="code-line">${escHtml(svgRes.displayValue)}</div>` : ''}
           ${
-            template.showPrice
+            template.showPrice && item.priceFormatted.trim().length > 0
               ? `<div class="price-line">${escHtml(item.priceFormatted)}${template.showUnit && item.unitName ? `<span class="unit-tag">/${escHtml(item.unitName)}</span>` : ''}</div>`
               : ''
           }
@@ -523,7 +531,7 @@ function buildSingleLabelCardHtml(
           ? `<div class="label-foot">
                <span class="sku-line">${template.showSku ? `SKU: ${escHtml(item.sku)}` : ''}</span>
                ${
-                 template.showPrice
+                 template.showPrice && item.priceFormatted.trim().length > 0
                    ? `<span class="price-line">${escHtml(item.priceFormatted)}${template.showUnit && item.unitName ? `<span class="unit-tag">/${escHtml(item.unitName)}</span>` : ''}</span>`
                    : ''
                }
@@ -535,11 +543,9 @@ function buildSingleLabelCardHtml(
 }
 
 /**
- * Opens an offline print-ready HTML window for either:
- * - A4 sticker sheets (`A4_30UP`, `A4_24UP`, `A4_44UP`) with optional `startSlotOffset` to reuse partial sheets
- * - Direct thermal sticker roll page sizing (`50x30mm`, `40x30mm`, `32x25mm`, `60x40mm`, `RECEIPT_80MM`, `RECEIPT_58MM`)
+ * Builds the printable offline HTML document for either A4 sticker sheets or thermal roll labels.
  */
-export function openBarcodeLabelPrintWindow(input: BarcodePrintWindowInput): boolean {
+export function renderBarcodeLabelsDocumentHtml(input: BarcodePrintWindowInput): string | null {
   const preset = getBarcodeLabelSizePreset(input.presetId);
   const expanded: BarcodeLabelPrintItemDto[] = [];
   for (const item of input.items) {
@@ -549,7 +555,7 @@ export function openBarcodeLabelPrintWindow(input: BarcodePrintWindowInput): boo
     }
   }
   if (expanded.length === 0) {
-    return false;
+    return null;
   }
 
   const labels =
@@ -844,6 +850,19 @@ export function openBarcodeLabelPrintWindow(input: BarcodePrintWindowInput): boo
   ${bodyMarkup}
 </body>
 </html>`;
+  return html;
+}
+
+/**
+ * Opens an offline print-ready HTML window for either:
+ * - A4 sticker sheets (`A4_30UP`, `A4_24UP`, `A4_44UP`) with optional `startSlotOffset` to reuse partial sheets
+ * - Direct thermal sticker roll page sizing (`50x30mm`, `40x30mm`, `32x25mm`, `60x40mm`, `RECEIPT_80MM`, `RECEIPT_58MM`)
+ */
+export function openBarcodeLabelPrintWindow(input: BarcodePrintWindowInput): boolean {
+  const html = renderBarcodeLabelsDocumentHtml(input);
+  if (!html) {
+    return false;
+  }
 
   const printWin = window.open('', '_blank', 'width=980,height=800');
   if (!printWin) {

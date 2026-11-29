@@ -544,6 +544,7 @@ export const posTransport = {
     skipKdsEnqueue?: boolean | undefined;
     heldBillId?: string | undefined;
     expectedHeldBillVersion?: number | undefined;
+    heldBillClaimToken?: string | undefined;
     lines: Array<{
       variantId: string;
       itemName: string;

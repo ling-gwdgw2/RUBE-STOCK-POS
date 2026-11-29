@@ -118,6 +118,10 @@ export interface CheckoutOrderRequest {
    * Optional expected version of `heldBillId` so late QR additions trigger a clean HTTP 409 refresh prompt before payment.
    */
   expectedHeldBillVersion?: number | undefined;
+  /**
+   * Active claim token required when settling a held bill that is currently claimed by a terminal.
+   */
+  heldBillClaimToken?: string | undefined;
   lines: ReadonlyArray<{
     variantId: string;
     quantityMilli: MilliUnit;

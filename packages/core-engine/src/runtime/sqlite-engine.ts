@@ -1907,6 +1907,18 @@ export class SqliteReadWritePoolEngine {
           taxMode,
           subtotalSatang,
           discountSatang,
+          cashRoundingDiscountSatang: this.parseCashRoundingAuditSatang(
+            (
+              db
+                .prepare(
+                  `SELECT new_value_redacted AS roundingSatangStr
+                   FROM security_audit_logs
+                   WHERE event_type = 'CASH_ROUNDING_DISCOUNT' AND target_key = ?
+                   ORDER BY id DESC LIMIT 1`
+                )
+                .get(String(existingOrder.id)) as { roundingSatangStr?: string } | undefined
+            )?.roundingSatangStr
+          ),
           netBeforeTaxSatang,
           taxSatang,
           totalSatang,
@@ -1957,6 +1969,12 @@ export class SqliteReadWritePoolEngine {
         if (!heldBill) {
           throw new Error(
             'HTTP 409 บิลพักที่ระบุถูกชำระเงินปิดบิลหรือถูกยกเลิกไปแล้ว'
+          );
+        }
+        const incomingClaimToken = request.heldBillClaimToken?.trim() || '';
+        if (heldBill.activeClaimToken && heldBill.activeClaimToken !== incomingClaimToken) {
+          throw new Error(
+            `HTTP 409 บิลพัก "${heldBill.referenceLabel}" กำลังถูกเรียกคิดเงินอยู่โดย ${heldBill.activeClaimedByName ?? 'เครื่องอื่น'}`
           );
         }
         if (
@@ -2423,7 +2441,9 @@ export class SqliteReadWritePoolEngine {
 
       // 6. Generate sequential Receipt Number & Country Tax Invoice Number (`ABB-` for TH, `INV-LA-` for LA)
       const orderCountRow = db
-        .prepare(`SELECT COUNT(*) AS cnt FROM sales_orders WHERE outlet_id = ? AND status != 'OPEN'`)
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM sales_orders WHERE outlet_id = ? AND status != 'OPEN' AND id NOT LIKE 'SO-QRKDS-%'`
+        )
         .get(request.outletId) as { cnt: number };
       let branchPrefix = '';
       if (request.outletId !== 'OUTLET-HQ') {
@@ -2567,6 +2587,20 @@ export class SqliteReadWritePoolEngine {
           salesOrderId,
           request.shiftId,
           JSON.stringify(fxTender)
+        );
+      }
+
+      if (cashRoundingDiscountSatang > 0) {
+        db.prepare(
+          `INSERT INTO security_audit_logs (
+             event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+           ) VALUES ('CASH_ROUNDING_DISCOUNT', ?, ?, ?, ?, ?)`
+        ).run(
+          request.cashierId,
+          request.terminalId,
+          salesOrderId,
+          request.shiftId,
+          String(cashRoundingDiscountSatang)
         );
       }
 
@@ -3995,7 +4029,8 @@ export class SqliteReadWritePoolEngine {
              COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN tax_satang ELSE 0 END), 0) AS vatTotalSatang,
              COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN total_satang ELSE 0 END), 0) AS netSalesTotalSatang
            FROM sales_orders
-           WHERE shift_id = ?`
+           WHERE shift_id = ?
+             AND id NOT LIKE 'SO-QRKDS-%'`
         )
         .get(shiftId) as Record<string, unknown>;
 
@@ -4139,6 +4174,7 @@ export class SqliteReadWritePoolEngine {
            FROM sales_orders
            WHERE outlet_id = ?
              AND status != 'OPEN'
+             AND id NOT LIKE 'SO-QRKDS-%'
              AND (? IS NULL OR substr(created_at, 1, 10) >= ?)
              AND (? IS NULL OR substr(created_at, 1, 10) <= ?)
            ORDER BY created_at ASC, id ASC`
@@ -5742,7 +5778,9 @@ export class SqliteReadWritePoolEngine {
              so.created_at AS createdAt
            FROM sales_orders so
            LEFT JOIN users u ON u.id = so.cashier_id
-           WHERE so.outlet_id = ? AND so.status != 'OPEN'
+           WHERE so.outlet_id = ?
+             AND so.status != 'OPEN'
+             AND so.id NOT LIKE 'SO-QRKDS-%'
            ORDER BY so.created_at DESC, so.rowid DESC
            LIMIT ?`
         )
@@ -5787,6 +5825,12 @@ export class SqliteReadWritePoolEngine {
         `SELECT new_value_redacted AS fxJson
          FROM security_audit_logs
          WHERE event_type = 'FX_CASH_TENDER' AND target_key = ?
+         ORDER BY id DESC LIMIT 1`
+      );
+      const roundingAuditStmt = db.prepare(
+        `SELECT new_value_redacted AS roundingSatangStr
+         FROM security_audit_logs
+         WHERE event_type = 'CASH_ROUNDING_DISCOUNT' AND target_key = ?
          ORDER BY id DESC LIMIT 1`
       );
 
@@ -5861,6 +5905,11 @@ export class SqliteReadWritePoolEngine {
           taxMode,
           subtotalSatang,
           discountSatang,
+          cashRoundingDiscountSatang: this.parseCashRoundingAuditSatang(
+            (
+              roundingAuditStmt.get(orderId) as { roundingSatangStr?: string } | undefined
+            )?.roundingSatangStr
+          ),
           netBeforeTaxSatang,
           taxSatang,
           totalSatang,
@@ -6917,6 +6966,21 @@ export class SqliteReadWritePoolEngine {
     }
   }
 
+  private static readonly MAX_HELD_BILLS_PER_OUTLET = 100;
+
+  private assertNewHeldBillCapacity(currentCount: number): void {
+    if (currentCount >= SqliteReadWritePoolEngine.MAX_HELD_BILLS_PER_OUTLET) {
+      throw new Error(
+        'HTTP 409 บิลพักเต็มจำนวนสูงสุด 100 บิลต่อสาขา กรุณาชำระเงินหรือยกเลิกบิลเก่าก่อน'
+      );
+    }
+  }
+
+  private parseCashRoundingAuditSatang(rawValue: string | undefined): number {
+    const raw = Number(rawValue ?? 0);
+    return Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 0;
+  }
+
   private writeHeldBillsOnDb(
     db: DatabaseSync,
     outletId: string,
@@ -6924,8 +6988,7 @@ export class SqliteReadWritePoolEngine {
     actorUserId: string
   ): void {
     const cfgKey = `held_bills_${outletId}`;
-    const trimmed = bills.slice(0, 100);
-    const serialized = JSON.stringify(trimmed);
+    const serialized = JSON.stringify(bills);
     const hmacHex = this.computeProtectedConfigHmacHex(cfgKey, serialized);
     db.prepare(
       `INSERT INTO store_config (key, value, is_protected, hmac_signature_hex, updated_by, updated_at)
@@ -7290,8 +7353,12 @@ export class SqliteReadWritePoolEngine {
       const billId = rawId || `HOLD-${Date.now()}-${randomBytes(3).toString('hex')}`;
       const existingIdx = heldBills.findIndex((b) => b.id === billId);
       const existingBill = existingIdx >= 0 ? heldBills[existingIdx]! : null;
+      if (!existingBill) {
+        this.assertNewHeldBillCapacity(heldBills.length);
+      }
 
-      if (existingBill?.activeClaimToken && input.claimToken && existingBill.activeClaimToken !== input.claimToken) {
+      const incomingClaimToken = input.claimToken?.trim() || '';
+      if (existingBill?.activeClaimToken && existingBill.activeClaimToken !== incomingClaimToken) {
         throw new Error(
           `HTTP 409 บิลพัก "${existingBill.referenceLabel}" กำลังถูกเรียกคิดเงินอยู่โดย ${existingBill.activeClaimedByName ?? 'เครื่องอื่น'}`
         );
@@ -7325,25 +7392,56 @@ export class SqliteReadWritePoolEngine {
         }
       }
 
-      const normalizedCart: HeldBillCartLineDto[] = rawCart.map((rawLine) => {
+      const usedPrevIndices = new Set<number>();
+      const matchedPrevByIncomingIdx: Array<HeldBillCartLineDto | null> = rawCart.map(() => null);
+      if (existingBill && !allowAuthorizedShrink) {
+        // Pass 1: exact cartKey match (1-to-1)
+        rawCart.forEach((rawLine, idx) => {
+          const obj = rawLine as Record<string, unknown>;
+          const rawKey = sanitizeGuestText(String(obj.cartKey ?? ''), 180);
+          if (!rawKey) return;
+          const prevIdx = existingBill.cart.findIndex(
+            (c, pIdx) => !usedPrevIndices.has(pIdx) && c.cartKey === rawKey
+          );
+          if (prevIdx >= 0) {
+            usedPrevIndices.add(prevIdx);
+            matchedPrevByIncomingIdx[idx] = existingBill.cart[prevIdx]!;
+          }
+        });
+        // Pass 2: fallback signature match for unmatched lines (1-to-1)
+        rawCart.forEach((rawLine, idx) => {
+          if (matchedPrevByIncomingIdx[idx]) return;
+          const obj = rawLine as Record<string, unknown>;
+          const incomingSig = this.buildHeldLineSignature({
+            variantId: String(obj.variantId ?? ''),
+            selectedModifierIds: Array.isArray(obj.selectedModifierIds)
+              ? (obj.selectedModifierIds as string[])
+              : [],
+            overrideLineTotalSatang:
+              typeof obj.overrideLineTotalSatang === 'number'
+                ? obj.overrideLineTotalSatang
+                : undefined,
+          });
+          const incomingNote =
+            typeof obj.guestNote === 'string' && obj.guestNote.trim()
+              ? sanitizeGuestText(obj.guestNote, 160)
+              : '';
+          const prevIdx = existingBill.cart.findIndex(
+            (c, pIdx) =>
+              !usedPrevIndices.has(pIdx) &&
+              this.buildHeldLineSignature(c) === incomingSig &&
+              (c.guestNote ?? '') === incomingNote
+          );
+          if (prevIdx >= 0) {
+            usedPrevIndices.add(prevIdx);
+            matchedPrevByIncomingIdx[idx] = existingBill.cart[prevIdx]!;
+          }
+        });
+      }
+
+      const normalizedCart: HeldBillCartLineDto[] = rawCart.map((rawLine, idx) => {
         const obj = rawLine as Record<string, unknown>;
-        const matchedPrev = existingBill && !allowAuthorizedShrink
-          ? existingBill.cart.find(
-              (c) =>
-                c.cartKey === String(obj.cartKey ?? '') ||
-                this.buildHeldLineSignature(c) ===
-                  this.buildHeldLineSignature({
-                    variantId: String(obj.variantId ?? ''),
-                    selectedModifierIds: Array.isArray(obj.selectedModifierIds)
-                      ? (obj.selectedModifierIds as string[])
-                      : [],
-                    overrideLineTotalSatang:
-                      typeof obj.overrideLineTotalSatang === 'number'
-                        ? obj.overrideLineTotalSatang
-                        : undefined,
-                  })
-            )
-          : null;
+        const matchedPrev = matchedPrevByIncomingIdx[idx] ?? null;
         const normalized = this.normalizeHeldCartLine(obj, billId, true, matchedPrev);
         if (allowAuthorizedShrink) {
           return {
@@ -7510,10 +7608,10 @@ export class SqliteReadWritePoolEngine {
         return heldBills;
       }
       const target = heldBills[idx]!;
+      const incomingClaimToken = input.claimToken?.trim() || '';
       if (
         target.activeClaimToken &&
-        input.claimToken &&
-        target.activeClaimToken !== input.claimToken &&
+        target.activeClaimToken !== incomingClaimToken &&
         input.force !== true
       ) {
         throw new Error(
@@ -7696,6 +7794,9 @@ export class SqliteReadWritePoolEngine {
     );
 
     const existingBill = existingIdx >= 0 ? heldBills[existingIdx]! : null;
+    if (!existingBill) {
+      this.assertNewHeldBillCapacity(heldBills.length);
+    }
     const heldBillId = existingBill
       ? existingBill.id
       : `HOLD-QR-${Date.now()}-${randomBytes(3).toString('hex')}`;

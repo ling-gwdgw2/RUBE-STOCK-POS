@@ -2992,6 +2992,7 @@ test('Phase 8M: Held Bill Protection — Non-destructive claim, Cashier shrink/d
       skipKdsEnqueue: true,
       heldBillId: t01Bill.id,
       expectedHeldBillVersion: 3,
+      heldBillClaimToken: 'CLAIM-PAY',
       lines: latestT01.cart.map((l) => ({
         variantId: l.variantId,
         quantityMilli: l.quantityMilli,
@@ -3000,6 +3001,17 @@ test('Phase 8M: Held Bill Protection — Non-destructive claim, Cashier shrink/d
         skipKds: true,
       })),
     };
+    const missingTokenCheckoutRes = await fetch(`${posBase}/api/pos/checkout`, {
+      method: 'POST',
+      headers: cash1Headers,
+      body: JSON.stringify({
+        ...validCheckoutBody,
+        idempotencyKey: 'IDEM-8M-NO-CLAIM',
+        heldBillClaimToken: undefined,
+      }),
+    });
+    assert.equal(missingTokenCheckoutRes.status, 409);
+
     const finalPayRes = await fetch(`${posBase}/api/pos/checkout`, {
       method: 'POST',
       headers: cash1Headers,
@@ -3934,6 +3946,882 @@ test('Phase 8O: Zero Thai leakage in lo/en UI locales (AST audit + 14-component 
       if (loc === 'lo') assert.ok(laoScriptRe.test(guestErrJson.error));
       if (loc === 'en') assert.ok(guestErrJson.error.includes('QR'));
     }
+  } finally {
+    await server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 8P: Regression tests for High-severity fixes (anchored HTTP status 401/403/409, 1-to-1 held line matching, strict claimToken & scale override)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-pos-phase8p-high-'));
+  const dbPath = path.join(tmpDir, 'rube_high_regressions.db');
+  const guestPort = await getFreeTcpPort();
+  const server = new RubePosInteractiveAppServer({
+    dbPath,
+    requireFirstRunWizard: false,
+    enforceApiSessionAuth: true,
+  });
+
+  try {
+    const { url: posBase } = await server.start(0, '127.0.0.1');
+
+    const pinLogin = async (pin: string, userId?: string, statelessOverride = false) => {
+      const r = await fetch(`${posBase}/api/auth/pin-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin,
+          ...(userId ? { userId } : {}),
+          ...(statelessOverride ? { statelessOverride: true } : {}),
+        }),
+      });
+      assert.equal(r.status, 200);
+      return (await r.json()) as {
+        sessionToken: string;
+        user: { id: string; role: string; displayName: string };
+      };
+    };
+
+    const ownerAuth = await pinLogin('999999', 'USR-OWNER-01');
+    const ownerHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ownerAuth.sessionToken}`,
+    };
+
+    const mgrRes = await fetch(`${posBase}/api/auth/users`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        username: 'mgr8p',
+        displayName: 'Manager 8P',
+        role: 'MANAGER',
+        pin: '111111',
+        active: true,
+      }),
+    });
+    assert.equal(mgrRes.status, 200);
+    const mgrId = ((await mgrRes.json()) as { user: { id: string } }).user.id;
+
+    const cashRes = await fetch(`${posBase}/api/auth/users`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        username: 'cash8p',
+        displayName: 'Cashier 8P',
+        role: 'CASHIER',
+        pin: '222222',
+        active: true,
+      }),
+    });
+    assert.equal(cashRes.status, 200);
+    const cashId = ((await cashRes.json()) as { user: { id: string } }).user.id;
+    const cashAuth = await pinLogin('222222', cashId);
+    const cashHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cashAuth.sessionToken}`,
+    };
+
+    // Enable QR ordering with Table "401"
+    const cfgRes = await fetch(`${posBase}/api/qr-ordering/config`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        enabled: true,
+        port: guestPort,
+        allowOpenTableSelection: true,
+        approvalMode: 'CASHIER_CONFIRM',
+        tableLabels: ['401'],
+      }),
+    });
+    assert.equal(cfgRes.status, 200);
+
+    const addVariant = async (
+      itemName: string,
+      sku: string,
+      priceSatang: number,
+      isWeightedScale = false
+    ) => {
+      const r = await fetch(`${posBase}/api/catalog/variant`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          itemName,
+          sku,
+          categoryId: isWeightedScale ? 'CAT-RETAIL' : 'CAT-CAFE',
+          unitName: isWeightedScale ? 'กก.' : 'ขวด',
+          priceSatang,
+          defaultPurchaseCostMicroBaht: 5_000_000,
+          initialStockMilli: 50_000,
+          isWeightedScale,
+        }),
+      });
+      assert.equal(r.status, 200);
+      return ((await r.json()) as { variant: { id: string; sku: string; priceSatang: number } })
+        .variant;
+    };
+
+    const drink = await addVariant('Crystal Water 600ml', 'SKU-8P-WATER', 1_000, false);
+    const beefScale = await addVariant('Wagyu Strip', 'SKU-8P-BEEF', 10_000, true);
+    const pausedItem = await addVariant('Seasonal Cake', 'SKU-8P-CAKE', 5_500, false);
+
+    // H1: Anchored status parsing ("Table 401" and "(4010 -> 1000)" deficit must NEVER return 401!)
+    const save401Bill = await fetch(`${posBase}/api/pos/held-bills`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        bill: {
+          id: 'HOLD-401',
+          outletId: 'OUTLET-HQ',
+          referenceLabel: '401',
+          orderType: 'DINE_IN',
+          taxMode: 'INCLUSIVE',
+          cart: [
+            {
+              cartKey: `${beefScale.id}::`,
+              variantId: beefScale.id,
+              itemName: 'Wagyu Strip',
+              variantName: 'มาตรฐาน',
+              sku: beefScale.sku,
+              unitName: 'กก.',
+              quantityMilli: 4_010,
+              unitPriceSatang: beefScale.priceSatang,
+              selectedModifierIds: [],
+              isWeightedScale: true,
+            },
+          ],
+          totalSatang: 40_100,
+          heldByName: 'Cashier 8P',
+          heldAtIso: new Date().toISOString(),
+        },
+      }),
+    });
+    assert.equal(save401Bill.status, 200);
+
+    const claim401 = await fetch(`${posBase}/api/pos/held-bills/claim`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({ outletId: 'OUTLET-HQ', id: 'HOLD-401', claimToken: 'TOK-401-A' }),
+    });
+    assert.equal(claim401.status, 200);
+
+    // Competing claim on table "401" -> must return 409, NOT 401
+    const conflict401 = await fetch(`${posBase}/api/pos/held-bills/claim`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({ outletId: 'OUTLET-HQ', id: 'HOLD-401', claimToken: 'TOK-401-B' }),
+    });
+    assert.equal(conflict401.status, 409);
+
+    // Deficit "(4010 -> 1000)" -> must return 403, NOT 401
+    const deficit4010 = await fetch(`${posBase}/api/pos/checkout`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        idempotencyKey: 'IDEM-8P-DEFICIT-4010',
+        outletId: 'OUTLET-HQ',
+        orderType: 'DINE_IN',
+        tableOrQueueNo: '401',
+        paymentMethod: 'CASH',
+        taxMode: 'INCLUSIVE',
+        discountSatang: 0,
+        heldBillId: 'HOLD-401',
+        expectedHeldBillVersion: 1,
+        heldBillClaimToken: 'TOK-401-A',
+        lines: [
+          {
+            variantId: beefScale.id,
+            quantityMilli: 1_000,
+            unitPriceSatang: beefScale.priceSatang,
+            selectedModifierIds: [],
+          },
+        ],
+      }),
+    });
+    assert.equal(deficit4010.status, 403);
+
+    // H4: Omitting claimToken on claimed bill MUST be rejected (409) on upsert, release, and checkout
+    const hijackUpsert = await fetch(`${posBase}/api/pos/held-bills`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        bill: {
+          id: 'HOLD-401',
+          outletId: 'OUTLET-HQ',
+          referenceLabel: '401',
+          orderType: 'DINE_IN',
+          taxMode: 'INCLUSIVE',
+          cart: [
+            {
+              cartKey: `${beefScale.id}::`,
+              variantId: beefScale.id,
+              itemName: 'Wagyu Strip',
+              variantName: 'มาตรฐาน',
+              sku: beefScale.sku,
+              unitName: 'กก.',
+              quantityMilli: 4_010,
+              unitPriceSatang: beefScale.priceSatang,
+              selectedModifierIds: [],
+              isWeightedScale: true,
+            },
+          ],
+          totalSatang: 40_100,
+          heldByName: 'Cashier 8P',
+          heldAtIso: new Date().toISOString(),
+        },
+      }),
+    });
+    assert.equal(hijackUpsert.status, 409);
+
+    const hijackRelease = await fetch(`${posBase}/api/pos/held-bills/release`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({ outletId: 'OUTLET-HQ', id: 'HOLD-401' }),
+    });
+    assert.equal(hijackRelease.status, 409);
+
+    const hijackCheckout = await fetch(`${posBase}/api/pos/checkout`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        idempotencyKey: 'IDEM-8P-NO-TOKEN',
+        outletId: 'OUTLET-HQ',
+        orderType: 'DINE_IN',
+        tableOrQueueNo: '401',
+        paymentMethod: 'CASH',
+        taxMode: 'INCLUSIVE',
+        discountSatang: 0,
+        heldBillId: 'HOLD-401',
+        expectedHeldBillVersion: 1,
+        lines: [
+          {
+            variantId: beefScale.id,
+            quantityMilli: 4_010,
+            unitPriceSatang: beefScale.priceSatang,
+            selectedModifierIds: [],
+          },
+        ],
+      }),
+    });
+    assert.equal(hijackCheckout.status, 409);
+
+    // Session MUST still be authenticated (not falsely logged out!)
+    const bootCheck = await fetch(`${posBase}/api/bootstrap?outletId=OUTLET-HQ`, {
+      headers: cashHeaders,
+    });
+    assert.equal(bootCheck.status, 200);
+
+    // Settle HOLD-401 cleanly with matching claimToken
+    const settle401 = await fetch(`${posBase}/api/pos/checkout`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        idempotencyKey: 'IDEM-8P-SETTLE-401',
+        outletId: 'OUTLET-HQ',
+        orderType: 'DINE_IN',
+        tableOrQueueNo: '401',
+        paymentMethod: 'CASH',
+        taxMode: 'INCLUSIVE',
+        discountSatang: 0,
+        heldBillId: 'HOLD-401',
+        expectedHeldBillVersion: 1,
+        heldBillClaimToken: 'TOK-401-A',
+        lines: [
+          {
+            variantId: beefScale.id,
+            quantityMilli: 4_010,
+            unitPriceSatang: beefScale.priceSatang,
+            selectedModifierIds: [],
+          },
+        ],
+      }),
+    });
+    assert.equal(settle401.status, 200);
+
+    // H3: Duplicate-signature lines (e.g. QR/KDS line + newly added line of same variant) must NOT inflate lockedMinQtyMilli
+    const guestBase = `http://127.0.0.1:${guestPort}`;
+    const qrOrderRes = await fetch(`${guestBase}/api/guest/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        tableLabel: '401',
+        entryChannel: 'QR',
+        lines: [{ variantId: drink.id, quantityCount: 2 }],
+      }),
+    });
+    assert.equal(qrOrderRes.status, 201);
+    const qrOrder = ((await qrOrderRes.json()) as { order: { id: string } }).order;
+
+    const acceptQr = await fetch(`${posBase}/api/qr-ordering/orders/accept`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({ outletId: 'OUTLET-HQ', guestOrderId: qrOrder.id }),
+    });
+    assert.equal(acceptQr.status, 200);
+    const acceptedBill = ((await acceptQr.json()) as {
+      heldBills: Array<{ id: string; version: number; cart: Array<Record<string, unknown>> }>;
+    }).heldBills[0]!;
+
+    // Upsert with KDS line + extra manual line (same signature) AND a price-embedded scale line (H5)
+    const upsertMixed = await fetch(`${posBase}/api/pos/held-bills`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        bill: {
+          id: acceptedBill.id,
+          outletId: 'OUTLET-HQ',
+          referenceLabel: '401',
+          orderType: 'DINE_IN',
+          taxMode: 'INCLUSIVE',
+          cart: [
+            ...acceptedBill.cart,
+            {
+              cartKey: `${drink.id}::`,
+              variantId: drink.id,
+              itemName: 'Crystal Water 600ml',
+              variantName: 'มาตรฐาน',
+              sku: drink.sku,
+              unitName: 'ขวด',
+              quantityMilli: 1_000,
+              unitPriceSatang: drink.priceSatang,
+              selectedModifierIds: [],
+              isWeightedScale: false,
+            },
+            {
+              cartKey: `${beefScale.id}::SCALE-1`,
+              variantId: beefScale.id,
+              itemName: 'Wagyu Strip',
+              variantName: 'มาตรฐาน',
+              sku: beefScale.sku,
+              unitName: 'กก.',
+              quantityMilli: 410,
+              unitPriceSatang: beefScale.priceSatang,
+              overrideLineTotalSatang: 4_500,
+              selectedModifierIds: [],
+              isWeightedScale: true,
+              scaleBadgeText: 'Prefix 21 · ฿45.00',
+            },
+            {
+              cartKey: `${pausedItem.id}::`,
+              variantId: pausedItem.id,
+              itemName: 'Seasonal Cake',
+              variantName: 'มาตรฐาน',
+              sku: pausedItem.sku,
+              unitName: 'ขวด',
+              quantityMilli: 1_000,
+              unitPriceSatang: pausedItem.priceSatang,
+              selectedModifierIds: [],
+              isWeightedScale: false,
+            },
+          ],
+          totalSatang: 13_000,
+          heldByName: 'Cashier 8P',
+          heldAtIso: new Date().toISOString(),
+        },
+      }),
+    });
+    assert.equal(upsertMixed.status, 200);
+    const updatedMixed = ((await upsertMixed.json()) as {
+      heldBills: Array<{
+        id: string;
+        version: number;
+        cart: Array<{ cartKey: string; variantId: string; quantityMilli: number; lockedMinQtyMilli?: number }>;
+      }>;
+    }).heldBills.find((b) => b.id === acceptedBill.id)!;
+
+    const kdsLine = updatedMixed.cart.find((c) => c.cartKey === `${drink.id}::::kds`)!;
+    const manualLine = updatedMixed.cart.find((c) => c.cartKey === `${drink.id}::`)!;
+    assert.equal(kdsLine.quantityMilli, 2_000);
+    assert.equal(kdsLine.lockedMinQtyMilli, 2_000);
+    assert.equal(manualLine.quantityMilli, 1_000);
+    assert.equal(
+      manualLine.lockedMinQtyMilli,
+      1_000,
+      'Second same-signature line MUST NOT inherit KDS line lockedMinQtyMilli (2000)'
+    );
+
+    // H5: Pause Seasonal Cake -> Manager PIN voids the paused item cleanly, and scale override + extra manual line settles cleanly
+    const pauseRes = await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        variantId: pausedItem.id,
+        itemName: 'Seasonal Cake',
+        sku: pausedItem.sku,
+        categoryId: 'CAT-CAFE',
+        unitName: 'ขวด',
+        priceSatang: pausedItem.priceSatang,
+        defaultPurchaseCostMicroBaht: 5_000_000,
+        active: false,
+      }),
+    });
+    assert.equal(pauseRes.status, 200);
+
+    const mgrOverride = await pinLogin('111111', mgrId, true);
+    const voidPausedRes = await fetch(`${posBase}/api/pos/held-bills/void-item`, {
+      method: 'POST',
+      headers: {
+        ...cashHeaders,
+        'X-Rube-Override-Token': mgrOverride.sessionToken,
+      },
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        id: updatedMixed.id,
+        expectedVersion: updatedMixed.version,
+        targetCartKey: `${pausedItem.id}::`,
+        nextQuantityMilli: 0,
+        voidReason: 'สินค้าพักขายชั่วคราว',
+      }),
+    });
+    assert.equal(voidPausedRes.status, 200);
+    const afterVoidPaused = (await voidPausedRes.json()) as {
+      heldBill: { id: string; version: number };
+    };
+
+    const claimMixed = await fetch(`${posBase}/api/pos/held-bills/claim`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        id: updatedMixed.id,
+        claimToken: 'TOK-MIXED',
+      }),
+    });
+    assert.equal(claimMixed.status, 200);
+
+    // Checkout preserves locked scale sticker (410g @ 45.00 override) + added manual 250g (25.00)
+    const settleMixed = await fetch(`${posBase}/api/pos/checkout`, {
+      method: 'POST',
+      headers: cashHeaders,
+      body: JSON.stringify({
+        idempotencyKey: 'IDEM-8P-MIXED-SETTLE',
+        outletId: 'OUTLET-HQ',
+        orderType: 'DINE_IN',
+        tableOrQueueNo: '401',
+        paymentMethod: 'CASH',
+        taxMode: 'INCLUSIVE',
+        discountSatang: 0,
+        skipKdsEnqueue: true,
+        heldBillId: updatedMixed.id,
+        expectedHeldBillVersion: afterVoidPaused.heldBill.version,
+        heldBillClaimToken: 'TOK-MIXED',
+        lines: [
+          {
+            variantId: drink.id,
+            quantityMilli: 2_000,
+            unitPriceSatang: drink.priceSatang,
+            selectedModifierIds: [],
+            skipKds: true,
+          },
+          {
+            variantId: drink.id,
+            quantityMilli: 1_000,
+            unitPriceSatang: drink.priceSatang,
+            selectedModifierIds: [],
+          },
+          {
+            variantId: beefScale.id,
+            quantityMilli: 410,
+            unitPriceSatang: beefScale.priceSatang,
+            overrideLineTotalSatang: 4_500,
+            selectedModifierIds: [],
+          },
+          {
+            variantId: beefScale.id,
+            quantityMilli: 250,
+            unitPriceSatang: beefScale.priceSatang,
+            selectedModifierIds: [],
+          },
+        ],
+      }),
+    });
+    assert.equal(settleMixed.status, 200);
+    const settledJson = (await settleMixed.json()) as { order: { totalSatang: number } };
+    // 3 * 1000 (3000) + 4500 (scale sticker) + 2500 (250g manual) = 10000
+    assert.equal(settledJson.order.totalSatang, 10_000);
+  } finally {
+    await server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 8Q: Regression tests for Medium/Low fixes (M1 SO-QRKDS exclusion, L5 100-bill 409 cap, L6 LA reprint rounding split, L7 BOT slip localization)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-pos-phase8q-medlow-'));
+  const dbPath = path.join(tmpDir, 'rube_medlow_regressions.db');
+  const guestPort = await getFreeTcpPort();
+  const server = new RubePosInteractiveAppServer({
+    dbPath,
+    requireFirstRunWizard: false,
+    enforceApiSessionAuth: true,
+  });
+
+  try {
+    const { url: posBase } = await server.start(0, '127.0.0.1');
+
+    const pinLogin = async (pin: string, userId?: string) => {
+      const r = await fetch(`${posBase}/api/auth/pin-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, ...(userId ? { userId } : {}) }),
+      });
+      assert.equal(r.status, 200);
+      return (await r.json()) as {
+        sessionToken: string;
+        user: { id: string; role: string; displayName: string };
+      };
+    };
+
+    const ownerAuth = await pinLogin('999999', 'USR-OWNER-01');
+    const ownerHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ownerAuth.sessionToken}`,
+    };
+
+    // Bootstrap ensures default catalog + open shift
+    const bootRes = await fetch(`${posBase}/api/bootstrap`, { headers: ownerHeaders });
+    assert.equal(bootRes.status, 200);
+
+    // Enable QR guest ordering
+    const qrCfgRes = await fetch(`${posBase}/api/qr-ordering/config`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        enabled: true,
+        port: guestPort,
+        allowOpenTableSelection: true,
+        approvalMode: 'CASHIER_CONFIRM',
+        tableLabels: ['T10'],
+      }),
+    });
+    assert.equal(qrCfgRes.status, 200);
+
+    // Create product (12,750 minor*100 = 1,275,000 satang -> works for both TH slip check & LA rounding check)
+    const addProdRes = await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        itemName: 'Signature Noodle Bowl',
+        sku: '8859990008001',
+        barcode: '8859990008001',
+        categoryId: 'CAT-CAFE',
+        unitName: 'Bowl',
+        priceSatang: 1_275_000,
+        defaultPurchaseCostMicroBaht: 5_000_000,
+        initialStockMilli: 100_000,
+      }),
+    });
+    assert.equal(addProdRes.status, 200);
+    const prodJson = (await addProdRes.json()) as { variant: { id: string; priceSatang: number } };
+    const dish = prodJson.variant;
+
+    // 1. M1: Submit QR order -> accept -> void held bill -> verify SO-QRKDS-* stays out of reports/history & sequence count
+    const guestBase = `http://127.0.0.1:${guestPort}`;
+    const guestRes = await fetch(`${guestBase}/api/guest/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        tableLabel: 'T10',
+        entryChannel: 'QR',
+        lines: [{ variantId: dish.id, quantityCount: 1 }],
+      }),
+    });
+    assert.equal(guestRes.status, 201);
+    const guestJson = (await guestRes.json()) as { order: { id: string } };
+
+    const acceptRes = await fetch(`${posBase}/api/qr-ordering/orders/accept`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ outletId: 'OUTLET-HQ', guestOrderId: guestJson.order.id }),
+    });
+    assert.equal(acceptRes.status, 200);
+    const acceptJson = (await acceptRes.json()) as {
+      order: { heldBillId: string; kdsSequenceIds: number[] };
+      kdsTickets: Array<{ kitchenOrderId: string; sequenceId: number; status: string }>;
+    };
+    const kdsTicket = acceptJson.kdsTickets.find(
+      (t) => t.sequenceId === acceptJson.order.kdsSequenceIds[0]
+    );
+    assert.ok(kdsTicket);
+
+    const voidHeldRes = await fetch(`${posBase}/api/pos/held-bills/void`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        id: acceptJson.order.heldBillId,
+        voidReason: 'Guest walked out before cooking',
+      }),
+    });
+    assert.equal(voidHeldRes.status, 200);
+
+    const ordersAfterVoidRes = await fetch(`${posBase}/api/pos/orders`, { headers: ownerHeaders });
+    assert.equal(ordersAfterVoidRes.status, 200);
+    const ordersAfterVoid = (await ordersAfterVoidRes.json()) as {
+      orders: Array<{ salesOrderId: string }>;
+    };
+    assert.equal(ordersAfterVoid.orders.length, 0);
+    assert.equal(
+      ordersAfterVoid.orders.some((o) => o.salesOrderId.startsWith('SO-QRKDS-')),
+      false
+    );
+
+    const reportsAfterVoidRes = await fetch(`${posBase}/api/reports?outletId=OUTLET-HQ`, {
+      headers: ownerHeaders,
+    });
+    assert.equal(reportsAfterVoidRes.status, 200);
+    const reportsAfterVoid = (await reportsAfterVoidRes.json()) as {
+      zReport: { voidedOrdersCount: number; completedOrdersCount: number } | null;
+      abbReport: { voidedInvoiceCount: number; invoices: Array<{ salesOrderId: string }> };
+    };
+    assert.ok(reportsAfterVoid.zReport);
+    assert.equal(reportsAfterVoid.zReport.voidedOrdersCount, 0);
+    assert.equal(reportsAfterVoid.zReport.completedOrdersCount, 0);
+    assert.equal(reportsAfterVoid.abbReport.voidedInvoiceCount, 0);
+    assert.equal(reportsAfterVoid.abbReport.invoices.length, 0);
+
+    // KDS ticket MUST be excluded from active/served list, marked CANCELLED in SQLite, and bump MUST reject with HTTP 409
+    const kdsTicketsRes = await fetch(
+      `${posBase}/api/kds/tickets?outletId=OUTLET-HQ&includeServed=true`,
+      { headers: ownerHeaders }
+    );
+    assert.equal(kdsTicketsRes.status, 200);
+    const kdsTicketsJson = (await kdsTicketsRes.json()) as {
+      tickets: Array<{ kitchenOrderId: string; status: string }>;
+    };
+    const cancelledTicket = kdsTicketsJson.tickets.find(
+      (t) => t.kitchenOrderId === kdsTicket.kitchenOrderId
+    );
+    assert.equal(cancelledTicket, undefined);
+
+    const kdsDbStatus = server.engine.executeRead((db) => {
+      const row = db
+        .prepare('SELECT status FROM kitchen_orders WHERE id = ?')
+        .get(kdsTicket.kitchenOrderId) as { status: string } | undefined;
+      return row?.status;
+    });
+    assert.equal(kdsDbStatus, 'CANCELLED');
+
+    const bumpCancelledRes = await fetch(`${posBase}/api/kds/bump`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        kitchenOrderId: kdsTicket.kitchenOrderId,
+        ackedSequenceId: kdsTicket.sequenceId,
+        newStatus: 'PREPARING',
+      }),
+    });
+    assert.equal(bumpCancelledRes.status, 409);
+
+    // 2. L7: Zero Thai characters in /api/pos/verify-slip-step1 under 'lo' & 'en' (valid KBANK BOT QR & invalid QR)
+    const thaiPattern = /[\u0E01-\u0E3A\u0E40-\u0E7F]/;
+    for (const loc of ['lo', 'en'] as const) {
+      const validSlipRes = await fetch(`${posBase}/api/pos/verify-slip-step1`, {
+        method: 'POST',
+        headers: { ...ownerHeaders, 'X-Rube-Locale': loc },
+        body: JSON.stringify({
+          miniQrRaw: '003700060000010103004021620261126SLIPQ8Q1',
+          taxMode: 'INCLUSIVE',
+          discountSatang: 0,
+          overrideAmountSatang: 1_500,
+        }),
+      });
+      assert.equal(validSlipRes.status, 200);
+      const validSlip = (await validSlipRes.json()) as {
+        valid: boolean;
+        bankDisplayNameThai: string;
+        visualPromptThai: string;
+      };
+      assert.equal(validSlip.valid, true);
+      assert.equal(thaiPattern.test(validSlip.bankDisplayNameThai), false);
+      assert.equal(thaiPattern.test(validSlip.visualPromptThai), false);
+
+      const badSlipRes = await fetch(`${posBase}/api/pos/verify-slip-step1`, {
+        method: 'POST',
+        headers: { ...ownerHeaders, 'X-Rube-Locale': loc },
+        body: JSON.stringify({
+          miniQrRaw: 'INVALID-BOT-QR-DATA',
+          taxMode: 'INCLUSIVE',
+          discountSatang: 0,
+          overrideAmountSatang: 1_500,
+        }),
+      });
+      assert.equal(badSlipRes.status, 200);
+      const badSlip = (await badSlipRes.json()) as {
+        valid: boolean;
+        errorMessageThai?: string;
+        bankDisplayNameThai: string;
+        visualPromptThai: string;
+      };
+      assert.equal(badSlip.valid, false);
+      assert.equal(thaiPattern.test(badSlip.errorMessageThai ?? ''), false);
+      assert.equal(thaiPattern.test(badSlip.bankDisplayNameThai), false);
+      assert.equal(thaiPattern.test(badSlip.visualPromptThai), false);
+    }
+
+    // 3. L6 + M1 seq check: Switch fiscal to Laos (LAK + 500 cash rounding), checkout pure cash with manual discount
+    const fiscalLaRes = await fetch(`${posBase}/api/settings/fiscal`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        countryCode: 'LA',
+        currencyCode: 'LAK',
+        uiLocale: 'lo',
+        receiptLocale: 'lo',
+        vatRateBps: 1000,
+        defaultTaxMode: 'INCLUSIVE',
+        cashRoundingStepMajor: 500,
+      }),
+    });
+    assert.equal(fiscalLaRes.status, 200);
+
+    // Price = 12,750 ₭ (1,275,000), manual discount = 100 ₭ (10,000) -> 12,650 ₭ -> rounds down to 12,500 ₭
+    // cashRoundingDiscountSatang = 15,000 (150 ₭); total DB discountSatang = 25,000 (250 ₭)
+    const laCheckoutRes = await fetch(`${posBase}/api/pos/checkout`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        idempotencyKey: 'PHASE8Q-LA-ROUND-1',
+        outletId: 'OUTLET-HQ',
+        terminalId: 'POS-TERM-01',
+        cashierId: ownerAuth.user.id,
+        orderType: 'DINE_IN',
+        tableOrQueueNo: 'L01',
+        taxMode: 'INCLUSIVE',
+        discountSatang: 10_000,
+        paymentMethod: 'CASH',
+        cashTenderedSatang: 1_500_000,
+        lines: [
+          {
+            variantId: dish.id,
+            quantityMilli: 1_000,
+            unitPriceSatang: dish.priceSatang,
+            selectedModifierIds: [],
+          },
+        ],
+      }),
+    });
+    assert.equal(laCheckoutRes.status, 200);
+    const laCheckout = (await laCheckoutRes.json()) as {
+      order: {
+        salesOrderId: string;
+        receiptNumber: string;
+        discountSatang: number;
+        cashRoundingDiscountSatang?: number;
+        totalSatang: number;
+      };
+    };
+    assert.ok(laCheckout.order.receiptNumber.endsWith('-000001'));
+    assert.equal(laCheckout.order.cashRoundingDiscountSatang, 15_000);
+    assert.equal(laCheckout.order.totalSatang, 1_250_000);
+
+    const ordersLaRes = await fetch(`${posBase}/api/pos/orders`, { headers: ownerHeaders });
+    assert.equal(ordersLaRes.status, 200);
+    const ordersLa = (await ordersLaRes.json()) as {
+      orders: Array<{
+        salesOrderId: string;
+        discountSatang: number;
+        cashRoundingDiscountSatang?: number;
+      }>;
+    };
+    const listedLa = ordersLa.orders.find((o) => o.salesOrderId === laCheckout.order.salesOrderId);
+    assert.ok(listedLa);
+    assert.equal(listedLa.cashRoundingDiscountSatang, 15_000);
+    assert.equal(listedLa.discountSatang, 25_000);
+
+    const reprintRes = await fetch(`${posBase}/api/pos/reprint`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ salesOrderId: laCheckout.order.salesOrderId }),
+    });
+    assert.equal(reprintRes.status, 200);
+    const reprintJson = (await reprintRes.json()) as {
+      printJob: { formattedTextLines: string[] };
+    };
+    const reprintText = reprintJson.printJob.formattedTextLines.join('\n');
+    assert.ok(reprintText.includes('ສ່ວນຫຼຸດ: 100 ₭'));
+    assert.ok(reprintText.includes('ປັດເສດເງິນສົດ: -150 ₭'));
+
+    // 4. L5: Enforce 100 held-bill capacity per outlet with HTTP 409 (no silent eviction)
+    for (let i = 1; i <= 100; i += 1) {
+      const saveRes = await fetch(`${posBase}/api/pos/held-bills`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          bill: {
+            id: `HOLD-CAP-${i}`,
+            referenceLabel: `CAP-${i}`,
+            orderType: 'DINE_IN',
+            taxMode: 'INCLUSIVE',
+            cart: [],
+            totalSatang: 0,
+            heldByName: 'Owner',
+            heldAtIso: new Date().toISOString(),
+          },
+        }),
+      });
+      assert.equal(saveRes.status, 200);
+    }
+
+    // Updating existing held bill #1 while at capacity MUST succeed
+    const updateExistingRes = await fetch(`${posBase}/api/pos/held-bills`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        bill: {
+          id: 'HOLD-CAP-1',
+          version: 1,
+          referenceLabel: 'CAP-1-UPDATED',
+          orderType: 'DINE_IN',
+          taxMode: 'INCLUSIVE',
+          cart: [],
+          totalSatang: 0,
+          heldByName: 'Owner',
+          heldAtIso: new Date().toISOString(),
+        },
+      }),
+    });
+    assert.equal(updateExistingRes.status, 200);
+
+    // Adding a 101st new held bill MUST fail with HTTP 409 and localize cleanly under 'en'
+    const overflowRes = await fetch(`${posBase}/api/pos/held-bills`, {
+      method: 'POST',
+      headers: { ...ownerHeaders, 'X-Rube-Locale': 'en' },
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        bill: {
+          id: 'HOLD-CAP-101',
+          referenceLabel: 'CAP-101',
+          orderType: 'DINE_IN',
+          taxMode: 'INCLUSIVE',
+          cart: [],
+          totalSatang: 0,
+          heldByName: 'Owner',
+          heldAtIso: new Date().toISOString(),
+        },
+      }),
+    });
+    assert.equal(overflowRes.status, 409);
+    const overflowErr = (await overflowRes.json()) as { error: string };
+    assert.equal(thaiPattern.test(overflowErr.error), false);
+
+    const heldListRes = await fetch(`${posBase}/api/pos/held-bills?outletId=OUTLET-HQ`, {
+      headers: ownerHeaders,
+    });
+    assert.equal(heldListRes.status, 200);
+    const heldListJson = (await heldListRes.json()) as {
+      heldBills: Array<{ id: string; referenceLabel: string }>;
+    };
+    assert.equal(heldListJson.heldBills.length, 100);
+    assert.ok(heldListJson.heldBills.some((b) => b.id === 'HOLD-CAP-1'));
   } finally {
     await server.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });

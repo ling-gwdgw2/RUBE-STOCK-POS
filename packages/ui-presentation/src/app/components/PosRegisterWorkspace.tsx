@@ -69,12 +69,14 @@ import {
 import { canApproveVoidWithoutOverride } from '../utils/rbac.ts';
 import { renderThaiReceiptTo203DpiCanvasRaster } from '../utils/thai-canvas-rasterizer.ts';
 import type {
+  ActiveHeldBillMeta,
   BootstrapPayload,
   CartItem,
   CatalogVariantDetailDto,
   CheckoutOrderRequest,
   GuestOrderRecordDto,
   GuestServiceCallDto,
+  HeldBillCartLineDto,
   HeldBillRecordDto,
   ModifierDto,
   PrintedReceiptPreview,
@@ -98,6 +100,18 @@ interface PosRegisterWorkspaceProps {
   currentUser: StaffUserDto;
   cart: CartItem[];
   setCart: React.Dispatch<React.SetStateAction<CartItem[]>>;
+  activeHeldBillMeta?: ActiveHeldBillMeta | null | undefined;
+  setActiveHeldBillMeta?: React.Dispatch<React.SetStateAction<ActiveHeldBillMeta | null>> | undefined;
+  orderType?: CheckoutOrderRequest['orderType'] | undefined;
+  setOrderType?: React.Dispatch<React.SetStateAction<CheckoutOrderRequest['orderType']>> | undefined;
+  queueOrTableLabel?: string | undefined;
+  setQueueOrTableLabel?: React.Dispatch<React.SetStateAction<string>> | undefined;
+  taxMode?: TaxMode | undefined;
+  setTaxMode?: React.Dispatch<React.SetStateAction<TaxMode>> | undefined;
+  discountMode?: 'BAHT' | 'PERCENT' | undefined;
+  setDiscountMode?: React.Dispatch<React.SetStateAction<'BAHT' | 'PERCENT'>> | undefined;
+  discountInput?: string | undefined;
+  setDiscountInput?: React.Dispatch<React.SetStateAction<string>> | undefined;
   searchQuery: string;
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   rollbackCount: number;
@@ -217,6 +231,88 @@ function withManualCartLineQty(line: CartItem, nextQuantityMilli: number): CartI
     ...rest,
     quantityMilli: nextQuantityMilli,
   };
+}
+
+function toPersistedHeldBillCart(lines: ReadonlyArray<CartItem>): HeldBillCartLineDto[] {
+  return lines.map(({ unavailableReason: _omitUnavailable, ...rest }) => rest);
+}
+
+function mergeReconciledCartWithLocalAdditions(
+  reconciledCart: CartItem[],
+  currentCart: CartItem[]
+): CartItem[] {
+  const extraQtyByCartKey = new Map<string, number>();
+  for (const c of currentCart) {
+    if (
+      (c.heldLineLocked || c.kdsDispatched) &&
+      c.lockedMinQtyMilli &&
+      c.quantityMilli > c.lockedMinQtyMilli
+    ) {
+      extraQtyByCartKey.set(
+        c.cartKey,
+        (extraQtyByCartKey.get(c.cartKey) ?? 0) + (c.quantityMilli - c.lockedMinQtyMilli)
+      );
+    }
+  }
+  const merged = reconciledCart.map((r) => {
+    const extra = extraQtyByCartKey.get(r.cartKey);
+    return extra ? { ...r, quantityMilli: r.quantityMilli + extra } : r;
+  });
+  const unlockedAdditions = currentCart.filter(
+    (c) => !c.heldLineLocked && !c.kdsDispatched && !merged.some((r) => r.cartKey === c.cartKey)
+  );
+  return [...merged, ...unlockedAdditions];
+}
+
+function applyManualQtyToCartLines(
+  prev: CartItem[],
+  line: CartItem,
+  nextQuantityMilli: number,
+  getMinLocked: (item: CartItem) => number
+): CartItem[] {
+  if (nextQuantityMilli <= 0) {
+    return prev.filter((c) => c.cartKey !== line.cartKey);
+  }
+  if (
+    line.overrideLineTotalSatang !== undefined &&
+    getMinLocked(line) > 0 &&
+    nextQuantityMilli > line.quantityMilli
+  ) {
+    const deltaQtyMilli = nextQuantityMilli - line.quantityMilli;
+    const sortedMods = [...line.selectedModifierIds].sort();
+    const baseKey = `${line.variantId}::${sortedMods.join(',')}`;
+    const manualKey = baseKey === line.cartKey ? `${baseKey}::manual` : baseKey;
+    const existingManualIdx = prev.findIndex(
+      (c) =>
+        c.cartKey === manualKey &&
+        !c.heldLineLocked &&
+        !c.kdsDispatched &&
+        c.overrideLineTotalSatang === undefined
+    );
+    if (existingManualIdx >= 0) {
+      return prev.map((c, idx) =>
+        idx === existingManualIdx
+          ? { ...c, quantityMilli: c.quantityMilli + deltaQtyMilli }
+          : c
+      );
+    }
+    return [
+      ...prev,
+      {
+        cartKey: manualKey,
+        variantId: line.variantId,
+        itemName: line.itemName,
+        variantName: line.variantName,
+        sku: line.sku,
+        unitName: line.unitName,
+        quantityMilli: deltaQtyMilli,
+        unitPriceSatang: line.unitPriceSatang,
+        selectedModifierIds: sortedMods,
+        isWeightedScale: line.isWeightedScale,
+      },
+    ];
+  }
+  return prev.map((c) => (c.cartKey === line.cartKey ? withManualCartLineQty(c, nextQuantityMilli) : c));
 }
 
 /**
@@ -371,6 +467,18 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   currentUser,
   cart,
   setCart,
+  activeHeldBillMeta: controlledActiveHeldBillMeta,
+  setActiveHeldBillMeta: setControlledActiveHeldBillMeta,
+  orderType: controlledOrderType,
+  setOrderType: setControlledOrderType,
+  queueOrTableLabel: controlledQueueOrTableLabel,
+  setQueueOrTableLabel: setControlledQueueOrTableLabel,
+  taxMode: controlledTaxMode,
+  setTaxMode: setControlledTaxMode,
+  discountMode: controlledDiscountMode,
+  setDiscountMode: setControlledDiscountMode,
+  discountInput: controlledDiscountInput,
+  setDiscountInput: setControlledDiscountInput,
   searchQuery,
   setSearchQuery,
   rollbackCount,
@@ -411,20 +519,29 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   >(defaultLayout);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [scanMultiplier, setScanMultiplier] = useState<number>(1);
-  const [orderType, setOrderType] = useState<CheckoutOrderRequest['orderType']>(
+  const [localOrderType, setLocalOrderType] = useState<CheckoutOrderRequest['orderType']>(
     bootstrap.profile === 'RETAIL' ? 'RETAIL' : 'TAKEAWAY'
   );
-  const [queueOrTableLabel, setQueueOrTableLabel] = useState<string>('');
-  const [taxMode, setTaxMode] = useState<TaxMode>(fiscal.defaultTaxMode);
+  const orderType = controlledOrderType ?? localOrderType;
+  const setOrderType = setControlledOrderType ?? setLocalOrderType;
+
+  const [localQueueOrTableLabel, setLocalQueueOrTableLabel] = useState<string>('');
+  const queueOrTableLabel = controlledQueueOrTableLabel ?? localQueueOrTableLabel;
+  const setQueueOrTableLabel = setControlledQueueOrTableLabel ?? setLocalQueueOrTableLabel;
+
+  const [localTaxMode, setLocalTaxMode] = useState<TaxMode>(fiscal.defaultTaxMode);
+  const taxMode = controlledTaxMode ?? localTaxMode;
+  const setTaxMode = setControlledTaxMode ?? setLocalTaxMode;
   const [laoSenderBankCode, setLaoSenderBankCode] = useState<string>('BCEL');
 
-  useEffect(() => {
-    setTaxMode(fiscal.defaultTaxMode);
-  }, [fiscal.countryCode, fiscal.defaultTaxMode]);
-
   // Discount supports either Baht (THB) or Percentage (%)
-  const [discountMode, setDiscountMode] = useState<'BAHT' | 'PERCENT'>('BAHT');
-  const [discountInput, setDiscountInput] = useState<string>('0');
+  const [localDiscountMode, setLocalDiscountMode] = useState<'BAHT' | 'PERCENT'>('BAHT');
+  const discountMode = controlledDiscountMode ?? localDiscountMode;
+  const setDiscountMode = setControlledDiscountMode ?? setLocalDiscountMode;
+
+  const [localDiscountInput, setLocalDiscountInput] = useState<string>('0');
+  const discountInput = controlledDiscountInput ?? localDiscountInput;
+  const setDiscountInput = setControlledDiscountInput ?? setLocalDiscountInput;
 
   // Active selected cart line for inline exact quantity editing
   const [editingCartKey, setEditingCartKey] = useState<string | null>(null);
@@ -435,16 +552,33 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     () => bootstrap.heldBills ?? []
   );
   const [syncingHeldBills, setSyncingHeldBills] = useState<boolean>(false);
-  const [activeHeldBillMeta, setActiveHeldBillMeta] = useState<{
-    id: string;
-    referenceLabel: string;
-    version: number;
-    claimToken: string;
-  } | null>(null);
+  const [localActiveHeldBillMeta, setLocalActiveHeldBillMeta] = useState<ActiveHeldBillMeta | null>(
+    null
+  );
+  const activeHeldBillMeta =
+    controlledActiveHeldBillMeta !== undefined ? controlledActiveHeldBillMeta : localActiveHeldBillMeta;
+  const setActiveHeldBillMeta = setControlledActiveHeldBillMeta ?? setLocalActiveHeldBillMeta;
 
+  const prevFiscalKeyRef = useRef<string>(`${fiscal.countryCode}:${fiscal.defaultTaxMode}`);
   useEffect(() => {
-    setActiveHeldBillMeta(null);
-  }, [outletId]);
+    const nextFiscalKey = `${fiscal.countryCode}:${fiscal.defaultTaxMode}`;
+    if (prevFiscalKeyRef.current !== nextFiscalKey) {
+      prevFiscalKeyRef.current = nextFiscalKey;
+      if (!setControlledTaxMode && !activeHeldBillMeta) {
+        setTaxMode(fiscal.defaultTaxMode);
+      }
+    }
+  }, [activeHeldBillMeta, fiscal.countryCode, fiscal.defaultTaxMode, setControlledTaxMode, setTaxMode]);
+
+  const prevOutletIdRef = useRef<string>(outletId);
+  useEffect(() => {
+    if (prevOutletIdRef.current !== outletId) {
+      prevOutletIdRef.current = outletId;
+      if (!setControlledActiveHeldBillMeta) {
+        setActiveHeldBillMeta(null);
+      }
+    }
+  }, [outletId, setActiveHeldBillMeta, setControlledActiveHeldBillMeta]);
 
   // Local LAN QR Table Ordering Inbox & Table QR Slip Modal
   const [qrGuestOrders, setQrGuestOrders] = useState<GuestOrderRecordDto[]>(
@@ -620,6 +754,26 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     }
   }, [posSubView, refreshServerHeldBills]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void posTransport
+        .listHeldBills(outletId)
+        .then((res) => {
+          if (!cancelled) {
+            setHeldBills(res.heldBills);
+          }
+        })
+        .catch(() => {
+          // ignore transient network errors
+        });
+    }, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [outletId]);
+
   // Modifier customization dialog state (supports both new item and editing an existing cart line)
   const [customizingVariant, setCustomizingVariant] = useState<CatalogVariantDetailDto | null>(
     null
@@ -710,17 +864,24 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     [bootstrap.profile, locale]
   );
 
+  const prevProfileRef = useRef(bootstrap.profile);
   useEffect(() => {
-    if (bootstrap.profile === 'RETAIL') {
-      setPosSubView('SCAN_LEDGER');
-      setOrderType('RETAIL');
-    } else if (bootstrap.profile === 'HOSPITALITY') {
-      setPosSubView('STUDIO_CARDS');
-      setOrderType('DINE_IN');
-    } else if (!allowedOrderTypes.some((o) => o.value === orderType)) {
+    const profileChanged = prevProfileRef.current !== bootstrap.profile;
+    prevProfileRef.current = bootstrap.profile;
+    if (profileChanged) {
+      if (bootstrap.profile === 'RETAIL') {
+        setPosSubView('SCAN_LEDGER');
+        if (!activeHeldBillMeta) setOrderType('RETAIL');
+      } else if (bootstrap.profile === 'HOSPITALITY') {
+        setPosSubView('STUDIO_CARDS');
+        if (!activeHeldBillMeta) setOrderType('DINE_IN');
+      } else if (!activeHeldBillMeta && !allowedOrderTypes.some((o) => o.value === orderType)) {
+        setOrderType(allowedOrderTypes[0]?.value ?? 'TAKEAWAY');
+      }
+    } else if (!activeHeldBillMeta && !allowedOrderTypes.some((o) => o.value === orderType)) {
       setOrderType(allowedOrderTypes[0]?.value ?? 'TAKEAWAY');
     }
-  }, [allowedOrderTypes, bootstrap.profile]);
+  }, [activeHeldBillMeta, allowedOrderTypes, bootstrap.profile, orderType, setOrderType]);
 
   const modifiersById = useMemo(() => {
     return new Map<string, ModifierDto>(bootstrap.modifiers.map((m) => [m.id, m]));
@@ -1010,47 +1171,67 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
   const reconcileCartFromHeldBill = useCallback(
     (held: HeldBillRecordDto) => {
+      const unavailableNames: string[] = [];
       const droppedNames: string[] = [];
       const repricedNames: string[] = [];
       let droppedModifiersCount = 0;
       const reconciledCart: CartItem[] = [];
 
       for (const line of held.cart) {
+        const isLockedLine = Boolean(line.heldLineLocked ?? true);
         const variant = bootstrap.catalogDetailed.find((v) => v.id === line.variantId);
-        if (!variant || !variant.active) {
+        const isVariantUnavailable = !variant || !variant.active;
+        if (isVariantUnavailable && !isLockedLine) {
           droppedNames.push(line.itemName);
           continue;
         }
         const validModIds = line.selectedModifierIds.filter((id) => modifiersById.has(id));
-        if (validModIds.length < line.selectedModifierIds.length) {
+        const hasMissingMods = validModIds.length < line.selectedModifierIds.length;
+        if (hasMissingMods) {
           droppedModifiersCount += line.selectedModifierIds.length - validModIds.length;
         }
-        const sortedMods = [...validModIds].sort();
+        const finalModIds = isLockedLine
+          ? [...line.selectedModifierIds].sort()
+          : [...validModIds].sort();
         const hasScaleOverride = line.overrideLineTotalSatang !== undefined;
-        const isLockedLine = Boolean(line.heldLineLocked ?? true);
         const nextUnitPriceSatang =
-          hasScaleOverride || isLockedLine || line.kdsDispatched
+          isVariantUnavailable || hasScaleOverride || isLockedLine || line.kdsDispatched
             ? line.unitPriceSatang
             : variant.priceSatang;
-        if (!hasScaleOverride && !isLockedLine && line.unitPriceSatang !== variant.priceSatang) {
+        if (
+          variant &&
+          !isVariantUnavailable &&
+          !hasScaleOverride &&
+          !isLockedLine &&
+          line.unitPriceSatang !== variant.priceSatang
+        ) {
           repricedNames.push(variant.itemName);
         }
         const nextCartKey =
           hasScaleOverride || line.scaleBadgeText || line.kdsDispatched || line.guestNote || line.cartKey
             ? line.cartKey
-            : `${variant.id}::${sortedMods.join(',')}`;
+            : `${line.variantId}::${finalModIds.join(',')}`;
+
+        const unavailableReason: CartItem['unavailableReason'] = isVariantUnavailable
+          ? 'ITEM_INACTIVE'
+          : isLockedLine && hasMissingMods
+            ? 'MODIFIER_DELETED'
+            : undefined;
+        if (isVariantUnavailable) {
+          unavailableNames.push(line.itemName);
+        }
 
         const reconciledLine: CartItem = {
           cartKey: nextCartKey,
-          variantId: variant.id,
-          itemName: variant.itemName,
-          variantName: variant.variantName,
-          sku: variant.sku,
-          unitName: variant.unitName,
+          variantId: variant?.id ?? line.variantId,
+          itemName: variant?.itemName ?? line.itemName,
+          variantName: variant?.variantName ?? line.variantName,
+          sku: variant?.sku ?? line.sku,
+          unitName: variant?.unitName ?? line.unitName,
           quantityMilli: line.quantityMilli,
           unitPriceSatang: nextUnitPriceSatang,
-          selectedModifierIds: sortedMods,
-          isWeightedScale: variant.isWeightedScale,
+          selectedModifierIds: finalModIds,
+          isWeightedScale: variant?.isWeightedScale ?? line.isWeightedScale,
           ...(line.scaleBadgeText !== undefined ? { scaleBadgeText: line.scaleBadgeText } : {}),
           ...(line.overrideLineTotalSatang !== undefined
             ? { overrideLineTotalSatang: line.overrideLineTotalSatang }
@@ -1060,11 +1241,21 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           heldLineLocked: isLockedLine,
           lockedMinQtyMilli: Math.max(1, line.lockedMinQtyMilli ?? line.quantityMilli),
           heldBillOriginId: held.id,
+          ...(unavailableReason ? { unavailableReason } : {}),
         };
         reconciledCart.push(reconciledLine);
       }
 
       const warnings: string[] = [];
+      if (unavailableNames.length > 0) {
+        warnings.push(
+          pick(
+            `มีรายการที่พักขาย/ถูกลบ ${unavailableNames.length} รายการ (ต้องใช้ PIN ผู้จัดการยกเลิก: ${unavailableNames.join(', ')})`,
+            `ມີລາຍການທີ່ພັກຂາຍ/ຖືກລຶບ ${unavailableNames.length} ລາຍການ (ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການຍົກເລີກ: ${unavailableNames.join(', ')})`,
+            `${unavailableNames.length} paused/deleted item(s) require Manager PIN void (${unavailableNames.join(', ')})`
+          )
+        );
+      }
       if (droppedNames.length > 0) {
         warnings.push(
           pick(
@@ -1086,9 +1277,9 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       if (droppedModifiersCount > 0) {
         warnings.push(
           pick(
-            `ตัดตัวเลือกเสริมที่ถูกลบ ${droppedModifiersCount} รายการ`,
-            `ຕັດຕົວເລືອກເສີມທີ່ຖືກລຶບ ${droppedModifiersCount} ລາຍການ`,
-            `Removed ${droppedModifiersCount} deleted modifier(s)`
+            `พบตัวเลือกเสริมที่ถูกลบ ${droppedModifiersCount} รายการ`,
+            `ພົບຕົວເລືອກເສີມທີ່ຖືກລຶບ ${droppedModifiersCount} ລາຍການ`,
+            `Found ${droppedModifiersCount} deleted modifier(s)`
           )
         );
       }
@@ -1097,8 +1288,47 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     [bootstrap.catalogDetailed, modifiersById, pick]
   );
 
+  // Re-evaluate cart line availability reactively whenever fresh bootstrap catalog/modifiers arrive
+  // (e.g., async refresh triggered during Recall or cross-terminal product deactivation).
+  useEffect(() => {
+    if (!bootstrap.isSessionAuthenticated || bootstrap.catalogDetailed.length === 0) return;
+    const variantsById = new Map(bootstrap.catalogDetailed.map((v) => [v.id, v]));
+    setCart((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next: CartItem[] = [];
+      for (const line of prev) {
+        const variant = variantsById.get(line.variantId);
+        const isVariantUnavailable = !variant || !variant.active;
+        const isLockedLine = Boolean(line.heldLineLocked || line.kdsDispatched);
+        if (isVariantUnavailable && !isLockedLine) {
+          changed = true;
+          continue;
+        }
+        const hasMissingMods = line.selectedModifierIds.some((id) => !modifiersById.has(id));
+        const nextReason: CartItem['unavailableReason'] = isVariantUnavailable
+          ? 'ITEM_INACTIVE'
+          : isLockedLine && hasMissingMods
+            ? 'MODIFIER_DELETED'
+            : undefined;
+        if (line.unavailableReason !== nextReason) {
+          changed = true;
+          if (nextReason) {
+            next.push({ ...line, unavailableReason: nextReason });
+          } else {
+            const { unavailableReason: _cleared, ...rest } = line;
+            next.push(rest);
+          }
+        } else {
+          next.push(line);
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [bootstrap.catalogDetailed, bootstrap.isSessionAuthenticated, modifiersById, setCart]);
+
   const parkActiveHeldBillBackToQueue = useCallback(
-    async (meta: { id: string; referenceLabel: string; claimToken: string; version: number }) => {
+    async (meta: ActiveHeldBillMeta) => {
       const serverBill = heldBills.find((b) => b.id === meta.id);
       const hasAdditions =
         !serverBill ||
@@ -1118,7 +1348,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             taxMode,
             discountMode,
             discountInput,
-            cart,
+            cart: toPersistedHeldBillCart(cart),
             totalSatang: cartSummary.totalSatang,
             heldByName: serverBill?.heldByName ?? currentUser.displayName,
             heldAtIso: serverBill?.heldAtIso ?? new Date().toISOString(),
@@ -1170,22 +1400,23 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('409') || msg.includes('บิลพัก') || msg.includes('ບິນພັກ') || msg.includes('Held bill')) {
+      const lowerMsg = msg.toLowerCase();
+      if (/^HTTP\s+409\b/.test(msg) || msg.includes('บิลพัก') || msg.includes('ບິນພັກ') || lowerMsg.includes('held bill') || lowerMsg.includes('held-bill')) {
         void refreshServerHeldBills();
+      }
+      if (/^HTTP\s+409\b/.test(msg) || lowerMsg.includes('inactive or deleted')) {
+        void onRefreshState();
       }
       onToast(msg, 'error');
     } finally {
       holdRecallInFlightRef.current = false;
     }
-  }, [activeHeldBillMeta, onRefreshState, onToast, parkActiveHeldBillBackToQueue, pick, setCart]);
+  }, [activeHeldBillMeta, onRefreshState, onToast, parkActiveHeldBillBackToQueue, pick, refreshServerHeldBills, setActiveHeldBillMeta, setCart, setDiscountInput, setQueueOrTableLabel]);
 
   const handleSyncUpdatedHeldBillFromServer = useCallback(() => {
     if (!activeHeldBillMeta || !latestActiveHeldBill) return;
     const { reconciledCart, warnings } = reconcileCartFromHeldBill(latestActiveHeldBill);
-    const unlockedLocal = cart.filter(
-      (c) => !c.heldLineLocked && !c.kdsDispatched && !reconciledCart.some((r) => r.cartKey === c.cartKey)
-    );
-    setCart([...reconciledCart, ...unlockedLocal]);
+    setCart(mergeReconciledCartWithLocalAdditions(reconciledCart, cart));
     setActiveHeldBillMeta({
       ...activeHeldBillMeta,
       version: Number(latestActiveHeldBill.version ?? activeHeldBillMeta.version + 1),
@@ -1204,7 +1435,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           ),
       'success'
     );
-  }, [activeHeldBillMeta, cart, latestActiveHeldBill, onToast, pick, reconcileCartFromHeldBill, setCart]);
+  }, [activeHeldBillMeta, cart, latestActiveHeldBill, onToast, pick, reconcileCartFromHeldBill, setActiveHeldBillMeta, setCart]);
 
   const handleOpenVoidHeldBillModal = useCallback(
     (held: HeldBillRecordDto) => {
@@ -1256,7 +1487,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         },
       });
     },
-    [activeHeldBillMeta?.id, money, onRefreshState, onToast, outletId, pick, setCart, t]
+    [activeHeldBillMeta?.id, money, onRefreshState, onToast, outletId, pick, setActiveHeldBillMeta, setCart, setDiscountInput, setQueueOrTableLabel, t]
   );
 
   const handleRequestReduceOrRemoveCartLine = useCallback(
@@ -1264,13 +1495,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       const clampedNext = Math.max(0, nextQuantityMilli);
       const minLocked = getLineLockedMinMilli(line);
       if (minLocked <= 0 || clampedNext >= minLocked) {
-        if (clampedNext <= 0) {
-          setCart((prev) => prev.filter((c) => c.cartKey !== line.cartKey));
-        } else {
-          setCart((prev) =>
-            prev.map((c) => (c.cartKey === line.cartKey ? withManualCartLineQty(c, clampedNext) : c))
-          );
-        }
+        setCart((prev) => applyManualQtyToCartLines(prev, line, clampedNext, getLineLockedMinMilli));
         return;
       }
 
@@ -1326,13 +1551,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
               );
             } else {
               const { reconciledCart } = reconcileCartFromHeldBill(res.heldBill);
-              const unlockedAdditions = cart.filter(
-                (c) =>
-                  !c.heldLineLocked &&
-                  !c.kdsDispatched &&
-                  !reconciledCart.some((r) => r.cartKey === c.cartKey)
-              );
-              setCart([...reconciledCart, ...unlockedAdditions]);
+              setCart(mergeReconciledCartWithLocalAdditions(reconciledCart, cart));
               setActiveHeldBillMeta({
                 ...activeHeldBillMeta,
                 version: Number(res.heldBill.version ?? activeHeldBillMeta.version + 1),
@@ -1379,7 +1598,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       pick,
       queueOrTableLabel,
       reconcileCartFromHeldBill,
+      setActiveHeldBillMeta,
       setCart,
+      setDiscountInput,
+      setQueueOrTableLabel,
     ]
   );
 
@@ -1408,7 +1630,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       `${pick('คิวพัก', 'ຄິວພັກ', 'Hold')} #${String(heldBills.length + 1).padStart(2, '0')}`;
     const recordId =
       activeHeldBillMeta?.id ?? `HOLD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const lockedCart: CartItem[] = cart.map((c) => ({
+    const lockedCart: HeldBillCartLineDto[] = toPersistedHeldBillCart(cart).map((c) => ({
       ...c,
       heldLineLocked: true,
       lockedMinQtyMilli: Math.max(c.lockedMinQtyMilli ?? 0, c.quantityMilli),
@@ -1459,8 +1681,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('409') || msg.includes('บิลพัก') || msg.includes('ບິນພັກ') || msg.includes('Held bill')) {
+      const lowerMsg = msg.toLowerCase();
+      if (/^HTTP\s+409\b/.test(msg) || msg.includes('บิลพัก') || msg.includes('ບິນພັກ') || lowerMsg.includes('held bill') || lowerMsg.includes('held-bill')) {
         void refreshServerHeldBills();
+      }
+      if (/^HTTP\s+409\b/.test(msg) || lowerMsg.includes('inactive or deleted')) {
+        void onRefreshState();
       }
       onToast(msg, 'error');
     } finally {
@@ -1481,7 +1707,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     outletId,
     pick,
     queueOrTableLabel,
+    refreshServerHeldBills,
+    setActiveHeldBillMeta,
     setCart,
+    setDiscountInput,
+    setQueueOrTableLabel,
     taxMode,
   ]);
 
@@ -1561,7 +1791,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       void refreshServerHeldBills();
-      if (!forceTakeover && msg.includes('409')) {
+      if (!forceTakeover && /^HTTP\s+409\b/.test(msg)) {
         setConfirmAction({
           title: pick(
             `บิลพัก "${held.referenceLabel}" กำลังค้างสถานะเรียกคิดเงิน`,
@@ -1870,6 +2100,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     ]
   );
 
+  const getUnavailableCartWarning = useCallback((): string | null => {
+    const unavailableItem = cart.find((l) => Boolean(l.unavailableReason));
+    if (!unavailableItem) return null;
+    return pick(
+      `รายการ "${unavailableItem.itemName}" ถูกพักขายหรือลบตัวเลือกเสริมแล้ว กรุณากดปุ่มแม่กุญแจรายบรรทัดเพื่อขอ PIN ผู้จัดการยกเลิกก่อนชำระเงิน`,
+      `ລາຍການ "${unavailableItem.itemName}" ຖືກພັກຂາຍ ຫຼື ລຶບຕົວເລືອກເສີມແລ້ວ ກະລຸນາກົດປຸ່ມກະແຈແຕ່ລະແຖວເພື່ອຂໍ PIN ຜູ້ຈັດການຍົກເລີກກ່ອນຊຳລະ`,
+      `Item "${unavailableItem.itemName}" is paused or has a deleted modifier — please void it with Manager PIN before checkout`
+    );
+  }, [cart, pick]);
+
   const openCheckoutModal = useCallback(
     async (initialTab: 'CASH' | 'PROMPTPAY_QR' | 'CARD' | 'SPLIT') => {
       if (cart.length === 0) {
@@ -1877,6 +2117,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           pick('กรุณาเลือกรายการสินค้าก่อนรับชำระเงิน', 'ກະລຸນາເລືອກລາຍການສິນຄ້າກ່ອນຮັບຊຳລະເງິນ', 'Please add items before checkout'),
           'warn'
         );
+        return;
+      }
+      const unavailableWarn = getUnavailableCartWarning();
+      if (unavailableWarn) {
+        onToast(unavailableWarn, 'warn');
         return;
       }
       clearPromptPayQrState();
@@ -1927,6 +2172,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       cartSummary.cashPayableTotalSatang,
       cartSummary.totalSatang,
       clearPromptPayQrState,
+      getUnavailableCartWarning,
       loadPromptPayQr,
       money,
       moneyInput,
@@ -2149,6 +2395,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     checkoutInFlightRef.current = true;
 
     try {
+      const unavailableWarn = getUnavailableCartWarning();
+      if (unavailableWarn) {
+        onToast(unavailableWarn, 'warn');
+        return;
+      }
       if ((method === 'PROMPTPAY_QR' || method === 'SPLIT') && cartSummary.totalSatang <= 0) {
         onToast(
           pick(
@@ -2304,6 +2555,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           ? {
               heldBillId: activeHeldBillMeta.id,
               expectedHeldBillVersion: activeHeldBillMeta.version,
+              heldBillClaimToken: activeHeldBillMeta.claimToken,
             }
           : {}),
         lines: cart.map((l) => ({
@@ -2445,8 +2697,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('409') || msg.includes('บิลพัก') || msg.includes('ບິນພັກ') || msg.includes('Held bill')) {
+      const lowerMsg = msg.toLowerCase();
+      if (/^HTTP\s+409\b/.test(msg) || msg.includes('บิลพัก') || msg.includes('ບິນພັກ') || lowerMsg.includes('held bill') || lowerMsg.includes('held-bill')) {
         void refreshServerHeldBills();
+      }
+      if (/^HTTP\s+409\b/.test(msg) || lowerMsg.includes('inactive or deleted')) {
+        void onRefreshState();
       }
       onToast(msg, 'error');
     } finally {
@@ -2528,7 +2784,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 : {}),
             })),
             subtotalSatang: matched.subtotalSatang,
-            discountSatang: matched.discountSatang,
+            discountSatang: Math.max(
+              0,
+              matched.discountSatang - (matched.cashRoundingDiscountSatang ?? 0)
+            ),
+            cashRoundingDiscountSatang: matched.cashRoundingDiscountSatang,
             netBeforeTaxSatang: matched.netBeforeTaxSatang,
             taxSatang: matched.taxSatang,
             totalSatang: matched.totalSatang,
@@ -3747,6 +4007,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                               </span>
                             </span>
                           )}
+                          {line.unavailableReason && (
+                            <span className="inline-flex items-center gap-1 rounded-[4px] border border-danger/40 bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger">
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              <span>
+                                {line.unavailableReason === 'ITEM_INACTIVE'
+                                  ? pick('พักขาย/ถูกลบ (ใช้ PIN ลบ)', 'ພັກຂາຍ/ຖືກລຶບ (ໃຊ້ PIN ລຶບ)', 'Paused/Deleted (PIN Void)')
+                                  : pick('ตัวเลือกเสริมถูกลบ (ใช้ PIN ลบ)', 'ຕົວເລືອກເສີມຖືກລຶບ (ໃຊ້ PIN ລຶບ)', 'Modifier Deleted (PIN Void)')}
+                              </span>
+                            </span>
+                          )}
                         </div>
 
                         {(line.mods.length > 0 ||
@@ -3908,10 +4178,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                           onClick={() => {
                             const step = line.isWeightedScale ? 250 : 1_000;
                             setCart((prev) =>
-                              prev.map((c) =>
-                                c.cartKey === line.cartKey
-                                  ? withManualCartLineQty(c, c.quantityMilli + step)
-                                  : c
+                              applyManualQtyToCartLines(
+                                prev,
+                                line,
+                                line.quantityMilli + step,
+                                getLineLockedMinMilli
                               )
                             );
                           }}
@@ -4121,7 +4392,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                             referenceLabel: activeHeldBillMeta.referenceLabel,
                             orderType,
                             taxMode,
-                            cart,
+                            cart: toPersistedHeldBillCart(cart),
                             totalSatang: cartSummary.totalSatang,
                             heldByName: currentUser.displayName,
                             heldAtIso: new Date().toISOString(),

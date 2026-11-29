@@ -155,7 +155,10 @@ export function buildEscPosLabelBatchWirePayload(
   }
 
   const normalizedCopies = frames.map((f) =>
-    Math.max(1, Math.min(200, Math.trunc(f.copies || 1)))
+    Math.max(
+      1,
+      Math.min(MAX_ESCPOS_BATCH_LABELS, Number.isFinite(f.copies) ? Math.trunc(f.copies) : 1)
+    )
   );
   const totalCopies = normalizedCopies.reduce((sum, c) => sum + c, 0);
   if (totalCopies > MAX_ESCPOS_BATCH_LABELS) {

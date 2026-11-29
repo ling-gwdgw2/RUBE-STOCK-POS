@@ -24,6 +24,7 @@ import {
   normalizeLocaleCode,
   type LocaleCode,
 } from '../../../shared-contracts/src/currency.ts';
+import type { CheckoutOrderRequest } from '../../../shared-contracts/src/ipc-commands.ts';
 import { posTransport, setPosRequestLocale, setPosSessionToken } from './api/pos-transport.ts';
 import { I18nProvider, pickLocaleText, translateKey } from './i18n/index.tsx';
 import { BomStudioWorkspace } from './components/BomStudioWorkspace.tsx';
@@ -41,10 +42,12 @@ import {
   useGlobalBarcodeScanner,
 } from './hooks/useGlobalBarcodeScanner.ts';
 import type {
+  ActiveHeldBillMeta,
   BootstrapPayload,
   CartItem,
   PrintedReceiptPreview,
   StaffUserDto,
+  TaxMode,
   WorkspaceTabId,
 } from './types.ts';
 import {
@@ -172,6 +175,12 @@ export const App: React.FC = () => {
   });
 
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [activeHeldBillMeta, setActiveHeldBillMeta] = useState<ActiveHeldBillMeta | null>(null);
+  const [posOrderType, setPosOrderType] = useState<CheckoutOrderRequest['orderType']>('TAKEAWAY');
+  const [posQueueOrTableLabel, setPosQueueOrTableLabel] = useState<string>('');
+  const [posTaxMode, setPosTaxMode] = useState<TaxMode>(DEFAULT_TH_FISCAL_CONFIG.defaultTaxMode);
+  const [posDiscountMode, setPosDiscountMode] = useState<'BAHT' | 'PERCENT'>('BAHT');
+  const [posDiscountInput, setPosDiscountInput] = useState<string>('0');
   const [searchQuery, setSearchQuery] = useState('');
   const [rollbackCount, setRollbackCount] = useState(0);
   const [lastPrintedReceipt, setLastPrintedReceipt] = useState<PrintedReceiptPreview | null>(null);
@@ -191,6 +200,25 @@ export const App: React.FC = () => {
   const preLoginLocaleDirtyRef = useRef(false);
   const currentUserRef = useRef<StaffUserDto | null>(null);
   currentUserRef.current = currentUser;
+  const lastAuthenticatedUserIdRef = useRef<string | null>(null);
+  const bootstrapRef = useRef<BootstrapPayload | null>(null);
+  bootstrapRef.current = bootstrap;
+  const cartRef = useRef<CartItem[]>([]);
+  cartRef.current = cart;
+  const activeHeldBillMetaRef = useRef<ActiveHeldBillMeta | null>(null);
+  activeHeldBillMetaRef.current = activeHeldBillMeta;
+  const posOrderTypeRef = useRef<CheckoutOrderRequest['orderType']>(posOrderType);
+  posOrderTypeRef.current = posOrderType;
+  const posQueueOrTableLabelRef = useRef<string>(posQueueOrTableLabel);
+  posQueueOrTableLabelRef.current = posQueueOrTableLabel;
+  const posTaxModeRef = useRef<TaxMode>(posTaxMode);
+  posTaxModeRef.current = posTaxMode;
+  const posDiscountModeRef = useRef<'BAHT' | 'PERCENT'>(posDiscountMode);
+  posDiscountModeRef.current = posDiscountMode;
+  const posDiscountInputRef = useRef<string>(posDiscountInput);
+  posDiscountInputRef.current = posDiscountInput;
+  const prevProfileInitRef = useRef<string | null>(null);
+  const prevFiscalDefaultKeyRef = useRef<string | null>(null);
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
   const searchPreBurstSnapshotRef = useRef<PreBurstInputSnapshot | null>(null);
@@ -214,6 +242,107 @@ export const App: React.FC = () => {
       // ignore storage restrictions
     }
   }, [activeUiLocale]);
+
+  useEffect(() => {
+    if (!bootstrap) return;
+    if (prevProfileInitRef.current !== bootstrap.profile) {
+      prevProfileInitRef.current = bootstrap.profile;
+      if (!activeHeldBillMetaRef.current && cartRef.current.length === 0) {
+        setPosOrderType(
+          bootstrap.profile === 'RETAIL'
+            ? 'RETAIL'
+            : bootstrap.profile === 'HOSPITALITY'
+              ? 'DINE_IN'
+              : 'TAKEAWAY'
+        );
+      }
+    }
+    const fiscalKey = `${activeFiscalConfig.countryCode}:${activeFiscalConfig.defaultTaxMode}`;
+    if (prevFiscalDefaultKeyRef.current !== fiscalKey) {
+      prevFiscalDefaultKeyRef.current = fiscalKey;
+      if (!activeHeldBillMetaRef.current) {
+        setPosTaxMode(activeFiscalConfig.defaultTaxMode);
+      }
+    }
+  }, [activeFiscalConfig.countryCode, activeFiscalConfig.defaultTaxMode, bootstrap]);
+
+  const resetActiveDraftBillState = useCallback((clearCartLines: boolean) => {
+    setActiveHeldBillMeta(null);
+    setPosQueueOrTableLabel('');
+    setPosDiscountInput('0');
+    setPosDiscountMode('BAHT');
+    const curBoot = bootstrapRef.current;
+    if (curBoot) {
+      setPosOrderType(
+        curBoot.profile === 'RETAIL'
+          ? 'RETAIL'
+          : curBoot.profile === 'HOSPITALITY'
+            ? 'DINE_IN'
+            : 'TAKEAWAY'
+      );
+      setPosTaxMode((curBoot.fiscalConfig ?? DEFAULT_TH_FISCAL_CONFIG).defaultTaxMode);
+    }
+    if (clearCartLines) {
+      setCart([]);
+    }
+  }, []);
+
+  const parkOrReleaseHeldBillOnServer = useCallback(
+    async (
+      targetOutletId: string,
+      meta: ActiveHeldBillMeta,
+      actorUserId?: string,
+      actorDisplayName?: string
+    ) => {
+      const curBoot = bootstrapRef.current;
+      const curCart = cartRef.current;
+      const serverBill = curBoot?.heldBills?.find((b) => b.id === meta.id);
+      const hasAdditions =
+        !serverBill ||
+        curCart.some(
+          (c) =>
+            !c.heldLineLocked ||
+            c.quantityMilli > Math.max(1, c.lockedMinQtyMilli ?? c.quantityMilli)
+        ) ||
+        posDiscountInputRef.current !== (serverBill.discountInput ?? '0') ||
+        posTaxModeRef.current !== serverBill.taxMode;
+
+      try {
+        if (hasAdditions && curCart.length > 0) {
+          const cleanCart = curCart.map(({ unavailableReason: _omit, ...rest }) => rest);
+          await posTransport.saveHeldBill({
+            outletId: targetOutletId,
+            actorUserId: actorUserId ?? 'USR-CASHIER-01',
+            claimToken: meta.claimToken,
+            bill: {
+              id: meta.id,
+              outletId: targetOutletId,
+              referenceLabel: posQueueOrTableLabelRef.current.trim() || meta.referenceLabel,
+              orderType: posOrderTypeRef.current,
+              taxMode: posTaxModeRef.current,
+              discountMode: posDiscountModeRef.current,
+              discountInput: posDiscountInputRef.current,
+              cart: cleanCart,
+              totalSatang: serverBill?.totalSatang ?? 0,
+              heldByName: serverBill?.heldByName ?? actorDisplayName ?? 'Staff',
+              heldAtIso: serverBill?.heldAtIso ?? new Date().toISOString(),
+            },
+          });
+          return;
+        }
+      } catch {
+        // Fall through to claim release so claim is never orphaned on version mismatch
+      }
+      await posTransport
+        .releaseHeldBillClaim({
+          outletId: targetOutletId,
+          id: meta.id,
+          claimToken: meta.claimToken,
+        })
+        .catch(() => {});
+    },
+    []
+  );
 
   const tNav = useCallback(
     (key: Parameters<typeof translateKey>[0]) => translateKey(key, activeUiLocale),
@@ -322,6 +451,7 @@ export const App: React.FC = () => {
             }
             if (matchedSessionUser) {
               currentUserRef.current = matchedSessionUser;
+              lastAuthenticatedUserIdRef.current = matchedSessionUser.id;
               setCurrentUser(matchedSessionUser);
               setIsTerminalLocked(false);
             } else {
@@ -355,12 +485,16 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onSessionExpired = () => {
+      const hadHeldBill = activeHeldBillMetaRef.current !== null;
       bootstrapSeqRef.current += 1;
       currentUserRef.current = null;
       try {
         window.sessionStorage.removeItem(ACTIVE_SESSION_USER_STORAGE_KEY);
       } catch {
         // ignore
+      }
+      if (hadHeldBill) {
+        resetActiveDraftBillState(true);
       }
       setCurrentUser(null);
       setPinModalOpen(false);
@@ -377,20 +511,32 @@ export const App: React.FC = () => {
     };
     window.addEventListener('rube-pos-session-expired', onSessionExpired);
     return () => window.removeEventListener('rube-pos-session-expired', onSessionExpired);
-  }, [pickApp, pushToast]);
+  }, [pickApp, pushToast, resetActiveDraftBillState]);
 
   const handleSwitchOutlet = useCallback(
     async (nextOutletId: string) => {
       if (!nextOutletId || nextOutletId === activeOutletId) return;
       const switchEpoch = ++bootstrapSeqRef.current;
+      const prevOutletId = activeOutletId;
+      const prevMeta = activeHeldBillMetaRef.current;
+      const prevActor = currentUserRef.current;
+      const releasePromise = prevMeta
+        ? parkOrReleaseHeldBillOnServer(
+            prevOutletId,
+            prevMeta,
+            prevActor?.id,
+            prevActor?.displayName
+          )
+        : Promise.resolve();
       skipNextBootstrapEffectRef.current = true;
       setActiveOutletId(nextOutletId);
-      setCart([]);
+      resetActiveDraftBillState(true);
       try {
         window.localStorage.setItem(ACTIVE_OUTLET_STORAGE_KEY, nextOutletId);
       } catch {
         // ignore
       }
+      await releasePromise;
       await refreshBootstrap(nextOutletId);
       if (bootstrapSeqRef.current !== switchEpoch + 1) return;
       const outletName =
@@ -404,10 +550,29 @@ export const App: React.FC = () => {
         'success'
       );
     },
-    [activeOutletId, bootstrap?.outlets, pickApp, pushToast, refreshBootstrap]
+    [
+      activeOutletId,
+      bootstrap?.outlets,
+      parkOrReleaseHeldBillOnServer,
+      pickApp,
+      pushToast,
+      refreshBootstrap,
+      resetActiveDraftBillState,
+    ]
   );
 
-  const handleLockTerminal = useCallback(() => {
+  const handleLockTerminal = useCallback(async () => {
+    const prevMeta = activeHeldBillMetaRef.current;
+    const prevOutletId = activeOutletId;
+    const prevActor = currentUserRef.current;
+    const parkPromise = prevMeta
+      ? parkOrReleaseHeldBillOnServer(
+          prevOutletId,
+          prevMeta,
+          prevActor?.id,
+          prevActor?.displayName
+        )
+      : Promise.resolve();
     bootstrapSeqRef.current += 1;
     currentUserRef.current = null;
     try {
@@ -415,17 +580,32 @@ export const App: React.FC = () => {
     } catch {
       // ignore
     }
-    void posTransport.logoutSession();
+    if (prevMeta) {
+      resetActiveDraftBillState(true);
+    }
     setCurrentUser(null);
     setPinModalOpen(false);
     setHilDrawerOpen(false);
     setIsTerminalLocked(true);
-  }, []);
+    await parkPromise;
+    void posTransport.logoutSession();
+  }, [activeOutletId, parkOrReleaseHeldBillOnServer, resetActiveDraftBillState]);
 
   const handleUserAuthenticated = useCallback(
-    (user: StaffUserDto) => {
+    async (user: StaffUserDto) => {
+      const prevAuthedUserId = lastAuthenticatedUserIdRef.current;
+      const switchedStaff = Boolean(prevAuthedUserId && prevAuthedUserId !== user.id);
+      lastAuthenticatedUserIdRef.current = user.id;
+      const prevMeta = switchedStaff ? activeHeldBillMetaRef.current : null;
+      const releasePromise = prevMeta
+        ? parkOrReleaseHeldBillOnServer(activeOutletId, prevMeta, user.id, user.displayName)
+        : Promise.resolve();
+
       bootstrapSeqRef.current += 1;
       currentUserRef.current = user;
+      if (switchedStaff) {
+        resetActiveDraftBillState(true);
+      }
       setCurrentUser(user);
       setIsTerminalLocked(false);
       setPinModalOpen(false);
@@ -442,6 +622,7 @@ export const App: React.FC = () => {
             : getDefaultTabForRole(user.role, bootstrap.featureFlags)
         );
       }
+      await releasePromise;
       const pendingPreLoginLocale = preLoginLocaleDirtyRef.current ? overrideLocale : undefined;
       if (pendingPreLoginLocale && bootstrap?.onboarded) {
         setPosRequestLocale(pendingPreLoginLocale);
@@ -467,7 +648,16 @@ export const App: React.FC = () => {
         'success'
       );
     },
-    [bootstrap, overrideLocale, pickApp, pushToast, refreshBootstrap]
+    [
+      activeOutletId,
+      bootstrap,
+      overrideLocale,
+      parkOrReleaseHeldBillOnServer,
+      pickApp,
+      pushToast,
+      refreshBootstrap,
+      resetActiveDraftBillState,
+    ]
   );
 
   const handleScanBarcodeIntoCart = useCallback(
@@ -1155,6 +1345,18 @@ export const App: React.FC = () => {
                   currentUser={activeUser}
                   cart={cart}
                   setCart={setCart}
+                  activeHeldBillMeta={activeHeldBillMeta}
+                  setActiveHeldBillMeta={setActiveHeldBillMeta}
+                  orderType={posOrderType}
+                  setOrderType={setPosOrderType}
+                  queueOrTableLabel={posQueueOrTableLabel}
+                  setQueueOrTableLabel={setPosQueueOrTableLabel}
+                  taxMode={posTaxMode}
+                  setTaxMode={setPosTaxMode}
+                  discountMode={posDiscountMode}
+                  setDiscountMode={setPosDiscountMode}
+                  discountInput={posDiscountInput}
+                  setDiscountInput={setPosDiscountInput}
                   searchQuery={searchQuery}
                   setSearchQuery={setSearchQuery}
                   rollbackCount={rollbackCount}

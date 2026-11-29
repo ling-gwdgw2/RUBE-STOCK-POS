@@ -531,3 +531,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Production Vite UI Bundle (`npm run build:ui`)**: `dist/assets/index-CFQGwK-1.css` (`46.33 kB`), `dist/assets/index-BvBTJRlW.js` (`1,577.53 kB`), `3.96s` (`1906` modules)
 - **Windows Installer Build (`npm run build:installer`)**: สร้าง `dist-installer/RubeStockPOS_3.1.1_x64_Setup.exe` (`47,219,200` bytes), `dist-installer/RubeStockPOS_3.1.1_x64_AirGapped.msi` (`47,219,514` bytes), `dist-installer/RubeStockPOS-DesktopShell.exe` (`9,480,192` bytes) และ `dist-installer/RubeStockPOS_3.1.1_x64_AirGapped.manifest.json` (`offlineVerificationPassed: true`) สำเร็จ
 
+---
+
+## [3.1.1] - 2026-11-29
+
+### Held-Bill Protection Hardening, Barcode Label Fixes, Edge-Case Resilience & Live E2E Verification (`H1`–`H5`, `M1`–`M4`, `L1`–`L7`)
+
+#### Fixed & Hardened — Phase 1 High-Severity Issues (`H1`–`H5`)
+- **Anchored HTTP Status Parsing (`H1` — `http-error-status.ts` [NEW], `pos-desktop-server.ts`, `guest-qr-server.ts`, `PosRegisterWorkspace.tsx`)**:
+  - เพิ่มตัวแยกโค้ดสถานะ `extractHttpStatusCodeFromErrorMessage` ด้วย Regex แบบ anchored `/^HTTP\s+(400|401|403|404|409|413|422|423|429|503)\b/` แทนการใช้ `.includes('401'/'403'/'409')` เพื่อป้องกันข้อความ error ที่มีตัวเลขพ่วงทำให้แคชเชียร์หลุด Logout ผิดพลาด
+- **Lifted Held-Bill Lifecycle & Active Claim Cleanup (`H2` — `App.tsx`, `types.ts`, `PosRegisterWorkspace.tsx`)**:
+  - ยก State ของบิลพักที่กำลังแก้ไข (`activeHeldBill`, order/tax/discount metadata) ขึ้นไว้ที่ `App.tsx` เพื่อให้สลับแท็บหรือสลับภาษา (`lo`/`th`/`en`) ได้โดยข้อมูลไม่สูญหาย พร้อมคืนสิทธิ์ Claim / เก็บ State เรียบร้อยเมื่อล็อกจอ, สลับสาขา, สลับพนักงาน, หรือ Session หมดอายุ
+- **Strict `claimToken` & Two-Pass 1-to-1 Held Line Matching (`H3`, `H4` — `sqlite-engine.ts`, `ipc-commands.ts`, `pos-transport.ts`, `pos-desktop-server.ts`)**:
+  - ส่งต่อและบังคับตรวจสอบ `heldBillClaimToken` ข้ามทั้ง `checkoutSalesOrder`, `upsertHeldBill`, และ `releaseHeldBillClaim` เพื่อป้องกันสองเครื่องแย่งแก้ไขหรือเช็กบิลโต๊ะเดียวกันพร้อมกัน (`HTTP 409`)
+  - อัปเกรดอัลกอริทึมจับคู่บรรทัดบิลพักเป็น Two-Pass 1-to-1 Matching (`usedPrevIndices`) ป้องกันรายการเมนูเดียวกันที่มีตัวเลือก/โน้ตต่างกันถูกล็อกสลับบรรทัด
+- **Scale Barcode Qty Preservation, Unavailable Lines & Stale-Catalog Sync (`H5` — `PosRegisterWorkspace.tsx`, `server-error-i18n.ts`)**:
+  - เพิ่ม `applyManualQtyToCartLines`, `mergeReconciledCartWithLocalAdditions`, และคงรายการที่ถูกระงับ/ลบตัวเลือกเสริม (`ITEM_INACTIVE` / `MODIFIER_DELETED`) ไว้ให้ Manager PIN Void ใน `reconcileCartFromHeldBill`
+  - เพิ่ม reactive `useEffect` ซิงค์ `unavailableReason` ทันทีเมื่อ `bootstrap.catalogDetailed` อัปเดตหลังกด Recall, ป้องกันเปิด Checkout Modal ผ่าน `getUnavailableCartWarning`, สั่ง `void onRefreshState()` เมื่อเจอ `409`/สินค้าถูกปิดขาย, และเพิ่มคำแปลภาษาลาวสำหรับ `HTTP 409 Variant ... is inactive or deleted`
+
+#### Fixed & Hardened — Phase 2 Medium, Low & Edge Cases (`M1`–`M4`, `L1`–`L7`)
+- **QR-to-KDS Void Exclusion from Reports & Receipt Sequence (`M1` — `sqlite-engine.ts`)**:
+  - คัดกรองแถว `SO-QRKDS-%` ออกจากการนับเลขลำดับใบเสร็จใน `checkoutSalesOrder`, `generateShiftZReport`, `generateAbbSalesTaxReport`, และ `listRecentSalesOrders` ขณะที่ยังอัปเดตสถานะเป็น `'VOIDED'` ใน `voidAndCleanupHeldBillOnDb` เพื่อบล็อกการ Bump ตั๋วที่ถูกยกเลิกด้วย `HTTP 409`
+- **Modal Persistence Across UI Locale Switches & Passive Held-Bill Polling (`M2`, `M3` — `VoidOrderAuthModal.tsx`, `BarcodeCameraScannerModal.tsx`, `PosRegisterWorkspace.tsx`)**:
+  - คง Manager PIN, ตัวเลือกเหตุผล และหมายเหตุใน `VoidOrderAuthModal` รวมถึงสถานะ error/stream ของกล้องใน `BarcodeCameraScannerModal` ข้ามการสลับภาษา `lo`/`th`/`en`
+  - เพิ่ม Polling รายการ Held Bills แบบเงียบทุก 5 วินาทีใน `PosRegisterWorkspace` เพื่อซิงค์จำนวนบิลพักระหว่างเครื่องในร้าน
+- **100 Held-Bill Capacity Guard & Laos `LAK` Cash Rounding Audit Split (`L5`, `L6` — `sqlite-engine.ts`, `pos-desktop-server.ts`, `PosRegisterWorkspace.tsx`, `types.ts`)**:
+  - เพิ่ม `MAX_HELD_BILLS_PER_OUTLET = 100` และ `assertNewHeldBillCapacity` (คืน `HTTP 409` เมื่อเกิน 100 บิลพักโดยไม่ตัดข้อมูลเก่าทิ้งแบบเงียบๆ)
+  - บันทึกและดึงคืน `cashRoundingDiscountSatang` ผ่าน `'CASH_ROUNDING_DISCOUNT'` ใน `security_audit_logs` เพื่อแยกส่วนลดจากผู้ใช้ (`Discount`) ออกจากยอดปัดเศษเงินสด (`Cash Rounding`) ทั้งในประวัติและ `POST /api/pos/reprint`
+- **BOT Mini-QR Slip & Server Error Localization (`L7` — `server-error-i18n.ts`, `pos-desktop-server.ts`)**:
+  - แปลข้อความตรวจสอบสลิป BOT Mini-QR, `bankDisplayNameThai` และ `visualPromptThai` เป็นภาษา `lo`/`en` ครบถ้วนไม่มีภาษาไทยปนใน `POST /api/pos/verify-slip-step1`
+- **Barcode Label Printing, 203-DPI Collision Guard & SSRF Validation (`M4`, `L1`–`L4` — `BarcodeLabelPrintWorkspace.tsx`, `WarehouseWorkspace.tsx`, `barcode-label-renderer.ts`, `barcode-label.ts`, `pos-desktop-server.ts`)**:
+  - **`L1`**: เพิ่ม `filterBarcodePresetsForTargetMode` และคอมโพเนนต์ร่วม `BarcodeHardwareTargetFields` ใน `QuickBarcodePrintModal` เพื่อแสดงเฉพาะ Preset แบบ `THERMAL_LABEL` พร้อมช่องตั้งค่า USB/LAN IP/TCP Port/TSPL Gap
+  - **`L2`**: เพิ่มขอบเขต `maxUpperBottomY` ในตัววาด `QR_CODE` 203-DPI เพื่อป้องกันข้อความด้านบนทับราคาด้านล่างบนฉลาก `32×25mm`
+  - **`L3`**: เพิ่ม `getBarcodeQueueEntryKey` และ `upsertBarcodeQueueEntry` ใช้คีย์ผสมแยกรายการบาร์โค้ดชั่งน้ำหนักที่ต่างน้ำหนัก/ราคาบนสินค้าเดียวกัน
+  - **`L4` / `M4`**: บังคับ `validatePrinterTcpTarget` ใน `saveBarcodeLabelConfig` กัน SSRF ไปยัง `127.0.0.1` หรือพอร์ตภายใน (`4173`), รักษาค่า `gapMm = 0` (`Number.isFinite`), ตัด `/ <unit>` ออกเมื่อราคาเป็นศูนย์, ปฏิเสธ `copies` ที่ไม่ถูกต้องด้วย `HTTP 400`, และขยายขีดจำกัด `ESCPOS_RECEIPT_PRINTER` Batch Payload เป็น `500` ดวง
+
+#### Removed
+- **Legacy Documentation Assets (`docs/assets/`)**: ลบไฟล์ภาพตัวอย่างเดิม `promo-showcase.jpg`, `promo-showcase.png`, และ `rube_pos_ui_mockup.jpg` ตามสถานะการทำงานบน branch `verify_code_barcode_tests`
+
+#### Verified & Tested (2026-11-29)
+- **TypeScript (`npx tsc --noEmit -p packages/ui-presentation/tsconfig.json`)**: **0 errors**
+- **PR Gatekeeping & Schema (`npm run verify:pr-gatekeeping`, `npm run verify:schema`)**: **PASSED** (`19 Rust files`, `56 TS files`, 34 Tables, 4 Triggers, Schema SHA-256 `866a600d3e5eaf0351712c2e7d3085dc6abd68f39f800a1dc7d7ada1895b8d37` คงเดิม)
+- **Permanent Regression Suites (`Phase 8P`, `Phase 8Q`, `Phase 9.4`)**:
+  - `npm run test:barcode`: **4/4 passed**
+  - `npm test`: **69/69 passed** across **8 suites**
+- **Rust Workspace & Tauri Check (`cargo test --workspace` & `cargo check --manifest-path src-tauri/Cargo.toml`)**: **21/21 workspace unit tests passed** (`4` cluster-gateway + `15` core-engine + `1` hal-drivers + `1` shared-contracts) และ `src-tauri` check ผ่าน
+- **Vite Production Build (`npm run build:ui`)**: `1,906` modules built cleanly
+- **Live Interactive E2E (`npm start` on Chrome DevTools, `http://127.0.0.1:4173`)**: ทดสอบใช้งานจริงครบทุกเคส **`H1`–`H5`, `M1`–`M4`, `L1`–`L4`, `L6`, `L7`** (ส่วน `L5` เพดาน 100 บิลพักตรวจผ่าน `Phase 8Q` HTTP server integration test) โดยไม่พบ uncaught JS console errors
+
+

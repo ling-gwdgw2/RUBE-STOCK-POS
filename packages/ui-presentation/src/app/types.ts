@@ -166,6 +166,7 @@ export interface SalesOrderHistoryDto {
   taxMode: TaxMode;
   subtotalSatang: number;
   discountSatang: number;
+  cashRoundingDiscountSatang?: number | undefined;
   netBeforeTaxSatang: number;
   taxSatang: number;
   totalSatang: number;
@@ -328,7 +329,16 @@ export interface BootstrapPayload {
   };
 }
 
-export type CartItem = HeldBillCartLineDto;
+export interface ActiveHeldBillMeta {
+  id: string;
+  referenceLabel: string;
+  version: number;
+  claimToken: string;
+}
+
+export interface CartItem extends HeldBillCartLineDto {
+  unavailableReason?: 'ITEM_INACTIVE' | 'MODIFIER_DELETED' | undefined;
+}
 
 export interface PrintedReceiptPreview {
   salesOrderId?: string | undefined;

@@ -29,6 +29,7 @@ import {
   type QrOrderingRuntimeStatusDto,
 } from '../../../shared-contracts/src/qr-ordering.ts';
 import { renderGuestMenuHtml } from './guest-menu-html.ts';
+import { extractHttpStatusCodeFromErrorMessage } from './http-error-status.ts';
 import { localizeServerMessage, resolveRequestLocale } from './server-error-i18n.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -782,19 +783,7 @@ export class GuestQrOrderingServer {
       this.sendJson(res, 404, { error: `Guest endpoint not found: ${method} ${pathname}` });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const statusCode = message.includes('403')
-        ? 403
-        : message.includes('404')
-          ? 404
-          : message.includes('409')
-            ? 409
-            : message.includes('413')
-              ? 413
-              : message.includes('429')
-                ? 429
-                : message.includes('503')
-                  ? 503
-                  : 400;
+      const statusCode = extractHttpStatusCodeFromErrorMessage(message);
       let fallbackLocale: LocaleCode = 'th';
       try {
         fallbackLocale = this.deps.ipc.getFiscalConfig().uiLocale;
