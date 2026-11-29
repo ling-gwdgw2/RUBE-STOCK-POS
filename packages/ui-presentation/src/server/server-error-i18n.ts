@@ -566,6 +566,16 @@ const PATTERN_RULES: ReadonlyArray<PatternRule> = [
       ),
   },
   {
+    regex: /^HTTP 400 ตัวเลือกเสริม "(.+)" ไม่ได้ผูกไว้กับเมนูนี้$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 400 ຕົວເລືອກເສີມ "${m[1]}" ບໍ່ໄດ້ຜູກໄວ້ກັບເມນູນີ້`,
+        `HTTP 400 Modifier "${m[1]}" is not linked to this menu item`,
+        orig
+      ),
+  },
+  {
     regex: /^HTTP 400 กลุ่มตัวเลือก "(.+)" เลือกได้เพียง 1 รายการ$/,
     render: (m, loc, orig) =>
       pickErr(

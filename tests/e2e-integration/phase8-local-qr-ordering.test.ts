@@ -4827,3 +4827,451 @@ test('Phase 8Q: Regression tests for Medium/Low fixes (M1 SO-QRKDS exclusion, L5
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Phase 8R: Per-item modifier bindings (item_modifier_groups), Zero-Trust cross-device table bill summary, and Guest HTML UI guards', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-pos-phase8r-'));
+  const dbPath = path.join(tmpDir, 'rube_phase8r.db');
+  const guestPort = await getFreeTcpPort();
+  const server = new RubePosInteractiveAppServer({
+    dbPath,
+    requireFirstRunWizard: false,
+    enforceApiSessionAuth: true,
+  });
+
+  try {
+    const { url: posBase } = await server.start(0, '127.0.0.1');
+    const loginRes = await fetch(`${posBase}/api/auth/pin-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: '999999', userId: 'USR-OWNER-01' }),
+    });
+    const { sessionToken } = (await loginRes.json()) as { sessionToken: string };
+    const ownerHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // Enable Guest QR ordering on ephemeral port
+    const qrCfgRes = await fetch(`${posBase}/api/qr-ordering/config`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        enabled: true,
+        port: guestPort,
+        allowOpenTableSelection: true,
+        tableLabels: ['T01', 'T04'],
+      }),
+    });
+    assert.equal(qrCfgRes.status, 200);
+    const guestBase = `http://127.0.0.1:${guestPort}`;
+
+    // 1. Create required modifier group for drinks & separate spice group for dishes
+    const grpDrinkRes = await fetch(`${posBase}/api/catalog/modifier-group`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        id: 'GRP-P8R-SWEET',
+        name: 'Sweetness Level',
+        selectionType: 'SINGLE',
+        minSelections: 1,
+        maxSelections: 1,
+      }),
+    });
+    assert.equal(grpDrinkRes.status, 200);
+    await fetch(`${posBase}/api/catalog/modifier`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        id: 'MOD-P8R-SWEET-100',
+        modifierGroupId: 'GRP-P8R-SWEET',
+        name: 'Normal 100%',
+        priceDeltaSatang: 0,
+        modifierMode: 'FIXED_QTY_DELTA',
+      }),
+    });
+
+    const grpSpiceRes = await fetch(`${posBase}/api/catalog/modifier-group`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        id: 'GRP-P8R-SPICE',
+        name: 'Spice Level',
+        selectionType: 'SINGLE',
+        minSelections: 1,
+        maxSelections: 1,
+      }),
+    });
+    assert.equal(grpSpiceRes.status, 200);
+    await fetch(`${posBase}/api/catalog/modifier`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        id: 'MOD-P8R-SPICE-HOT',
+        modifierGroupId: 'GRP-P8R-SPICE',
+        name: 'Spicy +5B',
+        priceDeltaSatang: 500,
+        modifierMode: 'FIXED_QTY_DELTA',
+      }),
+    });
+
+    // 2. Create Steak (explicit empty modifierGroupIds: []) & Boat Noodle (modifierGroupIds: ['GRP-P8R-SPICE'])
+    const steakRes = await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        variantId: 'VAR-P8R-STEAK',
+        itemId: 'ITM-P8R-STEAK',
+        itemName: 'Ribeye Steak',
+        sku: 'STK-P8R-01',
+        unitName: 'plate',
+        priceSatang: 25000,
+        defaultPurchaseCostMicroBaht: 100_000_000,
+        isComposite: true,
+        categoryId: 'CAT-CAFE',
+        modifierGroupIds: [],
+      }),
+    });
+    assert.equal(steakRes.status, 200);
+
+    const noodleRes = await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        variantId: 'VAR-P8R-NOODLE',
+        itemId: 'ITM-P8R-NOODLE',
+        itemName: 'Boat Noodle',
+        sku: 'NDL-P8R-01',
+        unitName: 'bowl',
+        priceSatang: 8500,
+        defaultPurchaseCostMicroBaht: 35_000_000,
+        isComposite: true,
+        categoryId: 'CAT-CAFE',
+        modifierGroupIds: ['GRP-P8R-SPICE'],
+      }),
+    });
+    assert.equal(noodleRes.status, 200);
+
+    const waterRes = await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        variantId: 'VAR-P8R-WATER',
+        itemId: 'ITM-P8R-WATER',
+        itemName: 'Mineral Water',
+        sku: 'WTR-P8R-01',
+        unitName: 'bottle',
+        priceSatang: 2000,
+        defaultPurchaseCostMicroBaht: 5_000_000,
+        initialStockMilli: 20_000,
+        isComposite: false,
+        categoryId: 'CAT-RETAIL',
+        modifierGroupIds: [],
+      }),
+    });
+    assert.equal(waterRes.status, 200);
+
+    // Pause then re-activate Steak WITHOUT modifierGroupIds -> preserves explicit []
+    await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        variantId: 'VAR-P8R-STEAK',
+        itemId: 'ITM-P8R-STEAK',
+        itemName: 'Ribeye Steak',
+        sku: 'STK-P8R-01',
+        unitName: 'plate',
+        priceSatang: 25000,
+        defaultPurchaseCostMicroBaht: 100_000_000,
+        isComposite: true,
+        categoryId: 'CAT-CAFE',
+        active: false,
+      }),
+    });
+    const reactivateRes = await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        variantId: 'VAR-P8R-STEAK',
+        itemId: 'ITM-P8R-STEAK',
+        itemName: 'Ribeye Steak',
+        sku: 'STK-P8R-01',
+        unitName: 'plate',
+        priceSatang: 25000,
+        defaultPurchaseCostMicroBaht: 100_000_000,
+        isComposite: true,
+        categoryId: 'CAT-CAFE',
+        active: true,
+      }),
+    });
+    const reactivatedJson = (await reactivateRes.json()) as {
+      variant: { modifierGroupIds?: string[] };
+    };
+    assert.deepEqual(reactivatedJson.variant.modifierGroupIds, []);
+
+    // Open Signed Table T04 Session
+    const openT04Res = await fetch(`${posBase}/api/qr-ordering/table-session`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ outletId: 'OUTLET-HQ', tableLabel: 'T04' }),
+    });
+    assert.equal(openT04Res.status, 200);
+    const openT04 = (await openT04Res.json()) as { session: { token: string } };
+    const signedToken = openT04.session.token;
+
+    // 3. Verify GET /api/guest/menu delivers modifierGroupIds
+    const menuRes = await fetch(
+      `${guestBase}/api/guest/menu?t=T04&s=${encodeURIComponent(signedToken)}`
+    );
+    assert.equal(menuRes.status, 200);
+    const menuJson = (await menuRes.json()) as {
+      items: Array<{ variantId: string; modifierGroupIds?: string[] }>;
+      tableBillSummary: { combinedEstimatedTotalSatang: number } | null;
+    };
+    assert.deepEqual(
+      menuJson.items.find((i) => i.variantId === 'VAR-P8R-STEAK')?.modifierGroupIds,
+      []
+    );
+    assert.deepEqual(
+      menuJson.items.find((i) => i.variantId === 'VAR-P8R-NOODLE')?.modifierGroupIds,
+      ['GRP-P8R-SPICE']
+    );
+    assert.ok(menuJson.tableBillSummary);
+    assert.equal(menuJson.tableBillSummary.combinedEstimatedTotalSatang, 0);
+
+    // 4. Reject unlinked modifier on Steak (with en localization check) & reject missing Spice on Noodle
+    const thaiPattern = /[\u0E01-\u0E3A\u0E40-\u0E7F]/;
+    const badSteakModRes = await fetch(`${guestBase}/api/guest/orders?lang=en`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tableLabel: 'T04',
+        signedToken,
+        lines: [
+          {
+            variantId: 'VAR-P8R-STEAK',
+            quantityCount: 1,
+            selectedModifierIds: ['MOD-P8R-SWEET-100'],
+          },
+        ],
+      }),
+    });
+    assert.equal(badSteakModRes.status, 400);
+    const badSteakErr = (await badSteakModRes.json()) as { error: string };
+    assert.equal(thaiPattern.test(badSteakErr.error), false);
+
+    const missingNoodleSpice = await fetch(`${guestBase}/api/guest/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tableLabel: 'T04',
+        signedToken,
+        lines: [{ variantId: 'VAR-P8R-NOODLE', quantityCount: 1 }],
+      }),
+    });
+    assert.equal(missingNoodleSpice.status, 400);
+
+    // 5. Submit valid Phone A order: Steak (no sweet needed!) + Spicy Noodle
+    const phoneASubmitRes = await fetch(`${guestBase}/api/guest/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tableLabel: 'T04',
+        signedToken,
+        customerName: 'Phone A',
+        lines: [
+          { variantId: 'VAR-P8R-STEAK', quantityCount: 1, selectedModifierIds: [] },
+          {
+            variantId: 'VAR-P8R-NOODLE',
+            quantityCount: 1,
+            selectedModifierIds: ['MOD-P8R-SPICE-HOT'],
+          },
+        ],
+      }),
+    });
+    assert.equal(phoneASubmitRes.status, 201);
+    const phoneAOrder = (await phoneASubmitRes.json()) as {
+      order: { id: string; estimatedTotalSatang: number };
+    };
+    assert.equal(phoneAOrder.order.estimatedTotalSatang, 25000 + 8500 + 500);
+
+    // 6. Zero-trust check: GET /api/guest/table-orders fails closed without valid signedToken
+    const unsignedTblRes = await fetch(`${guestBase}/api/guest/table-orders?t=T04&lang=en`);
+    assert.equal(unsignedTblRes.status, 403);
+    const tamperedTblRes = await fetch(`${guestBase}/api/guest/table-orders?t=T04&s=fake.sig&lang=en`);
+    assert.equal(tamperedTblRes.status, 403);
+    const tamperedErr = (await tamperedTblRes.json()) as { error: string };
+    assert.equal(thaiPattern.test(tamperedErr.error), false);
+
+    // Valid Phone B sees pending order without trackingToken leakage
+    const phoneBRes1 = await fetch(
+      `${guestBase}/api/guest/table-orders?t=T04&s=${encodeURIComponent(signedToken)}`
+    );
+    assert.equal(phoneBRes1.status, 200);
+    const phoneBJson1 = (await phoneBRes1.json()) as {
+      tableBillSummary: {
+        pendingConfirmTotalSatang: number;
+        combinedEstimatedTotalSatang: number;
+        orders: Array<Record<string, unknown>>;
+      };
+    };
+    assert.equal(phoneBJson1.tableBillSummary.pendingConfirmTotalSatang, 34000);
+    assert.equal(phoneBJson1.tableBillSummary.combinedEstimatedTotalSatang, 34000);
+    assert.equal(phoneBJson1.tableBillSummary.orders.length, 1);
+    assert.equal('trackingToken' in phoneBJson1.tableBillSummary.orders[0]!, false);
+
+    // 7. Cashier accepts Phone A order into T04 Held Bill AND adds manual Mineral Water (+2000 satang)
+    const acceptRes = await fetch(`${posBase}/api/qr-ordering/orders/accept`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ outletId: 'OUTLET-HQ', guestOrderId: phoneAOrder.order.id }),
+    });
+    assert.equal(acceptRes.status, 200);
+    const acceptJson = (await acceptRes.json()) as { heldBillId: string };
+
+    const heldListBeforeRes = await fetch(`${posBase}/api/pos/held-bills?outletId=OUTLET-HQ`, {
+      headers: ownerHeaders,
+    });
+    const heldListBefore = (await heldListBeforeRes.json()) as {
+      heldBills: Array<{
+        id: string;
+        version?: number;
+        cart: Array<Record<string, unknown>>;
+      }>;
+    };
+    const billT04 = heldListBefore.heldBills.find((b) => b.id === acceptJson.heldBillId)!;
+    const addWaterRes = await fetch(`${posBase}/api/pos/held-bills`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        bill: {
+          ...billT04,
+          cart: [
+            ...billT04.cart,
+            {
+              cartKey: 'VAR-P8R-WATER::manual',
+              variantId: 'VAR-P8R-WATER',
+              itemName: 'Mineral Water',
+              variantName: 'ปกติ',
+              sku: 'WTR-P8R-01',
+              unitName: 'bottle',
+              quantityMilli: 1000,
+              unitPriceSatang: 2000,
+              selectedModifierIds: [],
+              isWeightedScale: false,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(addWaterRes.status, 200);
+
+    // Phone B now sees combined confirmed total = 34000 + 2000 = 36000 and staff-added line!
+    const phoneBRes2 = await fetch(
+      `${guestBase}/api/guest/table-orders?t=T04&s=${encodeURIComponent(signedToken)}`
+    );
+    assert.equal(phoneBRes2.status, 200);
+    const phoneBJson2 = (await phoneBRes2.json()) as {
+      tableBillSummary: {
+        pendingConfirmTotalSatang: number;
+        confirmedHeldTotalSatang: number;
+        combinedEstimatedTotalSatang: number;
+        heldBillLines: Array<{ itemName: string; source: string }>;
+      };
+    };
+    assert.equal(phoneBJson2.tableBillSummary.pendingConfirmTotalSatang, 0);
+    assert.equal(phoneBJson2.tableBillSummary.confirmedHeldTotalSatang, 36000);
+    assert.equal(phoneBJson2.tableBillSummary.combinedEstimatedTotalSatang, 36000);
+    assert.ok(
+      phoneBJson2.tableBillSummary.heldBillLines.some(
+        (l) => l.itemName === 'Mineral Water' && l.source === 'POS_STAFF'
+      )
+    );
+
+    // 8. Check upgraded offline Guest HTML markup & safety guards
+    const htmlRes = await fetch(`${guestBase}/m?t=T04&s=${encodeURIComponent(signedToken)}`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.ok(!html.includes('fonts.googleapis.com'));
+    assert.ok(!html.includes('#80868b'));
+    assert.ok(!html.includes('box-shadow'));
+    assert.ok(!html.includes('window.alert('));
+    assert.ok(html.includes('<link rel="icon" href="data:," />'));
+    assert.ok(html.includes('firstGraphemes'));
+    assert.ok(html.includes('lastRenderSigs'));
+    assert.ok(html.includes('/fonts/noto-sans-lao-400.woff2'));
+    assert.ok(html.includes('<dialog id="itemSheetBackdrop"'));
+    assert.ok(html.includes('<dialog id="cartSheetBackdrop"'));
+    assert.ok(html.includes('cartSheetAlert'));
+    assert.ok(html.includes('rube_guest_qr_cart_v1'));
+    assert.ok(html.includes('tableBillSummary'));
+
+    const htmlLangLoRes = await fetch(
+      `${guestBase}/m?t=T04&s=${encodeURIComponent(signedToken)}&lang=lo`
+    );
+    assert.equal(htmlLangLoRes.status, 200);
+    const htmlLangLo = await htmlLangLoRes.text();
+    assert.ok(htmlLangLo.includes('<html lang="lo">'));
+    assert.ok(htmlLangLo.includes('"defaultLocale":"lo"'));
+
+    // 9. Claim & settle Table T04 Held Bill -> revokes T04 session -> Phone B gets HTTP 403
+    const claimRes = await fetch(`${posBase}/api/pos/held-bills/claim`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        id: acceptJson.heldBillId,
+        claimToken: 'CLAIM-P8R-PAY',
+      }),
+    });
+    assert.equal(claimRes.status, 200);
+    const heldAfterClaim = (await (
+      await fetch(`${posBase}/api/pos/held-bills?outletId=OUTLET-HQ`, { headers: ownerHeaders })
+    ).json()) as {
+      heldBills: Array<{
+        id: string;
+        version: number;
+        cart: Array<{
+          variantId: string;
+          quantityMilli: number;
+          unitPriceSatang: number;
+          selectedModifierIds?: string[];
+        }>;
+      }>;
+    };
+    const latestT04 = heldAfterClaim.heldBills.find((b) => b.id === acceptJson.heldBillId)!;
+    const settleRes = await fetch(`${posBase}/api/pos/checkout`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        idempotencyKey: 'CHK-P8R-SETTLE-T04',
+        outletId: 'OUTLET-HQ',
+        orderType: 'DINE_IN',
+        tableOrQueueNo: 'T04',
+        taxMode: 'INCLUSIVE',
+        discountSatang: 0,
+        skipKdsEnqueue: true,
+        heldBillId: latestT04.id,
+        expectedHeldBillVersion: latestT04.version,
+        heldBillClaimToken: 'CLAIM-P8R-PAY',
+        paymentMethod: 'CASH',
+        cashTenderedSatang: 36000,
+        lines: latestT04.cart.map((l) => ({
+          variantId: l.variantId,
+          quantityMilli: l.quantityMilli,
+          unitPriceSatang: l.unitPriceSatang,
+          selectedModifierIds: l.selectedModifierIds ?? [],
+          skipKds: true,
+        })),
+      }),
+    });
+    assert.equal(settleRes.status, 200);
+    const phoneBAfterSettle = await fetch(
+      `${guestBase}/api/guest/table-orders?t=T04&s=${encodeURIComponent(signedToken)}`
+    );
+    assert.equal(phoneBAfterSettle.status, 403);
+  } finally {
+    await server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

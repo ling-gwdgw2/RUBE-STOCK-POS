@@ -820,6 +820,7 @@ export const posTransport = {
     useProduction?: boolean;
     isWeightedScale?: boolean;
     active?: boolean;
+    modifierGroupIds?: string[];
     performedByUserId?: string;
   }): Promise<{ variant: CatalogVariantDetailDto }> {
     return requestJson('/api/catalog/variant', {

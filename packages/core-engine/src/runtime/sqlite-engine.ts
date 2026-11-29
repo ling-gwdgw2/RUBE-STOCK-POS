@@ -85,6 +85,9 @@ import {
   type GuestOrderRecordDto,
   type GuestServiceCallDto,
   type GuestServiceCallType,
+  type GuestTableBillLineDto,
+  type GuestTableBillOrderDto,
+  type GuestTableBillSummaryDto,
   type QrGuestOrderStatus,
   type QrOrderingConfigDto,
   type TableQrSessionDto,
@@ -661,149 +664,149 @@ export class SqliteReadWritePoolEngine {
     db: DatabaseSync,
     outletId: string = 'OUTLET-HQ'
   ): void {
-      db.prepare(
-        `INSERT OR IGNORE INTO outlets (id, code, name, tax_id, branch_code, rd_pos_reg_no, is_warehouse)
+    db.prepare(
+      `INSERT OR IGNORE INTO outlets (id, code, name, tax_id, branch_code, rd_pos_reg_no, is_warehouse)
          VALUES (?, 'HQ-01', 'RUBE Flagship Store & Warehouse', '0105566001234', '00000', 'RD-POS-2026-001', 1)`
-      ).run(outletId);
+    ).run(outletId);
 
-      db.prepare(
-        `INSERT OR IGNORE INTO pos_terminals (id, outlet_id, terminal_name, role, cluster_epoch)
+    db.prepare(
+      `INSERT OR IGNORE INTO pos_terminals (id, outlet_id, terminal_name, role, cluster_epoch)
          VALUES ('POS-TERM-01', ?, 'Main Counter Leader POS', 'LEADER', 1)`
-      ).run(outletId);
+    ).run(outletId);
 
-      db.prepare(
-        `INSERT OR IGNORE INTO users (id, username, display_name, role, pin_hash)
+    db.prepare(
+      `INSERT OR IGNORE INTO users (id, username, display_name, role, pin_hash)
          VALUES
            ('USR-OWNER-01', 'owner', 'เจ้าของร้าน (Owner)', 'OWNER', 'sha256:owner_pin'),
            ('USR-CASHIER-01', 'cashier1', 'แคชเชียร์กะเช้า', 'CASHIER', 'sha256:cashier_pin'),
            ('USR-WH-01', 'warehouse1', 'หัวหน้าคลังสินค้า', 'WAREHOUSE', 'sha256:wh_pin')`
-      ).run();
+    ).run();
 
-      const defaultProfileHmac = this.computeProtectedConfigHmacHex('business_profile', 'HYBRID');
-      db.prepare(
-        `INSERT OR IGNORE INTO store_config (key, value, is_protected, hmac_signature_hex, updated_by)
+    const defaultProfileHmac = this.computeProtectedConfigHmacHex('business_profile', 'HYBRID');
+    db.prepare(
+      `INSERT OR IGNORE INTO store_config (key, value, is_protected, hmac_signature_hex, updated_by)
          VALUES ('business_profile', 'HYBRID', 1, ?, 'USR-OWNER-01')`
-      ).run(defaultProfileHmac);
+    ).run(defaultProfileHmac);
 
-      db.prepare(
-        `INSERT OR IGNORE INTO suppliers (id, code, name, tax_id, phone)
+    db.prepare(
+      `INSERT OR IGNORE INTO suppliers (id, code, name, tax_id, phone)
          VALUES ('SUP-001', 'SUP-THAI-FOODS', 'บริษัท ไทยฟู้ดส์ แอนด์ เบฟเวอเรจ จำกัด', '0105559998887', '02-123-4567')`
-      ).run();
+    ).run();
 
-      db.prepare(
-        `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+    db.prepare(
+      `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
          VALUES
            ('CAT-RETAIL', 'สินค้าค้าปลีก & อาหารสด', '#2563EB', 'NONE', 1),
            ('CAT-CAFE', 'เครื่องดื่มคาเฟ่', '#D97706', 'BAR', 2),
            ('CAT-RAW', 'วัตถุดิบและของกึ่งสำเร็จรูป', '#059669', 'PREP', 3)`
-      ).run();
+    ).run();
 
-      const insertItem = db.prepare(
-        `INSERT OR IGNORE INTO items (id, name, category_id, unit_name, track_stock, is_composite, use_production, is_weighted_scale)
+    const insertItem = db.prepare(
+      `INSERT OR IGNORE INTO items (id, name, category_id, unit_name, track_stock, is_composite, use_production, is_weighted_scale)
          VALUES (?, ?, ?, ?, 1, ?, ?, ?)`
-      );
-      const insertVariant = db.prepare(
-        `INSERT OR IGNORE INTO item_variants (id, item_id, variant_name, sku, barcode, price_satang, default_purchase_cost_micro_baht)
+    );
+    const insertVariant = db.prepare(
+      `INSERT OR IGNORE INTO item_variants (id, item_id, variant_name, sku, barcode, price_satang, default_purchase_cost_micro_baht)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
-      );
-      const insertInvLevel = db.prepare(
-        `INSERT OR IGNORE INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht, optimal_stock_milli, low_stock_threshold_milli)
+    );
+    const insertInvLevel = db.prepare(
+      `INSERT OR IGNORE INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht, optimal_stock_milli, low_stock_threshold_milli)
          VALUES (?, ?, ?, ?, ?, 200000, 10000)`
-      );
-      const insertInvTx = db.prepare(
-        `INSERT OR IGNORE INTO inventory_transactions (
+    );
+    const insertInvTx = db.prepare(
+      `INSERT OR IGNORE INTO inventory_transactions (
            id, outlet_id, variant_id, transaction_type, quantity_change_milli,
            stock_before_milli, stock_after_milli, unit_cost_micro_baht,
            reference_type, reference_id, performed_by
          ) VALUES (?, ?, ?, 'PO_RECEIVE', ?, 0, ?, ?, 'INITIAL_SEED', 'SEED-001', 'USR-WH-01')`
+    );
+
+    for (const v of SEED_VARIANTS) {
+      const catId = v.id.includes('RET')
+        ? 'CAT-RETAIL'
+        : v.id.includes('CAFE')
+          ? 'CAT-CAFE'
+          : 'CAT-RAW';
+
+      insertItem.run(
+        v.itemId,
+        v.itemName,
+        catId,
+        v.unitName,
+        v.isComposite ? 1 : 0,
+        v.useProduction ? 1 : 0,
+        v.isWeightedScale ? 1 : 0
+      );
+      insertVariant.run(
+        v.id,
+        v.itemId,
+        v.variantName,
+        v.sku,
+        v.barcode,
+        v.priceSatang,
+        v.averageCostMicroBaht
+      );
+      insertInvLevel.run(
+        `INV-${outletId}-${v.id}`,
+        outletId,
+        v.id,
+        v.inStockMilli,
+        v.averageCostMicroBaht
       );
 
-      for (const v of SEED_VARIANTS) {
-        const catId = v.id.includes('RET')
-          ? 'CAT-RETAIL'
-          : v.id.includes('CAFE')
-            ? 'CAT-CAFE'
-            : 'CAT-RAW';
-
-        insertItem.run(
-          v.itemId,
-          v.itemName,
-          catId,
-          v.unitName,
-          v.isComposite ? 1 : 0,
-          v.useProduction ? 1 : 0,
-          v.isWeightedScale ? 1 : 0
-        );
-        insertVariant.run(
-          v.id,
-          v.itemId,
-          v.variantName,
-          v.sku,
-          v.barcode,
-          v.priceSatang,
-          v.averageCostMicroBaht
-        );
-        insertInvLevel.run(
-          `INV-${outletId}-${v.id}`,
+      if (v.inStockMilli !== 0) {
+        insertInvTx.run(
+          `TX-SEED-${v.id}`,
           outletId,
           v.id,
           v.inStockMilli,
+          v.inStockMilli,
           v.averageCostMicroBaht
         );
-
-        if (v.inStockMilli !== 0) {
-          insertInvTx.run(
-            `TX-SEED-${v.id}`,
-            outletId,
-            v.id,
-            v.inStockMilli,
-            v.inStockMilli,
-            v.averageCostMicroBaht
-          );
-        }
       }
+    }
 
-      const insertBomEdge = db.prepare(
-        `INSERT OR IGNORE INTO item_components (id, composite_variant_id, component_variant_id, component_role, quantity_milli, wastage_basis_points)
+    const insertBomEdge = db.prepare(
+      `INSERT OR IGNORE INTO item_components (id, composite_variant_id, component_variant_id, component_role, quantity_milli, wastage_basis_points)
          VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    for (const edge of SEED_BOM_EDGES) {
+      insertBomEdge.run(
+        `BOM-${edge.compositeVariantId}-${edge.componentVariantId}`,
+        edge.compositeVariantId,
+        edge.componentVariantId,
+        edge.componentRole,
+        edge.quantityMilli,
+        edge.wastageBasisPoints
       );
-      for (const edge of SEED_BOM_EDGES) {
-        insertBomEdge.run(
-          `BOM-${edge.compositeVariantId}-${edge.componentVariantId}`,
-          edge.compositeVariantId,
-          edge.componentVariantId,
-          edge.componentRole,
-          edge.quantityMilli,
-          edge.wastageBasisPoints
-        );
-      }
+    }
 
-      db.prepare(
-        `INSERT OR IGNORE INTO modifier_groups (id, name, selection_type, min_selections, max_selections)
+    db.prepare(
+      `INSERT OR IGNORE INTO modifier_groups (id, name, selection_type, min_selections, max_selections)
          VALUES
            ('GRP-SWEETNESS', 'ระดับความหวาน', 'SINGLE', 1, 1),
            ('GRP-TOPPING', 'ท็อปปิ้งเพิ่มเติม', 'MULTIPLE', 0, 3)`
-      ).run();
+    ).run();
 
-      const insertModifier = db.prepare(
-        `INSERT OR IGNORE INTO modifiers (
+    const insertModifier = db.prepare(
+      `INSERT OR IGNORE INTO modifiers (
            id, modifier_group_id, name, price_delta_satang, modifier_mode,
            component_variant_id, quantity_delta_milli, target_component_role, scale_basis_points
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const mod of SEED_MODIFIERS) {
+      insertModifier.run(
+        mod.id,
+        mod.modifierGroupId,
+        mod.name,
+        mod.priceDeltaSatang,
+        mod.modifierMode,
+        mod.componentVariantId,
+        mod.quantityDeltaMilli,
+        mod.targetComponentRole,
+        mod.scaleBasisPoints
       );
-      for (const mod of SEED_MODIFIERS) {
-        insertModifier.run(
-          mod.id,
-          mod.modifierGroupId,
-          mod.name,
-          mod.priceDeltaSatang,
-          mod.modifierMode,
-          mod.componentVariantId,
-          mod.quantityDeltaMilli,
-          mod.targetComponentRole,
-          mod.scaleBasisPoints
-        );
-      }
+    }
   }
 
   /**
@@ -1210,8 +1213,8 @@ export class SqliteReadWritePoolEngine {
         for (const edge of edges) {
           const requiredMilli = roundDivBigInt(
             parentQtyMilli *
-              BigInt(edge.quantity_milli) *
-              (SCALE_BASIS_POINTS + BigInt(edge.wastage_basis_points)),
+            BigInt(edge.quantity_milli) *
+            (SCALE_BASIS_POINTS + BigInt(edge.wastage_basis_points)),
             SCALE_MILLI * SCALE_BASIS_POINTS
           );
           if (Number(edge.child_is_composite) === 1 && Number(edge.child_use_production) === 0) {
@@ -1443,10 +1446,10 @@ export class SqliteReadWritePoolEngine {
            GROUP BY il.variant_id, il.in_stock_milli`
         )
         .all(outletId) as Array<{
-        variantId: string;
-        levelStockMilli: number;
-        ledgerSumMilli: number;
-      }>;
+          variantId: string;
+          levelStockMilli: number;
+          ledgerSumMilli: number;
+        }>;
 
       const mismatches = rows.filter(
         (r) => Number(r.levelStockMilli) !== Number(r.ledgerSumMilli)
@@ -2113,15 +2116,15 @@ export class SqliteReadWritePoolEngine {
           .overrideLineTotalSatang;
         const baseLinePriceSatang =
           typeof rawOverrideLineTotal === 'number' &&
-          Number.isSafeInteger(rawOverrideLineTotal) &&
-          rawOverrideLineTotal >= 0
+            Number.isSafeInteger(rawOverrideLineTotal) &&
+            rawOverrideLineTotal >= 0
             ? rawOverrideLineTotal
             : Number(
-                roundDivBigInt(
-                  BigInt(reqLine.quantityMilli) * BigInt(reqLine.unitPriceSatang),
-                  SCALE_MILLI
-                )
-              );
+              roundDivBigInt(
+                BigInt(reqLine.quantityMilli) * BigInt(reqLine.unitPriceSatang),
+                SCALE_MILLI
+              )
+            );
         const singleUnitModPriceSatang = selectedMods.reduce(
           (acc, m) => acc + m.priceDeltaSatang,
           0
@@ -2819,10 +2822,10 @@ export class SqliteReadWritePoolEngine {
            ORDER BY created_at ASC, id ASC`
         )
         .all(input.salesOrderId) as Array<{
-        variant_id: string;
-        quantity_change_milli: number;
-        unit_cost_micro_baht: number;
-      }>;
+          variant_id: string;
+          quantity_change_milli: number;
+          unit_cost_micro_baht: number;
+        }>;
 
       const getLevel = db.prepare(
         `SELECT in_stock_milli, average_cost_micro_baht
@@ -2875,9 +2878,9 @@ export class SqliteReadWritePoolEngine {
         const weightedUnitCostMicroBaht =
           agg.netRestoredQtyMilli > 0
             ? Math.max(
-                0,
-                Number(roundDivBigInt(agg.weightedCostNum, BigInt(agg.netRestoredQtyMilli)))
-              )
+              0,
+              Number(roundDivBigInt(agg.weightedCostNum, BigInt(agg.netRestoredQtyMilli)))
+            )
             : agg.fallbackUnitCostMicroBaht;
         const lvl = getLevel.get(outletId, variantId) as
           | { in_stock_milli: number; average_cost_micro_baht: number }
@@ -2888,11 +2891,11 @@ export class SqliteReadWritePoolEngine {
         const macAfter =
           agg.netRestoredQtyMilli > 0
             ? computeNewMovingAverageCost(
-                stockBefore,
-                macBefore,
-                agg.netRestoredQtyMilli,
-                weightedUnitCostMicroBaht
-              )
+              stockBefore,
+              macBefore,
+              agg.netRestoredQtyMilli,
+              weightedUnitCostMicroBaht
+            )
             : macBefore;
 
         upsertLevel.run(
@@ -3182,10 +3185,10 @@ export class SqliteReadWritePoolEngine {
            FROM transfer_order_items WHERE transfer_order_id = ?`
         )
         .all(input.transferOrderId) as Array<{
-        variant_id: string;
-        quantity_milli: number;
-        transfer_unit_cost_micro_baht: number;
-      }>;
+          variant_id: string;
+          quantity_milli: number;
+          transfer_unit_cost_micro_baht: number;
+        }>;
 
       const getLevel = db.prepare(
         `SELECT in_stock_milli, average_cost_micro_baht
@@ -4339,8 +4342,8 @@ export class SqliteReadWritePoolEngine {
            ORDER BY so.id ASC, soi.rowid ASC`
         )
         .all(outletId, startBound, startBound, endBound, endBound) as Array<
-        Record<string, unknown>
-      >;
+          Record<string, unknown>
+        >;
 
       // Group line items per sales order so order-level discount_satang is prorated with BigInt Largest Remainder
       const itemsByOrder = new Map<
@@ -4396,9 +4399,9 @@ export class SqliteReadWritePoolEngine {
         const discounts =
           orderGroup.orderDiscountSatang > 0 && orderGroup.orderSubtotalSatang > 0
             ? this.prorateOrderDiscountSatang(
-                orderGroup.orderDiscountSatang,
-                orderGroup.items.map((it) => it.lineTotalSatang)
-              )
+              orderGroup.orderDiscountSatang,
+              orderGroup.items.map((it) => it.lineTotalSatang)
+            )
             : orderGroup.items.map(() => 0);
 
         for (let i = 0; i < orderGroup.items.length; i++) {
@@ -4442,11 +4445,11 @@ export class SqliteReadWritePoolEngine {
         const grossMarginBasisPoints =
           grossRevenueSatang > 0
             ? Number(
-                roundDivBigInt(
-                  BigInt(grossProfitSatang) * SCALE_BASIS_POINTS,
-                  BigInt(grossRevenueSatang)
-                )
+              roundDivBigInt(
+                BigInt(grossProfitSatang) * SCALE_BASIS_POINTS,
+                BigInt(grossRevenueSatang)
               )
+            )
             : 0;
 
         totalRevenueSatang += grossRevenueSatang;
@@ -4563,17 +4566,17 @@ export class SqliteReadWritePoolEngine {
     const rows = this.executeRead((db) => {
       return input.userId
         ? (db
-            .prepare(
-              `SELECT id, username, display_name AS displayName, role, pin_hash AS pinHash, active, created_at AS createdAt
+          .prepare(
+            `SELECT id, username, display_name AS displayName, role, pin_hash AS pinHash, active, created_at AS createdAt
                FROM users WHERE id = ? AND active = 1`
-            )
-            .all(input.userId) as Array<Record<string, unknown>>)
+          )
+          .all(input.userId) as Array<Record<string, unknown>>)
         : (db
-            .prepare(
-              `SELECT id, username, display_name AS displayName, role, pin_hash AS pinHash, active, created_at AS createdAt
+          .prepare(
+            `SELECT id, username, display_name AS displayName, role, pin_hash AS pinHash, active, created_at AS createdAt
                FROM users WHERE active = 1`
-            )
-            .all() as Array<Record<string, unknown>>);
+          )
+          .all() as Array<Record<string, unknown>>);
     });
 
     // Run CPU-intensive scryptSync outside writerQueue so concurrent PIN checks never block checkouts/warehouse writes
@@ -4860,8 +4863,8 @@ export class SqliteReadWritePoolEngine {
           : current.vatRateBps;
     const defaultTaxMode: TaxMode =
       input.defaultTaxMode === 'NONE' ||
-      input.defaultTaxMode === 'INCLUSIVE' ||
-      input.defaultTaxMode === 'EXCLUSIVE'
+        input.defaultTaxMode === 'INCLUSIVE' ||
+        input.defaultTaxMode === 'EXCLUSIVE'
         ? input.defaultTaxMode
         : current.defaultTaxMode;
     const cashRoundingStepMajor =
@@ -5230,9 +5233,89 @@ export class SqliteReadWritePoolEngine {
     };
   }
 
+  private readExplicitModifierItemSetOnDb(db: DatabaseSync): Set<string> {
+    try {
+      const row = db
+        .prepare(`SELECT value FROM store_config WHERE key = 'explicit_modifier_binding_item_ids'`)
+        .get() as { value?: string } | undefined;
+      if (row?.value) {
+        const parsed = JSON.parse(row.value) as unknown;
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.map((id) => String(id)));
+        }
+      }
+    } catch {
+      // ignore malformed binding metadata
+    }
+    return new Set();
+  }
+
+  private writeExplicitModifierItemSetOnDb(
+    db: DatabaseSync,
+    itemIdSet: ReadonlySet<string>,
+    actorUserId: string
+  ): void {
+    db.prepare(
+      `INSERT INTO store_config (key, value, is_protected, updated_by, updated_at)
+       VALUES ('explicit_modifier_binding_item_ids', ?, 0, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_by = excluded.updated_by,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+    ).run(JSON.stringify(Array.from(itemIdSet).sort()), actorUserId);
+  }
+
+  private readItemModifierBindingsMapOnDb(db: DatabaseSync): Map<string, string[]> {
+    const rows = db
+      .prepare(
+        `SELECT item_id AS itemId, modifier_group_id AS modifierGroupId
+         FROM item_modifier_groups
+         ORDER BY item_id ASC, sort_order ASC, modifier_group_id ASC`
+      )
+      .all() as Array<{ itemId?: unknown; modifierGroupId?: unknown }>;
+    const map = new Map<string, string[]>();
+    for (const r of rows) {
+      const itemId = String(r.itemId ?? '');
+      const gid = String(r.modifierGroupId ?? '');
+      if (!itemId || !gid) continue;
+      const list = map.get(itemId);
+      if (list) list.push(gid);
+      else map.set(itemId, [gid]);
+    }
+    return map;
+  }
+
+  private resolveItemModifierGroupIdsOnDb(
+    db: DatabaseSync,
+    itemId: string,
+    bindingsMap?: Map<string, string[]>,
+    explicitSet?: Set<string>
+  ): string[] | undefined {
+    if (bindingsMap && explicitSet) {
+      if (bindingsMap.has(itemId)) return bindingsMap.get(itemId)!;
+      if (explicitSet.has(itemId)) return [];
+      return undefined;
+    }
+    const rows = db
+      .prepare(
+        `SELECT modifier_group_id AS modifierGroupId
+         FROM item_modifier_groups
+         WHERE item_id = ?
+         ORDER BY sort_order ASC, modifier_group_id ASC`
+      )
+      .all(itemId) as Array<{ modifierGroupId?: unknown }>;
+    if (rows.length > 0) {
+      return rows.map((r) => String(r.modifierGroupId));
+    }
+    const exp = explicitSet ?? this.readExplicitModifierItemSetOnDb(db);
+    return exp.has(itemId) ? [] : undefined;
+  }
+
   public listCatalogVariantsDetailed(outletId = 'OUTLET-HQ'): CatalogVariantDetailDto[] {
     return this.executeRead((db) => {
       const deletedIds = this.readDeletedVariantIdSet(db);
+      const modifierBindingsMap = this.readItemModifierBindingsMapOnDb(db);
+      const explicitModItemSet = this.readExplicitModifierItemSetOnDb(db);
       const rows = db
         .prepare(
           `SELECT
@@ -5267,29 +5350,39 @@ export class SqliteReadWritePoolEngine {
 
       return rows
         .filter((r) => !deletedIds.has(String(r.id)))
-        .map((r) => ({
-          id: String(r.id),
-          itemId: String(r.itemId),
-          itemName: String(r.itemName),
-          variantName: String(r.variantName),
-          sku: String(r.sku),
-          barcode: r.barcode === null ? null : String(r.barcode),
-          unitName: String(r.unitName),
-          priceSatang: Number(r.priceSatang),
-          defaultPurchaseCostMicroBaht: Number(r.defaultPurchaseCostMicroBaht),
-          averageCostMicroBaht: Number(r.averageCostMicroBaht),
-          inStockMilli: Number(r.inStockMilli),
-          optimalStockMilli: Number(r.optimalStockMilli),
-          lowStockThresholdMilli: Number(r.lowStockThresholdMilli),
-          isComposite: Number(r.isComposite) === 1,
-          useProduction: Number(r.useProduction) === 1,
-          isWeightedScale: Number(r.isWeightedScale) === 1,
-          categoryId: r.categoryId === null ? null : String(r.categoryId),
-          categoryName: String(r.categoryName),
-          categoryColor: String(r.categoryColor),
-          kitchenStation: String(r.kitchenStation),
-          active: Number(r.active) === 1,
-        }));
+        .map((r) => {
+          const itemId = String(r.itemId);
+          const modifierGroupIds = this.resolveItemModifierGroupIdsOnDb(
+            db,
+            itemId,
+            modifierBindingsMap,
+            explicitModItemSet
+          );
+          return {
+            id: String(r.id),
+            itemId,
+            itemName: String(r.itemName),
+            variantName: String(r.variantName),
+            sku: String(r.sku),
+            barcode: r.barcode === null ? null : String(r.barcode),
+            unitName: String(r.unitName),
+            priceSatang: Number(r.priceSatang),
+            defaultPurchaseCostMicroBaht: Number(r.defaultPurchaseCostMicroBaht),
+            averageCostMicroBaht: Number(r.averageCostMicroBaht),
+            inStockMilli: Number(r.inStockMilli),
+            optimalStockMilli: Number(r.optimalStockMilli),
+            lowStockThresholdMilli: Number(r.lowStockThresholdMilli),
+            isComposite: Number(r.isComposite) === 1,
+            useProduction: Number(r.useProduction) === 1,
+            isWeightedScale: Number(r.isWeightedScale) === 1,
+            categoryId: r.categoryId === null ? null : String(r.categoryId),
+            categoryName: String(r.categoryName),
+            categoryColor: String(r.categoryColor),
+            kitchenStation: String(r.kitchenStation),
+            active: Number(r.active) === 1,
+            ...(modifierGroupIds !== undefined ? { modifierGroupIds } : {}),
+          };
+        });
     });
   }
 
@@ -5427,6 +5520,34 @@ export class SqliteReadWritePoolEngine {
              WHERE outlet_id = ? AND variant_id = ?`
           ).run(lowStockMilli, optimalStockMilli, outletId, variantId);
         }
+      }
+
+      if (input.modifierGroupIds !== undefined) {
+        const validGroupRows = db
+          .prepare(`SELECT id FROM modifier_groups`)
+          .all() as Array<{ id?: unknown }>;
+        const validGroupIds = new Set(validGroupRows.map((g) => String(g.id)));
+        const requestedGroupIds = Array.from(
+          new Set(
+            input.modifierGroupIds
+              .map((gid) => String(gid).trim())
+              .filter((gid) => gid.length > 0 && validGroupIds.has(gid))
+          )
+        );
+        db.prepare(`DELETE FROM item_modifier_groups WHERE item_id = ?`).run(resolvedItemId);
+        const insertBindStmt = db.prepare(
+          `INSERT INTO item_modifier_groups (item_id, modifier_group_id, sort_order) VALUES (?, ?, ?)`
+        );
+        requestedGroupIds.forEach((gid, idx) => {
+          insertBindStmt.run(resolvedItemId, gid, idx);
+        });
+        const explicitSet = this.readExplicitModifierItemSetOnDb(db);
+        explicitSet.add(resolvedItemId);
+        this.writeExplicitModifierItemSetOnDb(
+          db,
+          explicitSet,
+          input.performedByUserId ?? 'USR-OWNER-01'
+        );
       }
 
       if (activeInt === 1) {
@@ -6272,72 +6393,72 @@ export class SqliteReadWritePoolEngine {
       stockMilli: number;
       isWeighted: number;
     }> = [
-      {
-        itemId: 'ITM-LA-WATER',
-        varId: 'VAR-LA-WATER',
-        name: 'ນ້ຳດື່ມ 600ml (Water 600ml)',
-        catId: 'CAT-RETAIL',
-        unit: 'ຂວດ',
-        sku: 'LA-RET-001',
-        barcode: '8850123456789',
-        priceLak: 8_000,
-        costLak: 4_500,
-        stockMilli: 100_000,
-        isWeighted: 0,
-      },
-      {
-        itemId: 'ITM-LA-BEER',
-        varId: 'VAR-LA-BEER',
-        name: 'ເບຍລາວ 640ml (Beerlao Lager)',
-        catId: 'CAT-RETAIL',
-        unit: 'ຂວດ',
-        sku: 'LA-RET-002',
-        barcode: '8851234000012',
-        priceLak: 25_000,
-        costLak: 18_000,
-        stockMilli: 60_000,
-        isWeighted: 0,
-      },
-      {
-        itemId: 'ITM-LA-PORK',
-        varId: 'VAR-LA-PORK',
-        name: 'ຊີ້ນໝູສາມຊັ້ນສົດ (Fresh Pork Belly)',
-        catId: 'CAT-RETAIL',
-        unit: 'ກກ.',
-        sku: '00123',
-        barcode: null,
-        priceLak: 120_000,
-        costLak: 95_000,
-        stockMilli: 25_000,
-        isWeighted: 1,
-      },
-      {
-        itemId: 'ITM-LA-COFFEE',
-        varId: 'VAR-LA-COFFEE',
-        name: 'ກາເຟເຢັນລາວ (Iced Lao Coffee)',
-        catId: 'CAT-CAFE',
-        unit: 'ຈອກ',
-        sku: 'LA-CAF-001',
-        barcode: null,
-        priceLak: 35_000,
-        costLak: 12_000,
-        stockMilli: 80_000,
-        isWeighted: 0,
-      },
-      {
-        itemId: 'ITM-LA-MILKTEA',
-        varId: 'VAR-LA-MILKTEA',
-        name: 'ຊານົມໄຂ່ມຸກ (Brown Sugar Milk Tea)',
-        catId: 'CAT-CAFE',
-        unit: 'ຈອກ',
-        sku: 'LA-CAF-002',
-        barcode: null,
-        priceLak: 40_000,
-        costLak: 15_000,
-        stockMilli: 80_000,
-        isWeighted: 0,
-      },
-    ];
+        {
+          itemId: 'ITM-LA-WATER',
+          varId: 'VAR-LA-WATER',
+          name: 'ນ້ຳດື່ມ 600ml (Water 600ml)',
+          catId: 'CAT-RETAIL',
+          unit: 'ຂວດ',
+          sku: 'LA-RET-001',
+          barcode: '8850123456789',
+          priceLak: 8_000,
+          costLak: 4_500,
+          stockMilli: 100_000,
+          isWeighted: 0,
+        },
+        {
+          itemId: 'ITM-LA-BEER',
+          varId: 'VAR-LA-BEER',
+          name: 'ເບຍລາວ 640ml (Beerlao Lager)',
+          catId: 'CAT-RETAIL',
+          unit: 'ຂວດ',
+          sku: 'LA-RET-002',
+          barcode: '8851234000012',
+          priceLak: 25_000,
+          costLak: 18_000,
+          stockMilli: 60_000,
+          isWeighted: 0,
+        },
+        {
+          itemId: 'ITM-LA-PORK',
+          varId: 'VAR-LA-PORK',
+          name: 'ຊີ້ນໝູສາມຊັ້ນສົດ (Fresh Pork Belly)',
+          catId: 'CAT-RETAIL',
+          unit: 'ກກ.',
+          sku: '00123',
+          barcode: null,
+          priceLak: 120_000,
+          costLak: 95_000,
+          stockMilli: 25_000,
+          isWeighted: 1,
+        },
+        {
+          itemId: 'ITM-LA-COFFEE',
+          varId: 'VAR-LA-COFFEE',
+          name: 'ກາເຟເຢັນລາວ (Iced Lao Coffee)',
+          catId: 'CAT-CAFE',
+          unit: 'ຈອກ',
+          sku: 'LA-CAF-001',
+          barcode: null,
+          priceLak: 35_000,
+          costLak: 12_000,
+          stockMilli: 80_000,
+          isWeighted: 0,
+        },
+        {
+          itemId: 'ITM-LA-MILKTEA',
+          varId: 'VAR-LA-MILKTEA',
+          name: 'ຊານົມໄຂ່ມຸກ (Brown Sugar Milk Tea)',
+          catId: 'CAT-CAFE',
+          unit: 'ຈອກ',
+          sku: 'LA-CAF-002',
+          barcode: null,
+          priceLak: 40_000,
+          costLak: 15_000,
+          stockMilli: 80_000,
+          isWeighted: 0,
+        },
+      ];
 
     for (const p of demoProducts) {
       const priceMinor = p.priceLak * 100;
@@ -6379,8 +6500,8 @@ export class SqliteReadWritePoolEngine {
         : countryDefaults.vatRateBps;
     const defaultTaxMode: TaxMode =
       input.defaultTaxMode === 'NONE' ||
-      input.defaultTaxMode === 'INCLUSIVE' ||
-      input.defaultTaxMode === 'EXCLUSIVE'
+        input.defaultTaxMode === 'INCLUSIVE' ||
+        input.defaultTaxMode === 'EXCLUSIVE'
         ? input.defaultTaxMode
         : vatRateBps === 0
           ? 'NONE'
@@ -7010,8 +7131,8 @@ export class SqliteReadWritePoolEngine {
     const sortedMods = [...(line.selectedModifierIds ?? [])].map((x) => String(x)).sort();
     const ov =
       typeof line.overrideLineTotalSatang === 'number' &&
-      Number.isSafeInteger(line.overrideLineTotalSatang) &&
-      line.overrideLineTotalSatang >= 0
+        Number.isSafeInteger(line.overrideLineTotalSatang) &&
+        line.overrideLineTotalSatang >= 0
         ? String(line.overrideLineTotalSatang)
         : '';
     return `${String(line.variantId)}::${sortedMods.join(',')}::${ov}`;
@@ -7031,16 +7152,16 @@ export class SqliteReadWritePoolEngine {
     const unitPriceSatang = Math.max(0, Math.floor(Number(raw.unitPriceSatang ?? 0)));
     const overrideLineTotalSatang =
       typeof raw.overrideLineTotalSatang === 'number' &&
-      Number.isSafeInteger(raw.overrideLineTotalSatang) &&
-      raw.overrideLineTotalSatang >= 0
+        Number.isSafeInteger(raw.overrideLineTotalSatang) &&
+        raw.overrideLineTotalSatang >= 0
         ? raw.overrideLineTotalSatang
         : undefined;
     const isKds = raw.kdsDispatched === true;
     const locked = lockAll ? true : Boolean(raw.heldLineLocked || isKds);
     const rawLockedMin =
       typeof raw.lockedMinQtyMilli === 'number' &&
-      Number.isSafeInteger(raw.lockedMinQtyMilli) &&
-      raw.lockedMinQtyMilli > 0
+        Number.isSafeInteger(raw.lockedMinQtyMilli) &&
+        raw.lockedMinQtyMilli > 0
         ? raw.lockedMinQtyMilli
         : 0;
     const prevMin = preserveShrinkFrom
@@ -7160,6 +7281,33 @@ export class SqliteReadWritePoolEngine {
     return deficits;
   }
 
+  private computeHeldBillLineTotalSatang(
+    item: HeldBillCartLineDto,
+    modPriceMap: ReadonlyMap<string, number>
+  ): Satang {
+    const qMilli = Math.max(1, Number(item.quantityMilli ?? 1_000));
+    const unitSatang = Math.max(0, Number(item.unitPriceSatang ?? 0));
+    const modIds = Array.isArray(item.selectedModifierIds) ? item.selectedModifierIds : [];
+    const override = item.overrideLineTotalSatang;
+    if (typeof override === 'number' && Number.isSafeInteger(override) && override >= 0) {
+      const modsTotal = modIds.reduce(
+        (sum, id) =>
+          sum +
+          Number(
+            roundDivBigInt(BigInt(qMilli) * BigInt(modPriceMap.get(id) ?? 0), SCALE_MILLI)
+          ),
+        0
+      );
+      return Math.max(0, override + modsTotal);
+    }
+    const modDeltas = modIds.map((id) => modPriceMap.get(id) ?? 0);
+    return computeGuestOrderLineSatang({
+      quantityMilli: qMilli,
+      unitPriceSatang: unitSatang,
+      modifierPriceDeltasSatang: modDeltas,
+    }).lineTotalSatang;
+  }
+
   private computeHeldBillTotalSatangOnDb(
     db: DatabaseSync,
     cart: ReadonlyArray<HeldBillCartLineDto>,
@@ -7177,29 +7325,7 @@ export class SqliteReadWritePoolEngine {
 
     let subtotalSatang = 0;
     for (const item of cart) {
-      const qMilli = Math.max(1, Number(item.quantityMilli ?? 1_000));
-      const unitSatang = Math.max(0, Number(item.unitPriceSatang ?? 0));
-      const modIds = Array.isArray(item.selectedModifierIds) ? item.selectedModifierIds : [];
-      const modDeltas = modIds.map((id) => modPriceMap.get(id) ?? 0);
-      const override = item.overrideLineTotalSatang;
-      if (typeof override === 'number' && Number.isSafeInteger(override) && override >= 0) {
-        const modsTotal = modIds.reduce(
-          (sum, id) =>
-            sum +
-            Number(
-              roundDivBigInt(BigInt(qMilli) * BigInt(modPriceMap.get(id) ?? 0), SCALE_MILLI)
-            ),
-          0
-        );
-        subtotalSatang += Math.max(0, override + modsTotal);
-      } else {
-        const calc = computeGuestOrderLineSatang({
-          quantityMilli: qMilli,
-          unitPriceSatang: unitSatang,
-          modifierPriceDeltasSatang: modDeltas,
-        });
-        subtotalSatang += calc.lineTotalSatang;
-      }
+      subtotalSatang += this.computeHeldBillLineTotalSatang(item, modPriceMap);
     }
 
     let discountSatang = 0;
@@ -7455,8 +7581,8 @@ export class SqliteReadWritePoolEngine {
       const orderTypeRaw = String(rawBill.orderType ?? existingBill?.orderType ?? 'DINE_IN');
       const orderType: CheckoutOrderRequest['orderType'] =
         orderTypeRaw === 'RETAIL' ||
-        orderTypeRaw === 'TAKEAWAY' ||
-        orderTypeRaw === 'DELIVERY'
+          orderTypeRaw === 'TAKEAWAY' ||
+          orderTypeRaw === 'DELIVERY'
           ? orderTypeRaw
           : 'DINE_IN';
       const taxModeRaw = String(rawBill.taxMode ?? existingBill?.taxMode ?? 'INCLUSIVE');
@@ -7491,12 +7617,12 @@ export class SqliteReadWritePoolEngine {
       const recomputedTotalSatang =
         normalizedCart.length > 0
           ? this.computeHeldBillTotalSatangOnDb(
-              db,
-              normalizedCart,
-              taxMode,
-              discountMode,
-              discountInput
-            )
+            db,
+            normalizedCart,
+            taxMode,
+            discountMode,
+            discountInput
+          )
           : Math.max(0, Math.floor(Number(rawBill.totalSatang ?? 0)));
 
       const keepClaim = input.keepClaim === true && existingBill?.activeClaimToken;
@@ -7521,17 +7647,17 @@ export class SqliteReadWritePoolEngine {
         version: Number(existingBill?.version ?? 0) + 1,
         ...(keepClaim
           ? {
-              activeClaimToken: existingBill.activeClaimToken,
-              ...(existingBill.activeClaimedByUserId
-                ? { activeClaimedByUserId: existingBill.activeClaimedByUserId }
-                : {}),
-              ...(existingBill.activeClaimedByName
-                ? { activeClaimedByName: existingBill.activeClaimedByName }
-                : {}),
-              ...(existingBill.activeClaimedAtIso
-                ? { activeClaimedAtIso: existingBill.activeClaimedAtIso }
-                : {}),
-            }
+            activeClaimToken: existingBill.activeClaimToken,
+            ...(existingBill.activeClaimedByUserId
+              ? { activeClaimedByUserId: existingBill.activeClaimedByUserId }
+              : {}),
+            ...(existingBill.activeClaimedByName
+              ? { activeClaimedByName: existingBill.activeClaimedByName }
+              : {}),
+            ...(existingBill.activeClaimedAtIso
+              ? { activeClaimedAtIso: existingBill.activeClaimedAtIso }
+              : {}),
+          }
           : {}),
         ...(mergedGuestIds.length > 0 ? { linkedGuestOrderIds: mergedGuestIds } : {}),
         ...(mergedKdsIds.length > 0 ? { linkedKdsSalesOrderIds: mergedKdsIds } : {}),
@@ -7844,9 +7970,9 @@ export class SqliteReadWritePoolEngine {
 
     const billTaxMode: TaxMode =
       existingBill &&
-      (existingBill.taxMode === 'NONE' ||
-        existingBill.taxMode === 'INCLUSIVE' ||
-        existingBill.taxMode === 'EXCLUSIVE')
+        (existingBill.taxMode === 'NONE' ||
+          existingBill.taxMode === 'INCLUSIVE' ||
+          existingBill.taxMode === 'EXCLUSIVE')
         ? existingBill.taxMode
         : fiscal.defaultTaxMode;
 
@@ -8224,7 +8350,8 @@ export class SqliteReadWritePoolEngine {
   private validateModifierSelectionsOnDb(
     db: DatabaseSync,
     isHospitalityItem: boolean,
-    selectedModifierIds: readonly string[]
+    selectedModifierIds: readonly string[],
+    itemId?: string | undefined
   ): Array<{ id: string; name: string; priceDeltaSatang: number }> {
     const groups = db
       .prepare(
@@ -8241,6 +8368,11 @@ export class SqliteReadWritePoolEngine {
       .all() as Array<Record<string, unknown>>;
     const modMap = new Map(modRows.map((m) => [String(m.id), m]));
 
+    const explicitGroupIds = itemId
+      ? this.resolveItemModifierGroupIdsOnDb(db, itemId)
+      : undefined;
+    const allowedGroupSet = explicitGroupIds !== undefined ? new Set(explicitGroupIds) : null;
+
     const picked: Array<{ id: string; name: string; priceDeltaSatang: number }> = [];
     const selectedByGroup = new Map<string, number>();
     for (const modId of selectedModifierIds) {
@@ -8248,17 +8380,23 @@ export class SqliteReadWritePoolEngine {
       if (!m) {
         throw new Error(`HTTP 400 ไม่พบตัวเลือกเสริมที่เลือก (${modId})`);
       }
+      const gid = String(m.groupId);
+      if (allowedGroupSet !== null && !allowedGroupSet.has(gid)) {
+        throw new Error(`HTTP 400 ตัวเลือกเสริม "${String(m.name)}" ไม่ได้ผูกไว้กับเมนูนี้`);
+      }
       picked.push({
         id: String(m.id),
         name: String(m.name),
         priceDeltaSatang: Number(m.priceDeltaSatang),
       });
-      const gid = String(m.groupId);
       selectedByGroup.set(gid, (selectedByGroup.get(gid) ?? 0) + 1);
     }
 
     for (const g of groups) {
       const gid = String(g.id);
+      if (allowedGroupSet !== null && !allowedGroupSet.has(gid)) {
+        continue;
+      }
       const count = selectedByGroup.get(gid) ?? 0;
       const gName = String(g.name);
       if (count > 0) {
@@ -8271,7 +8409,8 @@ export class SqliteReadWritePoolEngine {
           );
         }
       }
-      if (isHospitalityItem && Number(g.minSelections) > 0 && Number(g.modifiersCount) > 0) {
+      const enforceRequired = allowedGroupSet !== null || isHospitalityItem;
+      if (enforceRequired && Number(g.minSelections) > 0 && Number(g.modifiersCount) > 0) {
         if (count < Number(g.minSelections)) {
           throw new Error(
             `HTTP 400 กรุณาเลือก "${gName}" อย่างน้อย ${Number(g.minSelections)} รายการ`
@@ -8359,6 +8498,7 @@ export class SqliteReadWritePoolEngine {
       const variantStmt = db.prepare(
         `SELECT
            v.id,
+           v.item_id AS itemId,
            v.sku,
            v.variant_name AS variantName,
            v.price_satang AS priceSatang,
@@ -8418,7 +8558,8 @@ export class SqliteReadWritePoolEngine {
         const validatedMods = this.validateModifierSelectionsOnDb(
           db,
           isComposite,
-          uniqueModIds
+          uniqueModIds,
+          String(vRow.itemId ?? '')
         );
         const modNames: string[] = validatedMods.map((m) => m.name);
         const modDeltas: Satang[] = validatedMods.map((m) => m.priceDeltaSatang);
@@ -8561,6 +8702,108 @@ export class SqliteReadWritePoolEngine {
         return null;
       }
       return this.hydrateGuestOrderKdsStatusOnDb(db, found);
+    });
+  }
+
+  public getGuestTableBillSummary(
+    outletId: string,
+    tableLabel: string,
+    rawToken: string
+  ): GuestTableBillSummaryDto | null {
+    const cleanTable = sanitizeGuestText(tableLabel, 24);
+    const cleanToken = rawToken.trim();
+    if (!cleanTable || !cleanToken) {
+      return null;
+    }
+    return this.executeRead((db) => {
+      const verified = this.verifyTableQrTokenOnDb(db, outletId, cleanTable, cleanToken);
+      if (!verified.valid || !verified.sessionNonce) {
+        return null;
+      }
+
+      const targetUpper = cleanTable.toUpperCase();
+      const heldBills = this.readHeldBillsOnDb(db, outletId);
+      const activeHeldBill =
+        heldBills.find(
+          (b) => String(b.referenceLabel ?? '').trim().toUpperCase() === targetUpper
+        ) ?? null;
+
+      const ordersRaw = this.readGuestOrdersOnDb(db, outletId);
+      const sessionOrders = ordersRaw
+        .filter((o) => {
+          if (o.tableLabel.toUpperCase() !== targetUpper) return false;
+          if (o.status === 'SETTLED' || o.status === 'REJECTED') return false;
+          const matchesNonce = o.tableSessionNonce === verified.sessionNonce;
+          const matchesHeld = Boolean(activeHeldBill && o.heldBillId === activeHeldBill.id);
+          return matchesNonce || matchesHeld;
+        })
+        .map((o) => this.hydrateGuestOrderKdsStatusOnDb(db, o))
+        .filter((o) => o.status !== 'SETTLED' && o.status !== 'REJECTED');
+
+      const pendingConfirmTotalSatang = sessionOrders
+        .filter((o) => o.status === 'PENDING_CONFIRM')
+        .reduce((sum, o) => sum + Math.max(0, Number(o.estimatedTotalSatang ?? 0)), 0);
+
+      let confirmedHeldTotalSatang = 0;
+      const heldBillLines: GuestTableBillLineDto[] = [];
+      if (activeHeldBill) {
+        confirmedHeldTotalSatang = Math.max(0, Number(activeHeldBill.totalSatang ?? 0));
+        const modRows = db
+          .prepare(`SELECT id, name, price_delta_satang AS priceDeltaSatang FROM modifiers`)
+          .all() as Array<{ id: string; name: string; priceDeltaSatang: number }>;
+        const modPriceMap = new Map<string, number>();
+        const modNameMap = new Map<string, string>();
+        for (const mr of modRows) {
+          const mid = String(mr.id);
+          modPriceMap.set(mid, Number(mr.priceDeltaSatang));
+          modNameMap.set(mid, String(mr.name));
+        }
+        for (const line of activeHeldBill.cart ?? []) {
+          const modIds = Array.isArray(line.selectedModifierIds) ? line.selectedModifierIds : [];
+          heldBillLines.push({
+            variantId: line.variantId,
+            itemName: line.itemName,
+            unitName: line.unitName,
+            quantityMilli: Number(line.quantityMilli ?? 1_000),
+            lineTotalSatang: this.computeHeldBillLineTotalSatang(line, modPriceMap),
+            modifierNames: modIds.map((id) => modNameMap.get(id) ?? id),
+            note: line.guestNote ?? '',
+            source: String(line.cartKey ?? '').endsWith('::kds') ? 'GUEST_QR' : 'POS_STAFF',
+          });
+        }
+      } else {
+        confirmedHeldTotalSatang = sessionOrders
+          .filter((o) => o.status !== 'PENDING_CONFIRM')
+          .reduce((sum, o) => sum + Math.max(0, Number(o.estimatedTotalSatang ?? 0)), 0);
+      }
+
+      const publicOrders: GuestTableBillOrderDto[] = sessionOrders.map((o) => ({
+        id: o.id,
+        orderCode: o.orderCode,
+        tableLabel: o.tableLabel,
+        customerName: o.customerName,
+        customerNote: o.customerNote,
+        entryChannel: o.entryChannel ?? 'QR',
+        status: o.status,
+        rejectionReason: o.rejectionReason ?? null,
+        estimatedTotalSatang: o.estimatedTotalSatang,
+        createdAtIso: o.createdAtIso,
+        updatedAtIso: o.updatedAtIso,
+        lines: o.lines,
+      }));
+
+      return {
+        outletId,
+        tableLabel: cleanTable,
+        heldBillId: activeHeldBill?.id ?? null,
+        confirmedHeldTotalSatang,
+        pendingConfirmTotalSatang,
+        combinedEstimatedTotalSatang: confirmedHeldTotalSatang + pendingConfirmTotalSatang,
+        activeOrdersCount: publicOrders.length,
+        heldBillLines,
+        orders: publicOrders,
+        updatedAtIso: new Date().toISOString(),
+      };
     });
   }
 
@@ -8977,6 +9220,7 @@ export interface UpsertCatalogVariantInput {
   useProduction?: boolean | undefined;
   isWeightedScale?: boolean | undefined;
   active?: boolean | undefined;
+  modifierGroupIds?: string[] | undefined;
   performedByUserId?: string | undefined;
 }
 

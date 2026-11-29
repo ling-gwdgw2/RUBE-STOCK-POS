@@ -1,12 +1,13 @@
 /**
  * RUBE-STOCK-POS v3.1.1 Offline-First Mobile Customer Self-Ordering Web App (Port 4174)
  *
- * Zero external CDN dependencies, zero build step required, < 30KB HTML payload.
- * Strict `google.design.md` visual grammar:
- * - Pure white `#ffffff` canvas, `#f8f9fa` subtle surfaces, `#dadce0` 1px hairline borders
- * - `#202124` primary ink, `#5f6368` muted ink, singular `#1a73e8` Google Blue primary action
+ * Zero external CDN dependencies, zero build step required, instant LAN Wi-Fi load.
+ * Hospitality Emerald/Teal UI crafted with `ui-ux-pro-max` + `modern-web-guidance`:
+ * - Clean light canvas (`#ffffff` / `#f7fbfa`), hairline `#d4e3e0` borders, crisp >=4.5:1 WCAG contrast
+ * - Hospitality Teal `#0d9488` / `#0f766e` CTAs, inline 24x24 SVGs, >=44x44px mobile touch targets
  * - Offline bundled Noto Sans Lao (`/fonts/noto-sans-lao-*.woff2`) + 3 languages (`lo` / `th` / `en`)
- * - Pure integer minor-unit (satang / att) math — zero floating-point parsing
+ * - Pure integer minor-unit (satang / att) math — zero `parseFloat`, zero `box-shadow`, zero `window.alert`
+ * - Native `<dialog>` top-layer sheets, localStorage cart persistence, per-item modifiers & table bill tracker
  */
 
 export interface GuestHtmlRenderOptions {
@@ -50,8 +51,9 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 <html lang="${escapeHtmlAttr(options.defaultLocale)}">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#ffffff" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="icon" href="data:," />
   <title>${safeTitle}</title>
   <style>
     @font-face {
@@ -68,23 +70,46 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       font-style: normal;
       font-display: swap;
     }
+    @property --fade-start {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
+    @property --fade-end {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
     :root {
       --canvas: #ffffff;
-      --surface-1: #f8f9fa;
-      --surface-2: #f1f3f4;
-      --hairline: #dadce0;
-      --ink: #202124;
-      --ink-soft: #3c4043;
-      --ink-muted: #5f6368;
-      --primary: #1a73e8;
-      --primary-hover: #1557b0;
-      --primary-soft: #e8f0fe;
-      --danger: #d93025;
-      --danger-soft: #fce8e6;
-      --ok: #137333;
-      --ok-soft: #e6f4ea;
+      --surface-1: #f7fbfa;
+      --surface-2: #e9f5f3;
+      --hairline: #d4e3e0;
+      --ink: #0f2926;
+      --ink-soft: #284743;
+      --ink-muted: #476662;
+      --primary: #0d9488;
+      --primary-hover: #0f766e;
+      --primary-soft: #e6f7f5;
+      --danger: #b91c1c;
+      --danger-soft: #fee2e2;
+      --danger-border: #fca5a5;
+      --ok: #15803d;
+      --ok-soft: #dcfce7;
+      --ok-border: #86efac;
+      --warn: #b45309;
+      --warn-soft: #fef3c7;
+      --warn-border: #fcd34d;
+      --target-size: 40px;
+    }
+    @media (pointer: coarse) {
+      :root { --target-size: 44px; }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html {
+      scroll-padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+      overscroll-behavior-y: contain;
+    }
     html, body {
       margin: 0;
       padding: 0;
@@ -94,35 +119,53 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       font-size: 15px;
       line-height: 1.45;
       min-height: 100%;
+      overflow-wrap: break-word;
+    }
+    img { max-inline-size: 100%; block-size: auto; }
+    button, input, select { font-family: inherit; touch-action: manipulation; }
+    :where(a:any-link, button, input, select):focus-visible {
+      outline: 3px solid var(--primary-hover);
+      outline-offset: 2px;
+    }
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
     }
     .tnum { font-variant-numeric: tabular-nums; }
+    .icon-svg { width: 18px; height: 18px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+    .icon-sm { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
     .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background: var(--canvas);
+      background: var(--surface-1);
       border-bottom: 1px solid var(--hairline);
-      padding: 12px 16px;
+      padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
     }
     .topbar-row {
       max-width: 720px;
       margin: 0 auto;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
       gap: 10px;
     }
     .store-title {
-      font-size: 17px;
+      font-size: 18px;
       font-weight: 700;
       color: var(--ink);
       margin: 0;
       line-height: 1.25;
+      text-wrap: balance;
     }
     .store-sub {
       font-size: 12px;
       color: var(--ink-muted);
-      margin-top: 2px;
+      margin-top: 6px;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -133,11 +176,11 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       align-items: center;
       gap: 4px;
       border-radius: 48px;
-      padding: 2px 10px;
+      padding: 3px 10px;
       font-size: 12px;
       font-weight: 600;
       border: 1px solid var(--hairline);
-      background: var(--surface-1);
+      background: var(--canvas);
       color: var(--ink-soft);
     }
     .badge-primary {
@@ -146,12 +189,17 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       color: var(--primary-hover);
     }
     .badge-ok {
-      border-color: #ceead6;
+      border-color: var(--ok-border);
       background: var(--ok-soft);
       color: var(--ok);
     }
+    .badge-warn {
+      border-color: var(--warn-border);
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
     .badge-danger {
-      border-color: #fad2cf;
+      border-color: var(--danger-border);
       background: var(--danger-soft);
       color: var(--danger);
     }
@@ -160,33 +208,37 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       border: 1px solid var(--hairline);
       border-radius: 48px;
       overflow: hidden;
-      background: var(--surface-1);
+      background: var(--canvas);
       flex-shrink: 0;
     }
     .lang-btn {
       border: 0;
       background: transparent;
       color: var(--ink-muted);
-      padding: 6px 10px;
+      min-height: 36px;
+      min-width: 38px;
+      padding: 0 10px;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
+      transition: background-color 0.16s ease, color 0.16s ease;
     }
+    .lang-btn:hover { background: var(--surface-2); color: var(--ink); }
     .lang-btn.active {
-      background: var(--primary);
+      background: var(--primary-hover);
       color: #ffffff;
     }
     .wrap {
       max-width: 720px;
       margin: 0 auto;
-      padding: 12px 16px 112px;
+      padding: 10px 16px calc(112px + env(safe-area-inset-bottom, 0px));
     }
     .banner {
       border: 1px solid var(--hairline);
       background: var(--surface-1);
       border-radius: 8px;
       padding: 10px 12px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       font-size: 13px;
       color: var(--ink-soft);
       display: flex;
@@ -201,101 +253,205 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       color: var(--danger);
     }
     .banner-ok {
-      border-color: #ceead6;
+      border-color: var(--ok-border);
       background: var(--ok-soft);
       color: var(--ok);
+    }
+    .banner-info {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary-hover);
     }
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      min-height: 40px;
+      min-height: var(--target-size);
+      min-width: var(--target-size);
       padding: 0 16px;
       border-radius: 48px;
       border: 1px solid var(--hairline);
       background: var(--canvas);
       color: var(--ink);
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
       text-decoration: none;
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
     }
+    .btn:hover:not(:disabled) { border-color: var(--primary); background: var(--surface-1); }
     .btn-primary {
-      border-color: var(--primary);
-      background: var(--primary);
+      border-color: var(--primary-hover);
+      background: var(--primary-hover);
       color: #ffffff;
     }
-    .btn-primary:disabled {
+    .btn-primary:hover:not(:disabled) {
+      border-color: var(--ink);
+      background: var(--primary);
+    }
+    .btn-primary:disabled, .btn:disabled {
       opacity: 0.45;
       cursor: not-allowed;
     }
-    .btn-sm { min-height: 32px; padding: 0 12px; font-size: 12px; }
+    .btn-warn {
+      border-color: var(--warn);
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+    .btn-danger-soft {
+      border-color: var(--danger-border);
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+    .btn-sm { min-height: 36px; min-width: 36px; padding: 0 12px; font-size: 12px; }
+    .sticky-nav {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--canvas);
+      border-bottom: 1px solid var(--hairline);
+      margin: 0 -16px 12px;
+      padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 6px;
+    }
     .tabs {
       display: flex;
       gap: 8px;
-      margin-bottom: 12px;
+      margin-bottom: 8px;
     }
     .tab-btn {
+      position: relative;
       flex: 1;
-      min-height: 40px;
+      min-height: var(--target-size);
       border-radius: 48px;
       border: 1px solid var(--hairline);
       background: var(--canvas);
       color: var(--ink-muted);
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
     }
-    .tab-btn.active {
-      border-color: var(--primary);
+    .tab-btn[aria-selected="true"], .tab-btn.active {
+      border-color: var(--primary-hover);
       background: var(--primary-soft);
       color: var(--primary-hover);
     }
+    .tab-btn[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 18px 2px;
+      border-block-end: 3px solid var(--primary-hover);
+      border-radius: 3px;
+    }
+    .service-bar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .search-wrap {
+      position: relative;
+      margin-bottom: 8px;
+    }
+    .search-icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--ink-muted);
+      pointer-events: none;
+    }
     .search-box {
       width: 100%;
-      height: 42px;
+      min-height: var(--target-size);
       border-radius: 48px;
       border: 1px solid var(--hairline);
       background: var(--surface-1);
-      padding: 0 16px;
+      padding: 0 44px 0 40px;
       font-size: 14px;
       color: var(--ink);
       outline: none;
-      margin-bottom: 10px;
+      transition: border-color 0.16s ease, background-color 0.16s ease;
     }
     .search-box:focus {
-      border-color: var(--primary);
+      border-color: var(--primary-hover);
       background: var(--canvas);
     }
+    .search-clear {
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 0;
+      background: transparent;
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .search-clear:hover { background: var(--surface-2); color: var(--ink); }
     .cat-strip {
       display: flex;
       gap: 8px;
       overflow-x: auto;
-      padding-bottom: 8px;
-      margin-bottom: 10px;
+      scroll-snap-type: inline proximity;
+      scroll-padding-inline: 24px;
+      padding: 2px 2px 6px;
       scrollbar-width: none;
+      --fade-size: 24px;
+      mask:
+        linear-gradient(#000, #000) no-clip subtract,
+        linear-gradient(to right, #000, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+        linear-gradient(to right, transparent, #000) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
     }
+    @media (prefers-reduced-motion: no-preference) {
+      .cat-strip {
+        animation: reveal-fade-start linear both, hide-fade-end linear both;
+        animation-timeline: scroll(self inline);
+        animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+      }
+    }
+    .cat-strip.more-start { --fade-start: var(--fade-size); }
+    .cat-strip.more-end { --fade-end: var(--fade-size); }
+    @keyframes reveal-fade-start { to { --fade-start: var(--fade-size); } }
+    @keyframes hide-fade-end { from { --fade-end: var(--fade-size); } }
     .cat-strip::-webkit-scrollbar { display: none; }
     .cat-pill {
+      flex: none;
+      scroll-snap-align: start;
       white-space: nowrap;
       border: 1px solid var(--hairline);
       background: var(--canvas);
       color: var(--ink-soft);
       border-radius: 48px;
-      padding: 6px 14px;
+      min-height: 36px;
+      padding: 0 14px;
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
     }
+    .cat-pill:hover { border-color: var(--primary); background: var(--surface-1); }
     .cat-pill.active {
-      border-color: var(--primary);
-      background: var(--primary);
+      border-color: var(--primary-hover);
+      background: var(--primary-hover);
       color: #ffffff;
+    }
+    .cat-count {
+      font-size: 11px;
+      opacity: 0.85;
     }
     .grid {
       display: grid;
@@ -305,22 +461,33 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     @media (min-width: 600px) {
       .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
-    .card {
+    .menu-card {
       border: 1px solid var(--hairline);
-      border-radius: 8px;
+      border-radius: 10px;
       background: var(--canvas);
       overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.16s ease, background-color 0.16s ease;
+    }
+    .menu-card:hover { border-color: var(--primary); }
+    .menu-card.in-cart { border-color: var(--primary-hover); border-width: 1.5px; }
+    .menu-card.soldout { opacity: 0.6; }
+    .card {
+      border: 0;
+      background: transparent;
       display: flex;
       flex-direction: column;
       cursor: pointer;
       text-align: left;
       padding: 0;
       width: 100%;
+      flex: 1;
+      color: inherit;
     }
-    .card.soldout { opacity: 0.55; cursor: not-allowed; }
-    .card.locked { opacity: 0.88; cursor: default; }
+    .card:disabled { cursor: not-allowed; }
     .card-img-wrap {
-      height: 112px;
+      height: 116px;
       width: 100%;
       background: var(--surface-1);
       border-bottom: 1px solid var(--hairline);
@@ -342,30 +509,48 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       color: var(--ink-muted);
       letter-spacing: 0.5px;
     }
+    .card-qty-pill {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 48px;
+      background: var(--primary-hover);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid #ffffff;
+    }
     .card-body {
-      padding: 10px;
+      padding: 10px 10px 6px;
       display: flex;
       flex-direction: column;
       flex: 1;
       gap: 4px;
     }
-    .card-name {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--ink);
-      line-height: 1.3;
-    }
     .card-cat {
       font-size: 11px;
       color: var(--ink-muted);
+      font-weight: 600;
     }
-    .card-price-row {
-      margin-top: auto;
-      padding-top: 6px;
+    .card-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.3;
+    }
+    .card-footer {
+      padding: 4px 10px 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
+      gap: 8px;
+      margin-top: auto;
     }
     .card-price {
       font-size: 14px;
@@ -373,17 +558,47 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       color: var(--primary-hover);
     }
     .plus-chip {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
+      min-width: 38px;
+      min-height: 38px;
+      border-radius: 48px;
+      border: 1px solid var(--primary);
       background: var(--primary-soft);
       color: var(--primary-hover);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-size: 18px;
+      cursor: pointer;
+      padding: 0 8px;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+    .plus-chip:hover { background: var(--primary-hover); color: #ffffff; }
+    .card-stepper {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--primary-hover);
+      border-radius: 48px;
+      background: var(--primary-soft);
+      overflow: hidden;
+    }
+    .card-stepper button {
+      min-width: 34px;
+      min-height: 34px;
+      border: 0;
+      background: transparent;
+      color: var(--primary-hover);
       font-weight: 700;
-      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card-stepper button:hover { background: var(--primary-hover); color: #ffffff; }
+    .card-stepper span {
+      min-width: 22px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
     }
     .cart-dock {
       position: fixed;
@@ -393,18 +608,15 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       z-index: 25;
       background: var(--canvas);
       border-top: 1px solid var(--hairline);
-      padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+      padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px));
     }
-    .cart-dock-inner {
-      max-width: 720px;
-      margin: 0 auto;
-    }
+    .cart-dock-inner { max-width: 720px; margin: 0 auto; }
     .cart-dock-btn {
       width: 100%;
-      min-height: 48px;
+      min-height: 50px;
       border-radius: 48px;
       border: 0;
-      background: var(--primary);
+      background: var(--primary-hover);
       color: #ffffff;
       font-size: 15px;
       font-weight: 700;
@@ -412,28 +624,84 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
       cursor: pointer;
+      transition: background-color 0.16s ease;
     }
-    .sheet-backdrop {
+    .cart-dock-btn:hover { background: var(--primary); }
+    .toast-pill {
       position: fixed;
-      inset: 0;
-      z-index: 40;
-      background: rgba(32, 33, 36, 0.45);
+      left: 50%;
+      bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      z-index: 35;
+      background: var(--ink);
+      color: #ffffff;
+      padding: 8px 16px;
+      border-radius: 48px;
+      font-size: 13px;
+      font-weight: 600;
       display: none;
-      align-items: flex-end;
-      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      max-width: calc(100% - 32px);
+      text-align: center;
     }
-    .sheet-backdrop.open { display: flex; }
-    .sheet {
+    .toast-pill.show { display: inline-flex; }
+    dialog.sheet-dialog {
+      position: fixed;
+      inset-block-start: auto;
+      inset-block-end: 0;
+      inset-inline: 0;
+      margin: 0 auto;
       width: 100%;
       max-width: 640px;
+      max-height: 88dvh;
       max-height: 88vh;
-      overflow-y: auto;
-      background: var(--canvas);
-      border-top-left-radius: 16px;
-      border-top-right-radius: 16px;
+      border: 0;
       border-top: 1px solid var(--hairline);
-      padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+      border-radius: 18px 18px 0 0;
+      background: var(--canvas);
+      color: var(--ink);
+      padding: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      opacity: 0;
+      transition-property: opacity, transform, display, overlay;
+      transition-duration: 0.22s;
+      transition-timing-function: ease-out;
+      transition-behavior: allow-discrete;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      dialog.sheet-dialog { transform: translateY(24px); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      dialog.sheet-dialog { transition-duration: 0.1s; }
+    }
+    dialog.sheet-dialog:where([open], .open):where(:not([data-closing])) {
+      display: block;
+      opacity: 1;
+      @starting-style { opacity: 0; }
+      @media (prefers-reduced-motion: no-preference) {
+        transform: translateY(0);
+        @starting-style { transform: translateY(24px); }
+      }
+    }
+    dialog.sheet-dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+      background-color: rgba(15, 41, 38, 0);
+      transition-property: background-color, display, overlay;
+      transition-duration: 0.22s;
+      transition-timing-function: ease-out;
+      transition-behavior: allow-discrete;
+    }
+    dialog.sheet-dialog:where([open], .open):where(:not([data-closing]))::backdrop {
+      background-color: rgba(15, 41, 38, 0.5);
+      @starting-style { background-color: rgba(15, 41, 38, 0); }
+    }
+    .sheet {
+      padding: 16px 16px max(18px, env(safe-area-inset-bottom, 0px));
     }
     .sheet-header {
       display: flex;
@@ -445,26 +713,36 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       margin-bottom: 14px;
     }
     .sheet-title {
-      font-size: 17px;
+      font-size: 18px;
       font-weight: 700;
       margin: 0;
       color: var(--ink);
+      text-wrap: balance;
     }
     .close-btn {
-      width: 34px;
-      height: 34px;
+      width: 40px;
+      height: 40px;
       border-radius: 50%;
       border: 1px solid var(--hairline);
       background: var(--canvas);
       color: var(--ink-muted);
-      font-size: 18px;
       cursor: pointer;
       flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
+    .close-btn:hover { background: var(--surface-2); color: var(--ink); }
     .mod-group {
       margin-bottom: 14px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--surface-2);
+      padding: 10px 12px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+    }
+    .mod-group.invalid {
+      border-color: var(--danger);
+      background: var(--danger-soft);
     }
     .mod-group-title {
       font-size: 13px;
@@ -472,48 +750,72 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       color: var(--ink);
       margin-bottom: 8px;
       display: flex;
+      align-items: center;
       justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     .mod-option {
+      width: 100%;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 8px 10px;
+      min-height: var(--target-size);
+      padding: 8px 12px;
       border: 1px solid var(--hairline);
-      border-radius: 6px;
-      margin-bottom: 6px;
+      border-radius: 8px;
+      margin-bottom: 8px;
       cursor: pointer;
       background: var(--canvas);
+      color: var(--ink);
+      text-align: left;
+      font-size: 14px;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
     }
+    .mod-option:hover { border-color: var(--primary); }
     .mod-option.selected {
-      border-color: var(--primary);
+      border-color: var(--primary-hover);
       background: var(--primary-soft);
+      font-weight: 700;
+    }
+    .mod-opt-left { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+    .field-error-text {
+      color: var(--danger);
+      font-size: 12px;
+      font-weight: 700;
+      margin: 2px 0 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
     .field-label {
-      display: block;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--ink-muted);
       margin-bottom: 6px;
     }
     .input, .select {
       width: 100%;
-      height: 42px;
+      min-height: var(--target-size);
       border: 1px solid var(--hairline);
-      border-radius: 6px;
-      padding: 0 12px;
+      border-radius: 8px;
+      padding: 8px 12px;
       font-size: 14px;
       color: var(--ink);
       background: var(--canvas);
       margin-bottom: 12px;
     }
+    .input:focus, .select:focus { border-color: var(--primary-hover); outline: none; }
     .qty-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin: 14px 0;
+      margin: 12px 0;
     }
     .stepper {
       display: inline-flex;
@@ -521,21 +823,34 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       border: 1px solid var(--hairline);
       border-radius: 48px;
       overflow: hidden;
+      background: var(--surface-1);
     }
     .stepper button {
-      width: 38px;
-      height: 36px;
+      min-width: 42px;
+      min-height: 40px;
       border: 0;
-      background: var(--surface-1);
+      background: transparent;
       color: var(--ink);
       font-size: 18px;
       font-weight: 700;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
+    .stepper button:hover { background: var(--surface-2); }
     .stepper span {
       min-width: 38px;
       text-align: center;
       font-weight: 700;
+    }
+    .sheet-sticky-cta {
+      position: sticky;
+      bottom: 0;
+      background: var(--canvas);
+      padding-top: 10px;
+      border-top: 1px solid var(--hairline);
+      margin-top: 6px;
     }
     .cart-line {
       border: 1px solid var(--hairline);
@@ -546,13 +861,25 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       justify-content: space-between;
       gap: 10px;
       align-items: flex-start;
+      background: var(--canvas);
+    }
+    .cart-line.unavailable {
+      border-color: var(--danger);
+      background: var(--danger-soft);
     }
     .tracker-card {
       border: 1px solid var(--hairline);
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 14px;
       margin-bottom: 12px;
       background: var(--canvas);
+    }
+    .bill-summary-card {
+      border: 1.5px solid var(--primary-hover);
+      background: var(--surface-1);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
     }
     .steps {
       display: grid;
@@ -583,11 +910,28 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .empty-state {
       border: 1px dashed var(--hairline);
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 32px 16px;
       text-align: center;
       color: var(--ink-muted);
       font-size: 14px;
+      background: var(--surface-1);
+    }
+    .topbar-row > div:first-child { min-width: 0; flex: 1; }
+    @media (pointer: coarse) {
+      .lang-btn, .btn-sm, .cat-pill {
+        min-height: 44px;
+        min-width: 44px;
+      }
+      .lang-btn { padding: 0 8px; }
+      .search-box { padding-inline-end: 52px; }
+      .search-clear { width: 44px; height: 44px; }
+      .plus-chip, .card-stepper button, .stepper button {
+        min-width: 44px;
+        min-height: 44px;
+      }
+      .menu-card.in-cart .card-footer { flex-wrap: wrap; }
+      .card-stepper { width: 100%; justify-content: space-between; }
     }
   </style>
 </head>
@@ -606,58 +950,74 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     </div>
   </header>
 
-  <main class="wrap">
+  <main class="wrap" id="mainContent">
     <div id="captiveBanner" class="banner" style="display:none;"></div>
-    <div id="alertBanner" class="banner" style="display:none;"></div>
+    <div id="alertBanner" class="banner" role="alert" style="display:none;"></div>
 
-    <div class="tabs">
-      <button type="button" id="tabMenuBtn" class="tab-btn active"></button>
-      <button type="button" id="tabOrdersBtn" class="tab-btn"></button>
+    <div class="sticky-nav" id="stickyNavBand">
+      <div class="tabs" role="tablist" aria-label="Navigation">
+        <button type="button" id="tabMenuBtn" class="tab-btn active" role="tab" aria-selected="true"></button>
+        <button type="button" id="tabOrdersBtn" class="tab-btn" role="tab" aria-selected="false"></button>
+      </div>
+      <div id="serviceBar" class="service-bar" style="display:none;"></div>
+      <div id="menuControls">
+        <div class="search-wrap">
+          <svg class="icon-svg search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <label for="searchInput" id="searchInputLabel" class="visually-hidden">Search</label>
+          <input type="search" id="searchInput" class="search-box" autocomplete="off" />
+          <button type="button" id="searchClearBtn" class="search-clear" style="display:none;" aria-label="Clear">
+            <svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+        <div id="catStrip" class="cat-strip"></div>
+      </div>
     </div>
 
-    <div id="serviceBar" style="display:none;gap:8px;margin-bottom:12px;"></div>
-
-    <section id="menuSection">
-      <input type="search" id="searchInput" class="search-box" autocomplete="off" />
-      <div id="catStrip" class="cat-strip"></div>
+    <section id="menuSection" role="tabpanel" aria-labelledby="tabMenuBtn">
       <div id="menuGrid" class="grid"></div>
     </section>
 
-    <section id="ordersSection" style="display:none;"></section>
+    <section id="ordersSection" role="tabpanel" aria-labelledby="tabOrdersBtn" style="display:none;" hidden></section>
   </main>
+
+  <div id="toastPill" class="toast-pill" aria-live="polite"></div>
+  <div id="liveAnnouncer" class="visually-hidden" aria-live="polite"></div>
 
   <div id="cartDock" class="cart-dock" style="display:none;">
     <div class="cart-dock-inner">
       <button type="button" id="openCartBtn" class="cart-dock-btn">
-        <span id="cartDockLabel"></span>
+        <span id="cartDockLabel" style="display:inline-flex;align-items:center;gap:8px;"></span>
         <span id="cartDockTotal" class="tnum"></span>
       </button>
     </div>
   </div>
 
-  <!-- Item Detail & Modifiers Bottom Sheet -->
-  <div id="itemSheetBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true">
+  <!-- Item Detail & Modifiers Native Dialog Bottom Sheet -->
+  <dialog id="itemSheetBackdrop" class="sheet-dialog" closedby="any" aria-labelledby="itemSheetTitle">
     <div class="sheet" id="itemSheetContent"></div>
-  </div>
+  </dialog>
 
-  <!-- Cart & Submit Order Bottom Sheet -->
-  <div id="cartSheetBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true">
+  <!-- Cart & Submit Order Native Dialog Bottom Sheet -->
+  <dialog id="cartSheetBackdrop" class="sheet-dialog" closedby="any" aria-labelledby="cartSheetTitle">
     <div class="sheet" id="cartSheetContent"></div>
-  </div>
+  </dialog>
 
   <script>
     (function () {
       const BOOT = ${bootJson};
       const STORAGE_ORDERS_KEY = 'rube_guest_qr_orders_v1';
       const STORAGE_TOKENS_KEY = 'rube_guest_qr_tokens_v1';
+      const STORAGE_CART_KEY = 'rube_guest_qr_cart_v1::' + (BOOT.outletId || 'OUTLET-HQ');
 
       const TEXT = {
         th: {
           tabMenu: 'เลือกเมนูอาหาร',
-          tabOrders: 'สถานะออเดอร์',
+          tabOrders: 'บิล & สถานะ',
           searchPlaceholder: 'ค้นหาเมนูอาหารหรือเครื่องดื่ม...',
+          clearSearch: 'ล้างคำค้นหา',
           allCat: 'ทั้งหมด',
           soldOut: 'หมดชั่วคราว',
+          customize: 'เลือกปรับแต่ง',
           tablePrefix: 'โต๊ะ',
           signedOk: 'ยืนยันโต๊ะอัตโนมัติ',
           signedExpired: 'QR โต๊ะนี้หมดอายุหรือปิดบิลแล้ว กรุณาขอใบ QR ใหม่จากพนักงาน',
@@ -668,6 +1028,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           viewCart: 'ดูตะกร้าสั่งอาหาร',
           itemsUnit: 'รายการ',
           addToCart: 'เพิ่มลงตะกร้า',
+          addedToast: 'เพิ่มลงตะกร้าแล้ว',
           noteLabel: 'โน้ตถึงครัว (เช่น ไม่ใส่ผัก / หวานน้อย)',
           notePlaceholder: 'ระบุคำขอเพิ่มเติม (ถ้ามี)',
           qtyLabel: 'จำนวน',
@@ -692,7 +1053,11 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           statusRejected: 'ร้านไม่สามารถรับออเดอร์ได้',
           callStaff: 'เรียกพนักงาน',
           requestBill: 'ขอเช็กบิล',
+          confirmCallStaff: 'แตะอีกครั้งเพื่อเรียกพนักงาน',
+          confirmRequestBill: 'แตะอีกครั้งเพื่อยืนยันขอเช็กบิล',
           serviceCallSent: 'ส่งคำขอไปยังเคาน์เตอร์เรียบร้อยแล้ว',
+          cooldownPrefix: 'รอ',
+          secUnit: 'วิ',
           nfcTagBadge: 'NFC Tap',
           reasonPrefix: 'เหตุผล:',
           loadingMenu: 'กำลังโหลดรายการเมนู...',
@@ -701,14 +1066,33 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           free: 'ฟรี',
           pickOne: 'เลือกได้ 1 อย่าง',
           pickMany: 'เลือกได้หลายอย่าง',
+          requiredPick: 'จำเป็นต้องเลือกอย่างน้อย',
+          maxPickPrefix: 'สูงสุด',
+          missingReqGroup: 'กรุณาเลือกตัวเลือกในกลุ่มที่บังคับให้ครบก่อน',
+          maxReachedNote: 'เลือกครบจำนวนสูงสุดของกลุ่มนี้แล้ว',
           emptyMenu: 'ไม่พบเมนูที่ค้นหา',
+          unavailableInCartBanner: 'บางรายการในตะกร้าเพิ่งหมดหรือปิดขาย กรุณาลบออกก่อนส่งออเดอร์',
+          removeUnavailableBtn: 'ลบรายการที่หมด',
+          tableSummaryTitle: 'สรุปบิลรวมโต๊ะ',
+          deviceSummaryTitle: 'ยอดรวมออเดอร์จากเครื่องนี้',
+          tableSummaryHint: 'รวมทุกรายการในโต๊ะเดียวกันจากทุกเครื่องที่สแกน QR โต๊ะนี้',
+          deviceSummaryHint: 'แสดงเฉพาะออเดอร์ที่สั่งจากมือถือเครื่องนี้เท่านั้น',
+          confirmedBillLabel: 'ยอดรับออเดอร์ / บิลโต๊ะปัจจุบัน',
+          pendingBillLabel: 'รอร้านกดรับออเดอร์',
+          combinedBillLabel: 'ยอดรวมประมาณการทั้งโต๊ะ',
+          staffAddedTag: 'พนักงานเพิ่ม',
+          qrOrderTag: 'สั่งผ่าน QR',
+          lastUpdated: 'อัปเดตล่าสุด',
+          clearFinished: 'ล้างประวัติที่จบแล้ว',
         },
         lo: {
           tabMenu: 'ເລືອກເມນູອາຫານ',
-          tabOrders: 'ສະຖານະອໍເດີ',
+          tabOrders: 'ບິນ & ສະຖານະ',
           searchPlaceholder: 'ຄົ້ນຫາເມນູອາຫານ ຫຼື ເຄື່ອງດື່ມ...',
+          clearSearch: 'ລ້າງຄຳຄົ້ນຫາ',
           allCat: 'ທັງໝົດ',
           soldOut: 'ໝົດຊົ່ວຄາວ',
+          customize: 'ເລືອກຕົວເລືອກ',
           tablePrefix: 'ໂຕະ',
           signedOk: 'ຢືນຢັນໂຕະອັດຕະໂນມັດ',
           signedExpired: 'QR ໂຕະນີ້ໝົດອາຍຸ ຫຼື ປິດບິນແລ້ວ ກະລຸນາຂໍໃບ QR ໃໝ່ຈາກພະນັກງານ',
@@ -719,6 +1103,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           viewCart: 'ເບິ່ງກະຕ່າສັ່ງອາຫານ',
           itemsUnit: 'ລາຍການ',
           addToCart: 'ເພີ່ມລົງກະຕ່າ',
+          addedToast: 'ເພີ່ມລົງກະຕ່າແລ້ວ',
           noteLabel: 'ໝາຍເຫດເຖິງຄົວ (ເຊັ່ນ ບໍ່ໃສ່ຜັກ / ຫວານໜ້ອຍ)',
           notePlaceholder: 'ລະບຸຄຳຂໍເພີ່ມເຕີມ (ຖ້າມີ)',
           qtyLabel: 'ຈຳນວນ',
@@ -734,16 +1119,20 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           orderSuccess: 'ສົ່ງອໍເດີສຳເລັດແລ້ວ! ເລກອໍເດີ:',
           noOrdersYet: 'ຍັງບໍ່ມີລາຍການອໍເດີຈາກເຄື່ອງນີ້',
           orderMore: 'ສັ່ງເມນູເພີ່ມເຕີມ',
-          stepPending: 'ລໍຖ້າຮ້ານຮັບ',
-          stepAccepted: 'ຮັບອໍເດີແລ້ວ',
-          stepPreparing: 'ກຳລັງປຸງແຕ່ງ',
+          stepPending: 'ລໍຖ້າຮັບ',
+          stepAccepted: 'ຮັບແລ້ວ',
+          stepPreparing: 'ກຳລັງເຮັດ',
           stepReady: 'ພ້ອມເສີບ',
           statusServed: 'ເສີບສຳເລັດແລ້ວ',
           statusSettled: 'ຊຳລະເງິນປິດບິນສຳເລັດແລ້ວ',
           statusRejected: 'ຮ້ານບໍ່ສາມາດຮັບອໍເດີໄດ້',
           callStaff: 'ເອີ້ນພະນັກງານ',
           requestBill: 'ຂໍເຊັກບິນ',
+          confirmCallStaff: 'ແຕະອີກຄັ້ງເພື່ອເອີ້ນພະນັກງານ',
+          confirmRequestBill: 'ແຕະອີກຄັ້ງເພື່ອຢືນຢັນຂໍເຊັກບິນ',
           serviceCallSent: 'ສົ່ງຄຳຂໍໄປຍັງເຄົາເຕີສຳເລັດແລ້ວ',
+          cooldownPrefix: 'ລໍຖ້າ',
+          secUnit: 'ວິ',
           nfcTagBadge: 'ແຕະ NFC',
           reasonPrefix: 'ເຫດຜົນ:',
           loadingMenu: 'ກຳລັງໂຫຼດລາຍການເມນູ...',
@@ -752,14 +1141,33 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           free: 'ຟຣີ',
           pickOne: 'ເລືອກໄດ້ 1 ຢ່າງ',
           pickMany: 'ເລືອກໄດ້ຫຼາຍຢ່າງ',
+          requiredPick: 'ບັງຄັບເລືອກຢ່າງໜ້ອຍ',
+          maxPickPrefix: 'ສູງສຸດ',
+          missingReqGroup: 'ກະລຸນາເລືອກຕົວເລືອກໃນກຸ່ມທີ່ບັງຄັບໃຫ້ຄົບກ່ອນ',
+          maxReachedNote: 'ເລືອກຄົບຈຳນວນສູງສຸດຂອງກຸ່ມນີ້ແລ້ວ',
           emptyMenu: 'ບໍ່ພົບເມນູທີ່ຄົ້ນຫາ',
+          unavailableInCartBanner: 'ບາງລາຍການໃນກະຕ່າໝົດຊົ່ວຄາວແລ້ວ ກະລຸນາລຶບອອກກ່ອນສົ່ງອໍເດີ',
+          removeUnavailableBtn: 'ລຶບລາຍການທີ່ໝົດ',
+          tableSummaryTitle: 'ສະຫຼຸບບິນລວມໂຕະ',
+          deviceSummaryTitle: 'ຍອດລວມອໍເດີຈາກເຄື່ອງນີ້',
+          tableSummaryHint: 'ລວມທຸກລາຍການໃນໂຕະດຽວກັນຈາກທຸກເຄື່ອງທີ່ສະແກນ QR ໂຕະນີ້',
+          deviceSummaryHint: 'ສະແດງສະເພາະອໍເດີທີ່ສັ່ງຈາກມືຖືເຄື່ອງນີ້ເທົ່ານັ້ນ',
+          confirmedBillLabel: 'ຍອດບິນໂຕະປັດຈຸບັນ',
+          pendingBillLabel: 'ລໍຖ້າຮ້ານກົດຮັບ',
+          combinedBillLabel: 'ຍອດລວມປະມານການທັງໂຕະ',
+          staffAddedTag: 'ພະນັກງານເພີ່ມ',
+          qrOrderTag: 'ສັ່ງຜ່ານ QR',
+          lastUpdated: 'ອັບເດດລ່າສຸດ',
+          clearFinished: 'ລ້າງປະຫວັດທີ່ຈົບແລ້ວ',
         },
         en: {
           tabMenu: 'Menu',
-          tabOrders: 'Order Status',
+          tabOrders: 'Bill & Status',
           searchPlaceholder: 'Search food or drinks...',
+          clearSearch: 'Clear search',
           allCat: 'All',
           soldOut: 'Sold Out',
+          customize: 'Options',
           tablePrefix: 'Table',
           signedOk: 'Verified Table',
           signedExpired: 'This Table QR has expired or been settled. Please ask staff for a new QR slip.',
@@ -770,6 +1178,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           viewCart: 'View Cart',
           itemsUnit: 'items',
           addToCart: 'Add to Cart',
+          addedToast: 'Added to cart',
           noteLabel: 'Kitchen Note (e.g. Less sweet / No ice)',
           notePlaceholder: 'Optional preparation note',
           qtyLabel: 'Quantity',
@@ -794,7 +1203,11 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           statusRejected: 'Order Declined',
           callStaff: 'Call Staff',
           requestBill: 'Request Bill',
+          confirmCallStaff: 'Tap again to call staff',
+          confirmRequestBill: 'Tap again to request bill',
           serviceCallSent: 'Request sent to staff',
+          cooldownPrefix: 'Wait',
+          secUnit: 's',
           nfcTagBadge: 'NFC Tap',
           reasonPrefix: 'Reason:',
           loadingMenu: 'Loading menu...',
@@ -803,12 +1216,74 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           free: 'Free',
           pickOne: 'Choose 1',
           pickMany: 'Multiple allowed',
+          requiredPick: 'Required: pick at least',
+          maxPickPrefix: 'Up to',
+          missingReqGroup: 'Please select required options before adding to cart.',
+          maxReachedNote: 'Maximum choices selected for this group.',
           emptyMenu: 'No matching menu items',
+          unavailableInCartBanner: 'Some items in your cart became unavailable. Please remove them before placing your order.',
+          removeUnavailableBtn: 'Remove Unavailable',
+          tableSummaryTitle: 'Table Bill Summary',
+          deviceSummaryTitle: 'Device Order Total',
+          tableSummaryHint: 'Combined items across all phones scanned into this verified table session.',
+          deviceSummaryHint: 'Shows orders submitted from this device only.',
+          confirmedBillLabel: 'Active Table Bill',
+          pendingBillLabel: 'Pending Store Acceptance',
+          combinedBillLabel: 'Estimated Table Total',
+          staffAddedTag: 'Added by Staff',
+          qrOrderTag: 'QR Order',
+          lastUpdated: 'Updated',
+          clearFinished: 'Clear Finished',
         },
       };
 
+      const ICONS = {
+        plus: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+        minus: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14"/></svg>',
+        close: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+        cart: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>',
+        bell: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+        receipt: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>',
+        alert: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>',
+        check: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+        radioOn: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>',
+        radioOff: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>',
+        boxOn: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4" fill="currentColor" fill-opacity="0.15"/><path d="m8 12 3 3 5-6"/></svg>',
+        boxOff: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/></svg>',
+        trash: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>',
+      };
+
+      function readInitialLangFromUrl() {
+        try {
+          const qsStr = (window.location && window.location.search) || '';
+          if (!qsStr) return '';
+          const sp = new URLSearchParams(qsStr);
+          const q = String(sp.get('lang') || '').trim().toLowerCase();
+          if (q === 'th' || q === 'lo' || q === 'en') return q;
+        } catch (_e) {}
+        return '';
+      }
+
+      function firstGraphemes(str, maxCount) {
+        const raw = String(str || '').trim();
+        if (!raw) return 'M';
+        const matches = raw.match(/[^\\u0300-\\u036f\\u0e31\\u0e33-\\u0e3a\\u0e47-\\u0e4e\\u0eb1\\u0eb3-\\u0ebc\\u0ec8-\\u0ecd][\\u0300-\\u036f\\u0e31\\u0e33-\\u0e3a\\u0e47-\\u0e4e\\u0eb1\\u0eb3-\\u0ebc\\u0ec8-\\u0ecd]*/g);
+        if (matches && matches.length > 0) {
+          if (/[\\u0e33\\u0eb3]$/.test(matches[0])) return matches[0].toUpperCase();
+          return matches.slice(0, maxCount).join('').toUpperCase();
+        }
+        return raw.slice(0, maxCount).toUpperCase();
+      }
+
+      const lastRenderSigs = {
+        serviceBar: '',
+        catStrip: '',
+        menuGrid: '',
+        ordersData: '',
+      };
+
       const state = {
-        lang: BOOT.defaultLocale || 'th',
+        lang: readInitialLangFromUrl() || BOOT.defaultLocale || 'th',
         tab: 'menu',
         menu: null,
         selectedCategoryId: 'ALL',
@@ -822,13 +1297,21 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         itemQty: 1,
         itemMods: {},
         itemNote: '',
+        itemValidationAttempted: false,
+        itemError: '',
+        itemGroupHint: '',
+        cartError: '',
         trackedOrderIds: [],
         trackedOrderTokens: {},
         cartSubmissionKey: '',
         trackedOrders: {},
+        tableBillSummary: null,
         bannerText: '',
         bannerTone: 'info',
         lockBannerMode: '',
+        servicePendingConfirm: '',
+        serviceCooldownUntil: { CALL_STAFF: 0, REQUEST_BILL: 0 },
+        lastOrdersSyncIso: '',
       };
 
       try {
@@ -840,7 +1323,41 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         if (savedTokens && typeof savedTokens === 'object') {
           state.trackedOrderTokens = savedTokens;
         }
+        const savedDraftRaw = window.localStorage.getItem(STORAGE_CART_KEY);
+        if (savedDraftRaw) {
+          const parsedDraft = JSON.parse(savedDraftRaw);
+          if (parsedDraft && typeof parsedDraft === 'object') {
+            if (Array.isArray(parsedDraft.cart)) {
+              state.cart = parsedDraft.cart.filter(function (l) {
+                return l && typeof l.variantId === 'string' && Number(l.quantityCount) >= 1;
+              });
+            }
+            if (!BOOT.initialTable && typeof parsedDraft.selectedTable === 'string' && parsedDraft.selectedTable) {
+              state.selectedTable = parsedDraft.selectedTable;
+            }
+            if (typeof parsedDraft.customerName === 'string') {
+              state.customerName = parsedDraft.customerName;
+            }
+            if (typeof parsedDraft.customerNote === 'string') {
+              state.customerNote = parsedDraft.customerNote;
+            }
+          }
+        }
       } catch (_e) {}
+
+      function persistCartDraft() {
+        try {
+          window.localStorage.setItem(
+            STORAGE_CART_KEY,
+            JSON.stringify({
+              cart: state.cart,
+              selectedTable: state.selectedTable,
+              customerName: state.customerName,
+              customerNote: state.customerNote,
+            })
+          );
+        } catch (_e) {}
+      }
 
       function resetCartSubmissionKey() {
         state.cartSubmissionKey =
@@ -849,6 +1366,38 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       function L() {
         return TEXT[state.lang] || TEXT.th;
+      }
+
+      function announcePolite(msg) {
+        try {
+          const el = document.getElementById('liveAnnouncer');
+          if (!el) return;
+          el.textContent = '';
+          if (typeof window.setTimeout === 'function') {
+            window.setTimeout(function () { el.textContent = msg; }, 40);
+          } else {
+            el.textContent = msg;
+          }
+        } catch (_e) {}
+      }
+
+      let toastTimer = 0;
+      function showToast(msg) {
+        try {
+          const el = document.getElementById('toastPill');
+          if (!el) return;
+          el.innerHTML = ICONS.check + ' <span>' + esc(msg) + '</span>';
+          el.classList.add('show');
+          announcePolite(msg);
+          if (typeof window.clearTimeout === 'function' && toastTimer) {
+            window.clearTimeout(toastTimer);
+          }
+          if (typeof window.setTimeout === 'function') {
+            toastTimer = window.setTimeout(function () {
+              el.classList.remove('show');
+            }, 2200);
+          }
+        } catch (_e) {}
       }
 
       function isOrderingLocked() {
@@ -897,13 +1446,16 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       function renderBanner() {
         const el = document.getElementById('alertBanner');
+        if (!el) return;
         if (!state.bannerText) {
           el.style.display = 'none';
           return;
         }
         el.style.display = 'flex';
-        el.className = 'banner' + (state.bannerTone === 'error' ? ' banner-warn' : state.bannerTone === 'ok' ? ' banner-ok' : '');
-        el.innerHTML = '<span>' + esc(state.bannerText) + '</span>';
+        el.className = 'banner' + (state.bannerTone === 'error' ? ' banner-warn' : state.bannerTone === 'ok' ? ' banner-ok' : ' banner-info');
+        el.innerHTML = '<span style="display:inline-flex;align-items:center;gap:6px;">' +
+          (state.bannerTone === 'error' ? ICONS.alert : ICONS.check) +
+          '<span>' + esc(state.bannerText) + '</span></span>';
       }
 
       function stripCaptiveParamFromUrl(rawHref) {
@@ -923,6 +1475,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       function renderCaptiveBanner() {
         const el = document.getElementById('captiveBanner');
+        if (!el) return;
         if (!BOOT.isCaptiveMode && BOOT.entryChannel !== 'CAPTIVE') {
           el.style.display = 'none';
           return;
@@ -946,6 +1499,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
                 document.body.removeChild(ta);
                 if (ok !== false) {
                   btn.textContent = L().copied;
+                  showToast(L().copied);
                   return;
                 }
               } catch (_err) {}
@@ -957,6 +1511,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
             if (navigator.clipboard && navigator.clipboard.writeText) {
               navigator.clipboard.writeText(targetUrl).then(function () {
                 btn.textContent = L().copied;
+                showToast(L().copied);
               }).catch(function () {
                 fallbackCopy(targetUrl);
               });
@@ -969,15 +1524,26 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       function renderTopbar() {
         document.querySelectorAll('.lang-btn').forEach(function (btn) {
-          btn.classList.toggle('active', btn.getAttribute('data-lang') === state.lang);
+          const active = btn.getAttribute('data-lang') === state.lang;
+          btn.classList.toggle('active', active);
+          if (typeof btn.setAttribute === 'function') {
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          }
         });
+        try {
+          if (document.documentElement) {
+            document.documentElement.lang = state.lang;
+          }
+          const searchLabelEl = document.getElementById('searchInputLabel');
+          if (searchLabelEl) searchLabelEl.textContent = L().searchPlaceholder;
+        } catch (_e) {}
         const titleEl = document.getElementById('storeNameEl');
         const subEl = document.getElementById('storeSubEl');
-        if (state.menu) {
+        if (state.menu && titleEl && subEl) {
           titleEl.textContent = state.menu.storeName;
           const badges = [];
           if (state.menu.lockedTableLabel && state.menu.signedTableValid) {
-            badges.push('<span class="badge badge-primary">' + esc(L().tablePrefix) + ' ' + esc(state.menu.lockedTableLabel) + ' · ' + esc(L().signedOk) + '</span>');
+            badges.push('<span class="badge badge-primary">' + ICONS.check + ' ' + esc(L().tablePrefix) + ' ' + esc(state.menu.lockedTableLabel) + ' · ' + esc(L().signedOk) + '</span>');
           } else if (state.menu.allowOpenTableSelection && !state.menu.signedTableExpired && state.selectedTable) {
             badges.push('<span class="badge">' + esc(L().tablePrefix) + ' ' + esc(state.selectedTable) + '</span>');
           }
@@ -991,17 +1557,64 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         }
       }
 
+      function getTrackerOrderCount() {
+        if (state.tableBillSummary && Array.isArray(state.tableBillSummary.orders)) {
+          const ids = new Set();
+          state.tableBillSummary.orders.forEach(function (o) { ids.add(o.id); });
+          state.trackedOrderIds.forEach(function (id) { ids.add(id); });
+          return ids.size;
+        }
+        return state.trackedOrderIds.length;
+      }
+
       function renderTabs() {
         const tMenu = document.getElementById('tabMenuBtn');
         const tOrd = document.getElementById('tabOrdersBtn');
+        if (!tMenu || !tOrd) return;
         tMenu.textContent = L().tabMenu;
-        const count = state.trackedOrderIds.length;
+        const count = getTrackerOrderCount();
         tOrd.textContent = count > 0 ? L().tabOrders + ' (' + count + ')' : L().tabOrders;
-        tMenu.classList.toggle('active', state.tab === 'menu');
-        tOrd.classList.toggle('active', state.tab === 'orders');
-        document.getElementById('menuSection').style.display = state.tab === 'menu' ? 'block' : 'none';
-        document.getElementById('ordersSection').style.display = state.tab === 'orders' ? 'block' : 'none';
+        const isMenu = state.tab === 'menu';
+        tMenu.classList.toggle('active', isMenu);
+        tOrd.classList.toggle('active', !isMenu);
+        if (typeof tMenu.setAttribute === 'function') {
+          tMenu.setAttribute('aria-selected', isMenu ? 'true' : 'false');
+          tOrd.setAttribute('aria-selected', !isMenu ? 'true' : 'false');
+        }
+        const menuSec = document.getElementById('menuSection');
+        const ordSec = document.getElementById('ordersSection');
+        const menuCtrl = document.getElementById('menuControls');
+        if (menuSec) {
+          menuSec.style.display = isMenu ? 'block' : 'none';
+          menuSec.hidden = !isMenu;
+        }
+        if (ordSec) {
+          ordSec.style.display = !isMenu ? 'block' : 'none';
+          ordSec.hidden = isMenu;
+        }
+        if (menuCtrl) {
+          menuCtrl.style.display = isMenu ? 'block' : 'none';
+        }
         renderServiceBar();
+      }
+
+      let serviceConfirmTimer = 0;
+      let serviceTicker = 0;
+      function scheduleServiceCooldownTick() {
+        if (typeof window.clearTimeout === 'function' && serviceTicker) {
+          window.clearTimeout(serviceTicker);
+          serviceTicker = 0;
+        }
+        const now = Date.now();
+        const maxUntil = Math.max(
+          state.serviceCooldownUntil.CALL_STAFF || 0,
+          state.serviceCooldownUntil.REQUEST_BILL || 0
+        );
+        if (maxUntil > now && typeof window.setTimeout === 'function') {
+          serviceTicker = window.setTimeout(function () {
+            renderServiceBar();
+          }, 1000);
+        }
       }
 
       function renderServiceBar() {
@@ -1009,16 +1622,67 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         if (!bar) return;
         const canCall = Boolean(state.menu && !isOrderingLocked());
         if (!canCall) {
-          bar.style.display = 'none';
-          bar.innerHTML = '';
+          if (lastRenderSigs.serviceBar !== 'HIDDEN') {
+            bar.style.display = 'none';
+            bar.innerHTML = '';
+            lastRenderSigs.serviceBar = 'HIDDEN';
+          }
           return;
         }
+        const now = Date.now();
+        const staffLeft = Math.max(0, Math.ceil(((state.serviceCooldownUntil.CALL_STAFF || 0) - now) / 1000));
+        const billLeft = Math.max(0, Math.ceil(((state.serviceCooldownUntil.REQUEST_BILL || 0) - now) / 1000));
+        const staffConfirm = state.servicePendingConfirm === 'CALL_STAFF';
+        const billConfirm = state.servicePendingConfirm === 'REQUEST_BILL';
+
+        const nextHtml =
+          '<button type="button" id="callStaffBtn" class="btn btn-sm' + (staffConfirm ? ' btn-warn' : '') + '" style="flex:1;"' + (staffLeft > 0 ? ' disabled' : '') + '>' +
+            ICONS.bell + '<span>' + esc(
+              staffLeft > 0
+                ? L().callStaff + ' (' + L().cooldownPrefix + ' ' + staffLeft + L().secUnit + ')'
+                : staffConfirm ? L().confirmCallStaff : L().callStaff
+            ) + '</span>' +
+          '</button>' +
+          '<button type="button" id="requestBillBtn" class="btn btn-sm' + (billConfirm ? ' btn-warn' : '') + '" style="flex:1;"' + (billLeft > 0 ? ' disabled' : '') + '>' +
+            ICONS.receipt + '<span>' + esc(
+              billLeft > 0
+                ? L().requestBill + ' (' + L().cooldownPrefix + ' ' + billLeft + L().secUnit + ')'
+                : billConfirm ? L().confirmRequestBill : L().requestBill
+            ) + '</span>' +
+          '</button>';
+
         bar.style.display = 'flex';
-        bar.innerHTML =
-          '<button type="button" id="callStaffBtn" class="btn btn-sm" style="flex:1;">' + esc(L().callStaff) + '</button>' +
-          '<button type="button" id="requestBillBtn" class="btn btn-sm" style="flex:1;">' + esc(L().requestBill) + '</button>';
-        document.getElementById('callStaffBtn').onclick = function () { void sendServiceCall('CALL_STAFF'); };
-        document.getElementById('requestBillBtn').onclick = function () { void sendServiceCall('REQUEST_BILL'); };
+        if (lastRenderSigs.serviceBar !== nextHtml) {
+          bar.innerHTML = nextHtml;
+          lastRenderSigs.serviceBar = nextHtml;
+
+          function handleServiceBtn(callType) {
+            const curNow = Date.now();
+            const curLeft = Math.max(0, Math.ceil(((state.serviceCooldownUntil[callType] || 0) - curNow) / 1000));
+            if (curLeft > 0) return;
+            if (state.servicePendingConfirm !== callType) {
+              state.servicePendingConfirm = callType;
+              renderServiceBar();
+              if (typeof window.clearTimeout === 'function' && serviceConfirmTimer) {
+                window.clearTimeout(serviceConfirmTimer);
+              }
+              if (typeof window.setTimeout === 'function') {
+                serviceConfirmTimer = window.setTimeout(function () {
+                  if (state.servicePendingConfirm === callType) {
+                    state.servicePendingConfirm = '';
+                    renderServiceBar();
+                  }
+                }, 5000);
+              }
+              return;
+            }
+            state.servicePendingConfirm = '';
+            void sendServiceCall(callType);
+          }
+          document.getElementById('callStaffBtn').onclick = function () { handleServiceBtn('CALL_STAFF'); };
+          document.getElementById('requestBillBtn').onclick = function () { handleServiceBtn('REQUEST_BILL'); };
+        }
+        scheduleServiceCooldownTick();
       }
 
       async function sendServiceCall(callType) {
@@ -1027,7 +1691,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           ? state.menu.lockedTableLabel
           : (state.selectedTable || (state.menu.tableLabels && state.menu.tableLabels[0]) || 'T01');
         try {
-          const res = await fetch('/api/guest/service-call', {
+          const res = await fetch('/api/guest/service-call?lang=' + encodeURIComponent(state.lang), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1040,38 +1704,150 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           });
           const data = await res.json().catch(function () { return {}; });
           if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+          state.serviceCooldownUntil[callType] = Date.now() + 15000;
+          renderServiceBar();
+          showToast(L().serviceCallSent + ' (' + tableToSend + ')');
           setBanner(L().serviceCallSent + ' (' + tableToSend + ')', 'ok', '');
         } catch (err) {
           setBanner(err && err.message ? err.message : L().loadError, 'error', '');
         }
       }
 
+      function resolveModifierGroupsForItem(item) {
+        if (!state.menu || !item) return [];
+        const allGroups = Array.isArray(state.menu.modifierGroups) ? state.menu.modifierGroups : [];
+        if (Array.isArray(item.modifierGroupIds)) {
+          const groupById = {};
+          allGroups.forEach(function (g) { groupById[g.id] = g; });
+          const matched = [];
+          item.modifierGroupIds.forEach(function (gid) {
+            if (groupById[gid]) matched.push(groupById[gid]);
+          });
+          return matched;
+        }
+        return (item.isComposite || item.kitchenStation === 'BAR' || item.kitchenStation === 'MAIN')
+          ? allGroups
+          : [];
+      }
+
+      function getVariantCartQty(variantId) {
+        return state.cart.reduce(function (sum, l) {
+          return l.variantId === variantId ? sum + Number(l.quantityCount || 0) : sum;
+        }, 0);
+      }
+
+      function quickAddDirect(item, delta) {
+        if (!item || !item.isAvailable || isOrderingLocked() || !state.menu) return;
+        const maxQty = state.menu.maxQtyPerItem || 20;
+        const lineKey = item.variantId + '::::';
+        const existingIdx = state.cart.findIndex(function (l) { return l.lineKey === lineKey; });
+        if (existingIdx >= 0) {
+          const nextQty = state.cart[existingIdx].quantityCount + delta;
+          if (nextQty <= 0) {
+            state.cart.splice(existingIdx, 1);
+          } else {
+            state.cart[existingIdx].quantityCount = Math.min(maxQty, nextQty);
+          }
+        } else if (delta > 0) {
+          state.cart.push({
+            lineKey: lineKey,
+            variantId: item.variantId,
+            itemName: item.itemName,
+            unitPriceSatang: item.priceSatang,
+            quantityCount: 1,
+            selectedModifierIds: [],
+            modifiers: [],
+            note: '',
+            unavailable: false,
+          });
+        }
+        resetCartSubmissionKey();
+        persistCartDraft();
+        renderCategoriesAndMenu();
+        renderCartDock();
+        if (delta > 0) {
+          showToast(item.itemName + ' · ' + L().addedToast);
+        }
+      }
+
+      function setupCatStripEdgeObserver() {
+        try {
+          if (typeof window.IntersectionObserver !== 'function') return;
+          if (typeof window.CSS === 'object' && window.CSS.supports && window.CSS.supports('animation-timeline', 'scroll()')) {
+            return;
+          }
+          const strip = document.getElementById('catStrip');
+          if (!strip || !strip.firstElementChild || !strip.lastElementChild) return;
+          const first = strip.firstElementChild;
+          const last = strip.lastElementChild;
+          const obs = new window.IntersectionObserver(function (entries) {
+            entries.forEach(function (en) {
+              strip.classList.toggle(en.target === first ? 'more-start' : 'more-end', en.intersectionRatio < 1);
+            });
+          }, { root: strip, threshold: 1, rootMargin: '1px' });
+          obs.observe(first);
+          obs.observe(last);
+        } catch (_e) {}
+      }
+
       function renderCategoriesAndMenu() {
         const searchEl = document.getElementById('searchInput');
-        searchEl.placeholder = L().searchPlaceholder;
+        if (searchEl) searchEl.placeholder = L().searchPlaceholder;
+        const searchLabelEl = document.getElementById('searchInputLabel');
+        if (searchLabelEl) searchLabelEl.textContent = L().searchPlaceholder;
+        const clearBtn = document.getElementById('searchClearBtn');
+        if (clearBtn) {
+          clearBtn.style.display = state.search.trim().length > 0 ? 'inline-flex' : 'none';
+          if (typeof clearBtn.setAttribute === 'function') {
+            clearBtn.setAttribute('aria-label', L().clearSearch);
+          }
+        }
 
         const strip = document.getElementById('catStrip');
         const grid = document.getElementById('menuGrid');
+        if (!strip || !grid) return;
         if (!state.menu) {
-          grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">' + esc(L().loadingMenu) + '</div>';
+          const loadingHtml = '<div class="empty-state" style="grid-column:1/-1;">' + esc(L().loadingMenu) + '</div>';
+          if (lastRenderSigs.menuGrid !== loadingHtml) {
+            grid.innerHTML = loadingHtml;
+            lastRenderSigs.menuGrid = loadingHtml;
+          }
           return;
         }
 
+        const countsByCat = {};
+        state.menu.items.forEach(function (it) {
+          const cid = it.categoryId || '';
+          countsByCat[cid] = (countsByCat[cid] || 0) + 1;
+        });
+
         const catButtons = [
-          '<button type="button" class="cat-pill' + (state.selectedCategoryId === 'ALL' ? ' active' : '') + '" data-cat="ALL">' + esc(L().allCat) + '</button>'
+          '<button type="button" class="cat-pill' + (state.selectedCategoryId === 'ALL' ? ' active' : '') + '" data-cat="ALL"><span>' + esc(L().allCat) + '</span><span class="cat-count tnum">(' + state.menu.items.length + ')</span></button>'
         ];
         state.menu.categories.forEach(function (c) {
+          const cnt = countsByCat[c.id] || 0;
+          if (cnt === 0) return;
           catButtons.push(
-            '<button type="button" class="cat-pill' + (state.selectedCategoryId === c.id ? ' active' : '') + '" data-cat="' + esc(c.id) + '">' + esc(c.name) + '</button>'
+            '<button type="button" class="cat-pill' + (state.selectedCategoryId === c.id ? ' active' : '') + '" data-cat="' + esc(c.id) + '"><span>' + esc(c.name) + '</span><span class="cat-count tnum">(' + cnt + ')</span></button>'
           );
         });
-        strip.innerHTML = catButtons.join('');
-        strip.querySelectorAll('.cat-pill').forEach(function (btn) {
-          btn.onclick = function () {
-            state.selectedCategoryId = btn.getAttribute('data-cat') || 'ALL';
-            renderCategoriesAndMenu();
-          };
-        });
+        const nextCatHtml = catButtons.join('');
+        if (lastRenderSigs.catStrip !== nextCatHtml) {
+          strip.innerHTML = nextCatHtml;
+          lastRenderSigs.catStrip = nextCatHtml;
+          strip.querySelectorAll('.cat-pill').forEach(function (btn) {
+            btn.onclick = function () {
+              state.selectedCategoryId = btn.getAttribute('data-cat') || 'ALL';
+              renderCategoriesAndMenu();
+              if (typeof btn.scrollIntoView === 'function') {
+                try {
+                  btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                } catch (_e) {}
+              }
+            };
+          });
+          setupCatStripEdgeObserver();
+        }
 
         const q = state.search.trim().toLowerCase();
         const filtered = state.menu.items.filter(function (it) {
@@ -1085,37 +1861,77 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         });
 
         if (filtered.length === 0) {
-          grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">' + esc(L().emptyMenu) + '</div>';
+          const emptyHtml = '<div class="empty-state" style="grid-column:1/-1;">' + esc(L().emptyMenu) + '</div>';
+          if (lastRenderSigs.menuGrid !== emptyHtml) {
+            grid.innerHTML = emptyHtml;
+            lastRenderSigs.menuGrid = emptyHtml;
+          }
           return;
         }
 
         const orderingLocked = isOrderingLocked();
-        grid.innerHTML = filtered.map(function (it) {
-          const initials = (it.itemName || 'M').slice(0, 2).toUpperCase();
+        const nextGridHtml = filtered.map(function (it) {
+          const initials = firstGraphemes(it.itemName || 'M', 2);
+          const inCartQty = getVariantCartQty(it.variantId);
+          const itemModGroups = resolveModifierGroupsForItem(it);
           const imgHtml = it.imageUrl
             ? '<img src="' + esc(it.imageUrl) + '" alt="' + esc(it.itemName) + '" loading="lazy" />'
             : '<div class="card-placeholder">' + esc(initials) + '</div>';
+          const qtyOverlayHtml = inCartQty > 0
+            ? '<span class="card-qty-pill tnum">' + inCartQty + '</span>'
+            : '';
           const canOrderItem = it.isAvailable && !orderingLocked;
-          const rightAction = !it.isAvailable
-            ? '<span class="badge badge-danger">' + esc(L().soldOut) + '</span>'
-            : orderingLocked
-              ? ''
-              : '<span class="plus-chip">+</span>';
+
+          let actionHtml = '';
+          if (!it.isAvailable) {
+            actionHtml = '<span class="badge badge-danger">' + esc(L().soldOut) + '</span>';
+          } else if (!orderingLocked) {
+            if (itemModGroups.length === 0) {
+              if (inCartQty > 0) {
+                actionHtml =
+                  '<div class="card-stepper">' +
+                    '<button type="button" data-qdelta="-1" data-qvid="' + esc(it.variantId) + '" aria-label="Decrease">' + ICONS.minus + '</button>' +
+                    '<span class="tnum">' + inCartQty + '</span>' +
+                    '<button type="button" data-qdelta="1" data-qvid="' + esc(it.variantId) + '" aria-label="Increase">' + ICONS.plus + '</button>' +
+                  '</div>';
+              } else {
+                actionHtml =
+                  '<button type="button" class="plus-chip quick-add-btn" data-qadd="' + esc(it.variantId) + '" aria-label="' + esc(L().addToCart + ' ' + it.itemName) + '">' +
+                    ICONS.plus +
+                  '</button>';
+              }
+            } else {
+              actionHtml =
+                '<button type="button" class="plus-chip quick-mod-btn" data-openmod="' + esc(it.variantId) + '" aria-label="' + esc(L().customize + ' ' + it.itemName) + '">' +
+                  ICONS.plus +
+                '</button>';
+            }
+          }
+
           const cardClass = !it.isAvailable ? ' soldout' : (orderingLocked ? ' locked' : '');
+          const wrapClass = 'menu-card' + (!it.isAvailable ? ' soldout' : '') + (inCartQty > 0 ? ' in-cart' : '');
           return (
-            '<button type="button" class="card' + cardClass + '" data-vid="' + esc(it.variantId) + '"' + (canOrderItem ? '' : ' disabled') + '>' +
-              '<div class="card-img-wrap">' + imgHtml + '</div>' +
-              '<div class="card-body">' +
-                '<div class="card-cat">' + esc(it.categoryName) + '</div>' +
-                '<div class="card-name">' + esc(it.itemName) + '</div>' +
-                '<div class="card-price-row">' +
-                  '<span class="card-price tnum">' + esc(formatSatang(it.priceSatang)) + '</span>' +
-                  rightAction +
+            '<div class="' + wrapClass + '">' +
+              '<button type="button" class="card' + cardClass + '" data-vid="' + esc(it.variantId) + '"' + (canOrderItem ? '' : ' disabled') + '>' +
+                '<div class="card-img-wrap">' + imgHtml + qtyOverlayHtml + '</div>' +
+                '<div class="card-body">' +
+                  '<div class="card-cat">' + esc(it.categoryName) + '</div>' +
+                  '<div class="card-name">' + esc(it.itemName) + '</div>' +
                 '</div>' +
+              '</button>' +
+              '<div class="card-footer">' +
+                '<span class="card-price tnum">' + esc(formatSatang(it.priceSatang)) + '</span>' +
+                actionHtml +
               '</div>' +
-            '</button>'
+            '</div>'
           );
         }).join('');
+
+        if (lastRenderSigs.menuGrid === nextGridHtml) {
+          return;
+        }
+        grid.innerHTML = nextGridHtml;
+        lastRenderSigs.menuGrid = nextGridHtml;
 
         grid.querySelectorAll('.card[data-vid]').forEach(function (card) {
           card.onclick = function () {
@@ -1127,6 +1943,29 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
             }
           };
         });
+        grid.querySelectorAll('.quick-add-btn[data-qadd]').forEach(function (btn) {
+          btn.onclick = function () {
+            const vid = btn.getAttribute('data-qadd');
+            const found = state.menu.items.find(function (x) { return x.variantId === vid; });
+            if (found) quickAddDirect(found, 1);
+          };
+        });
+        grid.querySelectorAll('button[data-qdelta]').forEach(function (btn) {
+          btn.onclick = function () {
+            const vid = btn.getAttribute('data-qvid');
+            const delta = Number(btn.getAttribute('data-qdelta') || 0);
+            const found = state.menu.items.find(function (x) { return x.variantId === vid; });
+            if (found && delta) quickAddDirect(found, delta);
+          };
+        });
+        grid.querySelectorAll('.quick-mod-btn[data-openmod]').forEach(function (btn) {
+          btn.onclick = function () {
+            if (isOrderingLocked()) return;
+            const vid = btn.getAttribute('data-openmod');
+            const found = state.menu.items.find(function (x) { return x.variantId === vid; });
+            if (found && found.isAvailable) openItemSheet(found);
+          };
+        });
       }
 
       function computeCartLineTotalSatang(line) {
@@ -1136,6 +1975,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       function renderCartDock() {
         const dock = document.getElementById('cartDock');
+        if (!dock) return;
         const totalCount = state.cart.reduce(function (s, l) { return s + l.quantityCount; }, 0);
         if (totalCount === 0 || state.tab !== 'menu' || isOrderingLocked()) {
           dock.style.display = 'none';
@@ -1143,8 +1983,110 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         }
         const totalSatang = state.cart.reduce(function (s, l) { return s + computeCartLineTotalSatang(l); }, 0);
         dock.style.display = 'block';
-        document.getElementById('cartDockLabel').textContent = L().viewCart + ' (' + totalCount + ' ' + L().itemsUnit + ')';
+        document.getElementById('cartDockLabel').innerHTML =
+          ICONS.cart + '<span>' + esc(L().viewCart + ' (' + totalCount + ' ' + L().itemsUnit + ')') + '</span>';
         document.getElementById('cartDockTotal').textContent = formatSatang(totalSatang);
+      }
+
+      // Native <dialog> open/close helpers compatible with modern browsers + Safari + Phase 8K mock DOM
+      let cachedDisplayTransition = null;
+      function canTransitionDisplay() {
+        if (cachedDisplayTransition !== null) return cachedDisplayTransition;
+        try {
+          if (!window.CSS || !window.CSS.supports || !window.CSS.supports('transition-behavior', 'allow-discrete') || !document.body) {
+            cachedDisplayTransition = false;
+            return false;
+          }
+          const probe = document.createElement('div');
+          probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+          document.body.appendChild(probe);
+          window.getComputedStyle(probe).display;
+          probe.style.display = 'none';
+          cachedDisplayTransition = window.getComputedStyle(probe).display === 'block';
+          probe.remove();
+          return cachedDisplayTransition;
+        } catch (_e) {
+          cachedDisplayTransition = false;
+          return false;
+        }
+      }
+
+      function supportsTopLayerExit() {
+        try {
+          return Boolean(window.CSS && window.CSS.supports && window.CSS.supports('overlay', 'auto') && canTransitionDisplay());
+        } catch (_e) {
+          return false;
+        }
+      }
+
+      function openDialogSheet(el) {
+        if (!el) return;
+        if (typeof el.removeAttribute === 'function') {
+          el.removeAttribute('data-closing');
+        }
+        el.classList.add('open');
+        if (typeof el.showModal === 'function' && !el.open) {
+          try { el.showModal(); } catch (_e) {}
+        }
+      }
+
+      async function closeDialogSheet(el) {
+        if (!el) return;
+        el.classList.remove('open');
+        if (typeof el.close === 'function' && el.open) {
+          if (!supportsTopLayerExit() && typeof el.setAttribute === 'function' && typeof el.getAnimations === 'function') {
+            try {
+              el.setAttribute('data-closing', '');
+              const anims = el.getAnimations({ subtree: true });
+              if (anims.length > 0) {
+                await Promise.race([
+                  Promise.allSettled(anims.map(function (a) { return a.finished; })),
+                  new Promise(function (r) {
+                    if (typeof window.setTimeout === 'function') window.setTimeout(r, 350);
+                    else r();
+                  }),
+                ]);
+              }
+              if (!el.hasAttribute('data-closing')) return;
+              el.removeAttribute('data-closing');
+            } catch (_e) {
+              try { el.removeAttribute('data-closing'); } catch (_e2) {}
+            }
+          }
+          try { el.close(); } catch (_e3) {}
+        }
+      }
+
+      function wireDialogBehaviors(dlg, onDismissed) {
+        if (!dlg || typeof dlg.addEventListener !== 'function') return;
+        dlg.addEventListener('cancel', function (ev) {
+          ev.preventDefault();
+          void closeDialogSheet(dlg).then(onDismissed);
+        });
+        let hasClosedBy = false;
+        try {
+          hasClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
+        } catch (_e) {
+          hasClosedBy = false;
+        }
+        if (!hasClosedBy) {
+          let pressedOutside = false;
+          const isOutside = function (ev) {
+            if (!dlg.getBoundingClientRect) return false;
+            const r = dlg.getBoundingClientRect();
+            return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+          };
+          dlg.addEventListener('pointerdown', function (ev) {
+            pressedOutside = isOutside(ev);
+          });
+          dlg.addEventListener('pointerup', function (ev) {
+            if (pressedOutside && isOutside(ev)) {
+              pressedOutside = false;
+              void closeDialogSheet(dlg).then(onDismissed);
+            }
+            pressedOutside = false;
+          });
+        }
       }
 
       function openItemSheet(item) {
@@ -1153,22 +2095,46 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         state.itemQty = 1;
         state.itemMods = {};
         state.itemNote = '';
+        state.itemValidationAttempted = false;
+        state.itemError = '';
+        state.itemGroupHint = '';
+        const groups = resolveModifierGroupsForItem(item);
+        groups.forEach(function (g) {
+          if (g.selectionType === 'SINGLE' && Number(g.minSelections || 0) >= 1 && Array.isArray(g.modifiers) && g.modifiers.length > 0) {
+            const preferred = g.modifiers.find(function (m) { return m.id === 'MOD-SWEET-100'; });
+            if (preferred) state.itemMods[g.id] = [preferred.id];
+          }
+        });
         renderItemSheet();
-        document.getElementById('itemSheetBackdrop').classList.add('open');
+        openDialogSheet(document.getElementById('itemSheetBackdrop'));
       }
 
       function closeItemSheet() {
-        document.getElementById('itemSheetBackdrop').classList.remove('open');
+        void closeDialogSheet(document.getElementById('itemSheetBackdrop'));
         state.activeItem = null;
+        state.itemError = '';
+        state.itemValidationAttempted = false;
+      }
+
+      function findMissingRequiredGroups(groups) {
+        const missing = [];
+        groups.forEach(function (g) {
+          const minReq = Number(g.minSelections || 0);
+          if (minReq > 0 && Array.isArray(g.modifiers) && g.modifiers.length > 0) {
+            const picked = state.itemMods[g.id] || [];
+            if (picked.length < minReq) {
+              missing.push(g);
+            }
+          }
+        });
+        return missing;
       }
 
       function renderItemSheet() {
         const item = state.activeItem;
         if (!item || !state.menu) return;
         const maxQty = state.menu.maxQtyPerItem || 20;
-        const groups = item.isComposite || item.kitchenStation === 'BAR' || item.kitchenStation === 'MAIN'
-          ? state.menu.modifierGroups
-          : [];
+        const groups = resolveModifierGroupsForItem(item);
 
         let modDeltaPerUnit = 0;
         const selectedModObjs = [];
@@ -1183,53 +2149,80 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           });
         });
         const lineTotal = Math.max(0, (Number(item.priceSatang) + modDeltaPerUnit) * state.itemQty);
+        const missingGroups = state.itemValidationAttempted ? findMissingRequiredGroups(groups) : [];
+        const missingSet = {};
+        missingGroups.forEach(function (g) { missingSet[g.id] = true; });
 
         let html =
           '<div class="sheet-header">' +
             '<div>' +
-              '<h2 class="sheet-title">' + esc(item.itemName) + '</h2>' +
-              '<div class="store-sub tnum">' + esc(formatSatang(item.priceSatang)) + ' · ' + esc(item.categoryName) + '</div>' +
+              '<h1 class="sheet-title" id="itemSheetTitle">' + esc(item.itemName) + '</h1>' +
+              '<div class="store-sub tnum">' + esc(formatSatang(item.priceSatang)) + (item.unitName ? ' / ' + esc(item.unitName) : '') + ' · ' + esc(item.categoryName) + '</div>' +
             '</div>' +
-            '<button type="button" class="close-btn" id="closeItemSheetBtn" aria-label="Close">&times;</button>' +
+            '<button type="button" class="close-btn" id="closeItemSheetBtn" aria-label="Close">' + ICONS.close + '</button>' +
           '</div>';
 
         groups.forEach(function (g) {
           const picked = state.itemMods[g.id] || [];
-          html += '<div class="mod-group">';
-          html += '<div class="mod-group-title"><span>' + esc(g.name) + '</span><span style="color:var(--ink-muted);font-weight:500;">' + esc(g.selectionType === 'SINGLE' ? L().pickOne : L().pickMany) + '</span></div>';
+          const minReq = Number(g.minSelections || 0);
+          const maxAllow = Number(g.maxSelections || (g.selectionType === 'SINGLE' ? 1 : g.modifiers.length));
+          const isGroupInvalid = Boolean(missingSet[g.id]);
+          const ruleLabel = minReq > 0 && g.modifiers.length > 0
+            ? L().requiredPick + ' ' + minReq
+            : (g.selectionType === 'SINGLE' ? L().pickOne : L().pickMany + (maxAllow > 0 && maxAllow < g.modifiers.length ? ' (' + L().maxPickPrefix + ' ' + maxAllow + ')' : ''));
+          const badgeClass = minReq > 0 && g.modifiers.length > 0 ? 'badge badge-primary' : 'badge';
+
+          html += '<div class="mod-group' + (isGroupInvalid ? ' invalid' : '') + '" id="modgrp-' + esc(g.id) + '">';
+          html += '<div class="mod-group-title"><span>' + esc(g.name) + '</span><span class="' + badgeClass + '">' + esc(ruleLabel) + '</span></div>';
+          if (isGroupInvalid) {
+            html += '<div class="field-error-text" role="alert">' + ICONS.alert + '<span>' + esc(L().requiredPick + ' ' + minReq) + '</span></div>';
+          } else if (state.itemGroupHint === g.id) {
+            html += '<div class="field-error-text" style="color:var(--warn);">' + ICONS.alert + '<span>' + esc(L().maxReachedNote) + '</span></div>';
+          }
           g.modifiers.forEach(function (m) {
             const isSel = picked.indexOf(m.id) !== -1;
             const deltaText = m.priceDeltaSatang > 0 ? '+' + formatSatang(m.priceDeltaSatang) : (m.priceDeltaSatang < 0 ? formatSatang(m.priceDeltaSatang) : L().free);
+            const icon = g.selectionType === 'SINGLE'
+              ? (isSel ? ICONS.radioOn : ICONS.radioOff)
+              : (isSel ? ICONS.boxOn : ICONS.boxOff);
             html +=
-              '<div class="mod-option' + (isSel ? ' selected' : '') + '" data-gid="' + esc(g.id) + '" data-mid="' + esc(m.id) + '" data-seltype="' + esc(g.selectionType) + '">' +
-                '<span>' + esc(m.name) + '</span>' +
+              '<button type="button" class="mod-option' + (isSel ? ' selected' : '') + '" data-gid="' + esc(g.id) + '" data-mid="' + esc(m.id) + '" data-seltype="' + esc(g.selectionType) + '" aria-pressed="' + (isSel ? 'true' : 'false') + '">' +
+                '<span class="mod-opt-left">' + icon + '<span>' + esc(m.name) + '</span></span>' +
                 '<span class="tnum" style="font-size:13px;color:var(--ink-soft);">' + esc(deltaText) + '</span>' +
-              '</div>';
+              '</button>';
           });
           html += '</div>';
         });
 
         html +=
-          '<label class="field-label" for="itemNoteInput">' + esc(L().noteLabel) + '</label>' +
+          '<label class="field-label" for="itemNoteInput"><span>' + esc(L().noteLabel) + '</span><span class="tnum" id="itemNoteLen">' + state.itemNote.length + '/120</span></label>' +
           '<input type="text" id="itemNoteInput" class="input" maxlength="120" value="' + esc(state.itemNote) + '" placeholder="' + esc(L().notePlaceholder) + '" />' +
           '<div class="qty-row">' +
-            '<span style="font-weight:600;">' + esc(L().qtyLabel) + '</span>' +
+            '<span style="font-weight:700;">' + esc(L().qtyLabel) + '</span>' +
             '<div class="stepper">' +
-              '<button type="button" id="qtyMinusBtn">&minus;</button>' +
+              '<button type="button" id="qtyMinusBtn" aria-label="Decrease">' + ICONS.minus + '</button>' +
               '<span class="tnum">' + state.itemQty + '</span>' +
-              '<button type="button" id="qtyPlusBtn">+</button>' +
+              '<button type="button" id="qtyPlusBtn" aria-label="Increase">' + ICONS.plus + '</button>' +
             '</div>' +
           '</div>' +
-          '<button type="button" id="confirmAddItemBtn" class="btn btn-primary" style="width:100%;min-height:46px;font-size:15px;">' +
-            esc(L().addToCart) + ' · <span class="tnum">' + esc(formatSatang(lineTotal)) + '</span>' +
-          '</button>';
+          '<div class="sheet-sticky-cta">' +
+            (state.itemError
+              ? '<div id="itemSheetAlert" class="banner banner-warn" role="alert" style="margin-bottom:8px;"><span>' + esc(state.itemError) + '</span></div>'
+              : '') +
+            '<button type="button" id="confirmAddItemBtn" class="btn btn-primary" style="width:100%;min-height:48px;font-size:15px;">' +
+              esc(L().addToCart) + ' · <span class="tnum">' + esc(formatSatang(lineTotal)) + '</span>' +
+            '</button>' +
+          '</div>';
 
         const container = document.getElementById('itemSheetContent');
+        if (!container) return;
         container.innerHTML = html;
 
         document.getElementById('closeItemSheetBtn').onclick = closeItemSheet;
         document.getElementById('itemNoteInput').oninput = function (e) {
           state.itemNote = e.target.value;
+          const cntEl = document.getElementById('itemNoteLen');
+          if (cntEl) cntEl.textContent = String(state.itemNote.length) + '/120';
         };
         document.getElementById('qtyMinusBtn').onclick = function () {
           if (state.itemQty > 1) { state.itemQty -= 1; renderItemSheet(); }
@@ -1242,26 +2235,54 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
             const gid = opt.getAttribute('data-gid');
             const mid = opt.getAttribute('data-mid');
             const selType = opt.getAttribute('data-seltype');
+            const grp = groups.find(function (x) { return x.id === gid; });
             const cur = state.itemMods[gid] || [];
+            const minReq = grp ? Number(grp.minSelections || 0) : 0;
+            const maxAllow = grp ? Number(grp.maxSelections || 99) : 99;
+            state.itemGroupHint = '';
+            state.itemError = '';
             if (selType === 'SINGLE') {
-              state.itemMods[gid] = cur[0] === mid ? [] : [mid];
+              if (cur[0] === mid) {
+                if (minReq === 0) state.itemMods[gid] = [];
+              } else {
+                state.itemMods[gid] = [mid];
+              }
             } else {
               if (cur.indexOf(mid) !== -1) {
-                state.itemMods[gid] = cur.filter(function (x) { return x !== mid; });
+                if (cur.length - 1 >= minReq || !state.itemValidationAttempted) {
+                  state.itemMods[gid] = cur.filter(function (x) { return x !== mid; });
+                }
               } else {
-                state.itemMods[gid] = cur.concat([mid]);
+                if (maxAllow > 0 && cur.length >= maxAllow) {
+                  state.itemGroupHint = gid;
+                } else {
+                  state.itemMods[gid] = cur.concat([mid]);
+                }
               }
             }
             renderItemSheet();
           };
         });
         document.getElementById('confirmAddItemBtn').onclick = function () {
+          const missing = findMissingRequiredGroups(groups);
+          if (missing.length > 0) {
+            state.itemValidationAttempted = true;
+            state.itemError = L().missingReqGroup;
+            renderItemSheet();
+            announcePolite(L().missingReqGroup);
+            const firstMissing = document.getElementById('modgrp-' + missing[0].id);
+            if (firstMissing && typeof firstMissing.scrollIntoView === 'function') {
+              try { firstMissing.scrollIntoView({ block: 'nearest' }); } catch (_e) {}
+            }
+            return;
+          }
           const modIds = selectedModObjs.map(function (m) { return m.id; }).sort();
           const noteTrim = state.itemNote.trim();
           const lineKey = item.variantId + '::' + modIds.join(',') + '::' + noteTrim;
           const existing = state.cart.find(function (l) { return l.lineKey === lineKey; });
           if (existing) {
             existing.quantityCount = Math.min(maxQty, existing.quantityCount + state.itemQty);
+            existing.unavailable = false;
           } else {
             state.cart.push({
               lineKey: lineKey,
@@ -1272,42 +2293,73 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
               selectedModifierIds: modIds,
               modifiers: selectedModObjs,
               note: noteTrim,
+              unavailable: false,
             });
           }
           closeItemSheet();
           resetCartSubmissionKey();
+          persistCartDraft();
+          renderCategoriesAndMenu();
           renderCartDock();
+          showToast(item.itemName + ' · ' + L().addedToast);
         };
+      }
+
+      function reconcileCartWithMenu() {
+        if (!state.menu || !Array.isArray(state.menu.items)) return;
+        const byVid = {};
+        state.menu.items.forEach(function (it) { byVid[it.variantId] = it; });
+        let changed = false;
+        state.cart.forEach(function (line) {
+          const item = byVid[line.variantId];
+          const isUnavail = !item || !item.isAvailable;
+          if (Boolean(line.unavailable) !== isUnavail) {
+            line.unavailable = isUnavail;
+            changed = true;
+          }
+          if (item && item.priceSatang !== line.unitPriceSatang) {
+            line.unitPriceSatang = item.priceSatang;
+            line.itemName = item.itemName;
+            changed = true;
+          }
+        });
+        if (changed) persistCartDraft();
       }
 
       function openCartSheet() {
         if (!state.menu || isOrderingLocked()) return;
+        state.cartError = '';
+        reconcileCartWithMenu();
         renderCartSheet();
-        document.getElementById('cartSheetBackdrop').classList.add('open');
+        openDialogSheet(document.getElementById('cartSheetBackdrop'));
+        void loadMenu({ silent: true });
       }
 
       function closeCartSheet() {
-        document.getElementById('cartSheetBackdrop').classList.remove('open');
+        state.cartError = '';
+        void closeDialogSheet(document.getElementById('cartSheetBackdrop'));
       }
 
       function renderCartSheet() {
         const container = document.getElementById('cartSheetContent');
-        if (!state.menu) return;
+        if (!container || !state.menu) return;
+        reconcileCartWithMenu();
         const maxQty = state.menu.maxQtyPerItem || 20;
         const isLockedTable = Boolean(state.menu.lockedTableLabel && state.menu.signedTableValid);
         const orderingLocked = isOrderingLocked();
+        const unavailableCount = state.cart.filter(function (l) { return Boolean(l.unavailable); }).length;
         const subtotal = state.cart.reduce(function (s, l) { return s + computeCartLineTotalSatang(l); }, 0);
 
         let html =
           '<div class="sheet-header">' +
-            '<h2 class="sheet-title">' + esc(L().cartTitle) + '</h2>' +
-            '<button type="button" class="close-btn" id="closeCartSheetBtn" aria-label="Close">&times;</button>' +
+            '<h1 class="sheet-title" id="cartSheetTitle">' + esc(L().cartTitle) + '</h1>' +
+            '<button type="button" class="close-btn" id="closeCartSheetBtn" aria-label="Close">' + ICONS.close + '</button>' +
           '</div>';
 
         if (orderingLocked) {
           html += '<div class="banner banner-warn" style="margin-bottom:12px;"><span>' + esc(getLockReasonText()) + '</span></div>';
         } else if (isLockedTable) {
-          html += '<div class="banner banner-ok" style="margin-bottom:12px;"><span>' + esc(L().tablePrefix) + ' <strong>' + esc(state.menu.lockedTableLabel) + '</strong> · ' + esc(L().signedOk) + '</span></div>';
+          html += '<div class="banner banner-ok" style="margin-bottom:12px;"><span>' + ICONS.check + ' ' + esc(L().tablePrefix) + ' <strong>' + esc(state.menu.lockedTableLabel) + '</strong> · ' + esc(L().signedOk) + '</span></div>';
         } else {
           html += '<label class="field-label" for="tableSelect">' + esc(L().selectTableLabel) + '</label>';
           html += '<select id="tableSelect" class="select">';
@@ -1318,84 +2370,126 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           html += '</select>';
         }
 
+        if (unavailableCount > 0) {
+          html +=
+            '<div class="banner banner-warn" role="alert" style="margin-bottom:10px;">' +
+              '<span>' + esc(L().unavailableInCartBanner) + '</span>' +
+              '<button type="button" class="btn btn-sm btn-danger-soft" id="removeUnavailableBtn">' + esc(L().removeUnavailableBtn + ' (' + unavailableCount + ')') + '</button>' +
+            '</div>';
+        }
+
         state.cart.forEach(function (line, idx) {
           const modsStr = line.modifiers.map(function (m) { return m.name; }).join(', ');
           const lineTotal = computeCartLineTotalSatang(line);
           html +=
-            '<div class="cart-line">' +
-              '<div style="flex:1;">' +
-                '<div style="font-weight:600;">' + esc(line.itemName) + '</div>' +
+            '<div class="cart-line' + (line.unavailable ? ' unavailable' : '') + '">' +
+              '<div style="flex:1;min-width:0;">' +
+                '<div style="font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                  '<span>' + esc(line.itemName) + '</span>' +
+                  (line.unavailable ? '<span class="badge badge-danger">' + esc(L().soldOut) + '</span>' : '') +
+                '</div>' +
                 (modsStr ? '<div style="font-size:12px;color:var(--ink-muted);">+ ' + esc(modsStr) + '</div>' : '') +
                 (line.note ? '<div style="font-size:12px;color:var(--primary-hover);">Note: ' + esc(line.note) + '</div>' : '') +
                 '<div class="tnum" style="font-size:13px;font-weight:700;margin-top:4px;">' + esc(formatSatang(lineTotal)) + '</div>' +
               '</div>' +
               '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">' +
                 '<div class="stepper">' +
-                  '<button type="button" data-cidx="' + idx + '" data-cdelta="-1">&minus;</button>' +
+                  '<button type="button" data-cidx="' + idx + '" data-cdelta="-1" aria-label="Decrease">' + ICONS.minus + '</button>' +
                   '<span class="tnum">' + line.quantityCount + '</span>' +
-                  '<button type="button" data-cidx="' + idx + '" data-cdelta="1">+</button>' +
+                  '<button type="button" data-cidx="' + idx + '" data-cdelta="1" aria-label="Increase">' + ICONS.plus + '</button>' +
                 '</div>' +
-                '<button type="button" class="btn btn-sm" data-cremove="' + idx + '">' + esc(L().remove) + '</button>' +
+                '<button type="button" class="btn btn-sm" data-cremove="' + idx + '">' + ICONS.trash + '<span>' + esc(L().remove) + '</span></button>' +
               '</div>' +
             '</div>';
         });
 
         html +=
           '<label class="field-label" for="custNameInput" style="margin-top:10px;">' + esc(L().customerNameLabel) + '</label>' +
-          '<input type="text" id="custNameInput" class="input" maxlength="50" value="' + esc(state.customerName) + '" placeholder="' + esc(L().customerNamePlaceholder) + '" />' +
+          '<input type="text" id="custNameInput" class="input" maxlength="50" autocomplete="name" value="' + esc(state.customerName) + '" placeholder="' + esc(L().customerNamePlaceholder) + '" />' +
           '<label class="field-label" for="custNoteInput">' + esc(L().orderNoteLabel) + '</label>' +
           '<input type="text" id="custNoteInput" class="input" maxlength="160" value="' + esc(state.customerNote) + '" />' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--hairline);margin-bottom:10px;">' +
-            '<span style="font-size:13px;color:var(--ink-muted);">' + esc(L().estimatedTotal) + '</span>' +
-            '<strong class="tnum" style="font-size:18px;color:var(--ink);">' + esc(formatSatang(subtotal)) + '</strong>' +
-          '</div>' +
-          '<button type="button" id="submitOrderBtn" class="btn btn-primary" style="width:100%;min-height:48px;font-size:15px;"' + (state.submitting || state.cart.length === 0 || orderingLocked ? ' disabled' : '') + '>' +
-            esc(state.submitting ? L().sending : L().placeOrder) +
-          '</button>';
+          '<div class="sheet-sticky-cta">' +
+            (state.cartError
+              ? '<div id="cartSheetAlert" class="banner banner-warn" role="alert" style="margin-bottom:8px;"><span>' + ICONS.alert + ' ' + esc(state.cartError) + '</span></div>'
+              : '') +
+            '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0 10px;">' +
+              '<span style="font-size:13px;color:var(--ink-muted);">' + esc(L().estimatedTotal) + '</span>' +
+              '<strong class="tnum" style="font-size:19px;color:var(--ink);">' + esc(formatSatang(subtotal)) + '</strong>' +
+            '</div>' +
+            '<button type="button" id="submitOrderBtn" class="btn btn-primary" style="width:100%;min-height:50px;font-size:15px;"' + (state.submitting || state.cart.length === 0 || orderingLocked || unavailableCount > 0 ? ' disabled' : '') + '>' +
+              esc(state.submitting ? L().sending : L().placeOrder) +
+            '</button>' +
+          '</div>';
 
         container.innerHTML = html;
         document.getElementById('closeCartSheetBtn').onclick = closeCartSheet;
+        const rmUnavailBtn = document.getElementById('removeUnavailableBtn');
+        if (rmUnavailBtn) {
+          rmUnavailBtn.onclick = function () {
+            state.cart = state.cart.filter(function (l) { return !l.unavailable; });
+            state.cartError = '';
+            resetCartSubmissionKey();
+            persistCartDraft();
+            renderCategoriesAndMenu();
+            renderCartDock();
+            if (state.cart.length === 0) closeCartSheet();
+            else renderCartSheet();
+          };
+        }
         const tblSel = document.getElementById('tableSelect');
         if (tblSel) {
           tblSel.onchange = function (e) {
             state.selectedTable = e.target.value;
+            persistCartDraft();
             renderTopbar();
           };
         }
-        document.getElementById('custNameInput').oninput = function (e) { state.customerName = e.target.value; };
-        document.getElementById('custNoteInput').oninput = function (e) { state.customerNote = e.target.value; };
+        document.getElementById('custNameInput').oninput = function (e) {
+          state.customerName = e.target.value;
+          persistCartDraft();
+        };
+        document.getElementById('custNoteInput').oninput = function (e) {
+          state.customerNote = e.target.value;
+          persistCartDraft();
+        };
         container.querySelectorAll('button[data-cidx]').forEach(function (btn) {
           btn.onclick = function () {
             const idx = Number(btn.getAttribute('data-cidx'));
             const delta = Number(btn.getAttribute('data-cdelta'));
             const item = state.cart[idx];
             if (!item) return;
+            state.cartError = '';
             const nextQty = item.quantityCount + delta;
             if (nextQty <= 0) {
               state.cart.splice(idx, 1);
             } else {
               item.quantityCount = Math.min(maxQty, nextQty);
             }
+            resetCartSubmissionKey();
+            persistCartDraft();
+            renderCategoriesAndMenu();
+            renderCartDock();
             if (state.cart.length === 0) {
               closeCartSheet();
             } else {
               renderCartSheet();
             }
-            resetCartSubmissionKey();
-            renderCartDock();
           };
         });
         container.querySelectorAll('button[data-cremove]').forEach(function (btn) {
           btn.onclick = function () {
             const idx = Number(btn.getAttribute('data-cremove'));
+            state.cartError = '';
             state.cart.splice(idx, 1);
+            resetCartSubmissionKey();
+            persistCartDraft();
+            renderCategoriesAndMenu();
+            renderCartDock();
             if (state.cart.length === 0) {
               closeCartSheet();
             } else {
               renderCartSheet();
             }
-            resetCartSubmissionKey();
-            renderCartDock();
           };
         });
         document.getElementById('submitOrderBtn').onclick = submitGuestOrder;
@@ -1404,7 +2498,9 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       async function submitGuestOrder() {
         if (state.submitting || state.cart.length === 0 || !state.menu) return;
         if (isOrderingLocked()) {
-          setBanner(getLockReasonText(), 'error', state.menu.signedTableExpired ? 'expired' : 'required');
+          state.cartError = getLockReasonText();
+          setBanner(state.cartError, 'error', state.menu.signedTableExpired ? 'expired' : 'required');
+          renderCartSheet();
           return;
         }
         const tableToSend = (state.menu.lockedTableLabel && state.menu.signedTableValid)
@@ -1414,6 +2510,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           resetCartSubmissionKey();
         }
 
+        state.cartError = '';
         state.submitting = true;
         renderCartSheet();
         try {
@@ -1434,7 +2531,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
               };
             }),
           };
-          const res = await fetch('/api/guest/orders', {
+          const res = await fetch('/api/guest/orders?lang=' + encodeURIComponent(state.lang), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -1457,28 +2554,182 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
               window.localStorage.setItem(STORAGE_TOKENS_KEY, JSON.stringify(state.trackedOrderTokens));
             } catch (_e) {}
             setBanner(L().orderSuccess + ' ' + created.orderCode, 'ok', '');
+            showToast(L().orderSuccess + ' ' + created.orderCode);
           }
           state.cart = [];
           state.cartSubmissionKey = '';
           state.customerNote = '';
+          state.cartError = '';
+          persistCartDraft();
           closeCartSheet();
           state.tab = 'orders';
           renderTabs();
+          renderCategoriesAndMenu();
           renderCartDock();
           renderOrdersTracker();
+          void pollTrackedOrders();
         } catch (err) {
-          setBanner(err && err.message ? err.message : L().loadError, 'error', '');
+          const errMsg = err && err.message ? err.message : L().loadError;
+          state.cartError = errMsg;
+          setBanner(errMsg, 'error', '');
+          void loadMenu({ silent: true });
         } finally {
           state.submitting = false;
-          if (document.getElementById('cartSheetBackdrop').classList.contains('open')) {
+          const cartDlg = document.getElementById('cartSheetBackdrop');
+          if (cartDlg && (cartDlg.open || (cartDlg.classList && cartDlg.classList.contains('open')))) {
             renderCartSheet();
           }
         }
       }
 
+      function renderOrderCardHtml(ord) {
+        const stepIndex =
+          ord.status === 'PENDING_CONFIRM' ? 0
+            : ord.status === 'ACCEPTED' ? 1
+              : ord.status === 'PREPARING' ? 2
+                : (ord.status === 'READY' || ord.status === 'SERVED') ? 3 : -1;
+
+        let statusHtml = '';
+        if (ord.status === 'REJECTED') {
+          statusHtml =
+            '<div class="banner banner-warn" style="margin:10px 0 6px;">' +
+              '<div><strong>' + esc(L().statusRejected) + '</strong>' +
+              (ord.rejectionReason ? '<div>' + esc(L().reasonPrefix) + ' ' + esc(ord.rejectionReason) + '</div>' : '') +
+              '</div>' +
+            '</div>';
+        } else if (ord.status === 'SETTLED') {
+          statusHtml =
+            '<div class="banner banner-ok" style="margin:10px 0 6px;">' +
+              '<strong>' + esc(L().statusSettled) + '</strong>' +
+            '</div>';
+        } else {
+          statusHtml =
+            '<div class="steps">' +
+              '<div class="step' + (stepIndex >= 0 ? ' done' : '') + '">' + esc(L().stepPending) + '</div>' +
+              '<div class="step' + (stepIndex >= 1 ? ' done' : '') + '">' + esc(L().stepAccepted) + '</div>' +
+              '<div class="step' + (stepIndex >= 2 ? ' done' : '') + '">' + esc(L().stepPreparing) + '</div>' +
+              '<div class="step' + (stepIndex >= 3 ? ' ready' : '') + '">' + esc(ord.status === 'SERVED' ? L().statusServed : L().stepReady) + '</div>' +
+            '</div>';
+        }
+
+        const linesHtml = (ord.lines || []).map(function (ln) {
+          const qty = Math.max(1, Math.round(Number(ln.quantityMilli || 1000) / 1000));
+          const mods = ln.modifierNames && ln.modifierNames.length > 0 ? ' (' + ln.modifierNames.join(', ') + ')' : '';
+          return (
+            '<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0;">' +
+              '<span>' + qty + 'x ' + esc(ln.itemName + mods) + (ln.note ? ' [' + esc(ln.note) + ']' : '') + '</span>' +
+              '<span class="tnum" style="font-weight:700;">' + esc(formatSatang(ln.lineTotalSatang)) + '</span>' +
+            '</div>'
+          );
+        }).join('');
+
+        return (
+          '<div class="tracker-card">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                '<strong style="font-size:16px;">' + esc(ord.orderCode) + '</strong>' +
+                '<span class="badge badge-primary">' + esc(L().tablePrefix) + ' ' + esc(ord.tableLabel) + '</span>' +
+                (ord.customerName ? '<span class="badge">' + esc(ord.customerName) + '</span>' : '') +
+              '</div>' +
+              '<strong class="tnum" style="color:var(--primary-hover);">' + esc(formatSatang(ord.estimatedTotalSatang)) + '</strong>' +
+            '</div>' +
+            statusHtml +
+            '<div style="border-top:1px solid var(--surface-2);padding-top:8px;">' + linesHtml + '</div>' +
+          '</div>'
+        );
+      }
+
       function renderOrdersTracker() {
         const sec = document.getElementById('ordersSection');
-        if (state.trackedOrderIds.length === 0) {
+        if (!sec) return;
+        const summary = state.tableBillSummary;
+        const mergedById = {};
+        const orderedIds = [];
+
+        if (summary && Array.isArray(summary.orders)) {
+          summary.orders.forEach(function (o) {
+            mergedById[o.id] = o;
+            orderedIds.push(o.id);
+          });
+        }
+        state.trackedOrderIds.forEach(function (id) {
+          const ord = state.trackedOrders[id];
+          if (ord && !mergedById[id]) {
+            mergedById[id] = ord;
+            orderedIds.push(id);
+          }
+        });
+
+        const ordersDataSig = JSON.stringify({
+          lang: state.lang,
+          summary: summary || null,
+          ids: state.trackedOrderIds,
+          orders: orderedIds.map(function (id) { return mergedById[id]; }),
+        });
+        if (lastRenderSigs.ordersData === ordersDataSig) {
+          const badgeEl = document.getElementById('ordersSyncBadge');
+          if (badgeEl && state.lastOrdersSyncIso) {
+            badgeEl.textContent = L().lastUpdated + ' ' + state.lastOrdersSyncIso;
+          }
+          return;
+        }
+        lastRenderSigs.ordersData = ordersDataSig;
+
+        let html = '';
+        if (summary) {
+          const staffLines = (summary.heldBillLines || []).filter(function (hl) {
+            return hl.source === 'POS_STAFF';
+          });
+          html +=
+            '<div class="bill-summary-card">' +
+              '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">' +
+                '<div>' +
+                  '<strong style="font-size:16px;">' + esc(L().tableSummaryTitle + ' · ' + L().tablePrefix + ' ' + summary.tableLabel) + '</strong>' +
+                  '<div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">' + esc(L().tableSummaryHint) + '</div>' +
+                '</div>' +
+                (state.lastOrdersSyncIso ? '<span class="badge" id="ordersSyncBadge">' + esc(L().lastUpdated + ' ' + state.lastOrdersSyncIso) + '</span>' : '') +
+              '</div>' +
+              '<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--hairline);display:grid;gap:4px;font-size:13px;">' +
+                '<div style="display:flex;justify-content:space-between;"><span>' + esc(L().confirmedBillLabel) + '</span><strong class="tnum">' + esc(formatSatang(summary.confirmedHeldTotalSatang)) + '</strong></div>' +
+                (summary.pendingConfirmTotalSatang > 0
+                  ? '<div style="display:flex;justify-content:space-between;color:var(--warn);"><span>' + esc(L().pendingBillLabel) + '</span><strong class="tnum">' + esc(formatSatang(summary.pendingConfirmTotalSatang)) + '</strong></div>'
+                  : '') +
+                '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;margin-top:4px;border-top:1px solid var(--hairline);font-size:16px;"><strong>' + esc(L().combinedBillLabel) + '</strong><strong class="tnum" style="color:var(--primary-hover);">' + esc(formatSatang(summary.combinedEstimatedTotalSatang)) + '</strong></div>' +
+              '</div>' +
+              (staffLines.length > 0
+                ? '<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--hairline);font-size:12px;">' +
+                    '<div style="font-weight:700;color:var(--ink-muted);margin-bottom:4px;">' + esc(L().staffAddedTag) + '</div>' +
+                    staffLines.map(function (hl) {
+                      const q = Math.max(1, Math.round(Number(hl.quantityMilli || 1000) / 1000));
+                      const mods = Array.isArray(hl.modifierNames) && hl.modifierNames.length > 0
+                        ? ' (' + hl.modifierNames.join(', ') + ')'
+                        : '';
+                      return '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;"><span>' + q + 'x ' + esc(hl.itemName + mods) + '</span><span class="tnum">' + esc(formatSatang(hl.lineTotalSatang)) + '</span></div>';
+                    }).join('') +
+                  '</div>'
+                : '') +
+            '</div>';
+        } else if (orderedIds.length > 0) {
+          let activeSum = 0;
+          orderedIds.forEach(function (id) {
+            const ord = mergedById[id];
+            if (ord && ord.status !== 'REJECTED' && ord.status !== 'SETTLED') {
+              activeSum += Number(ord.estimatedTotalSatang || 0);
+            }
+          });
+          html +=
+            '<div class="bill-summary-card">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<div>' +
+                  '<strong style="font-size:15px;">' + esc(L().deviceSummaryTitle) + '</strong>' +
+                  '<div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">' + esc(L().deviceSummaryHint) + '</div>' +
+                '</div>' +
+                '<strong class="tnum" style="font-size:18px;color:var(--primary-hover);">' + esc(formatSatang(activeSum)) + '</strong>' +
+              '</div>' +
+            '</div>';
+        }
+
+        if (orderedIds.length === 0 && !summary) {
           sec.innerHTML =
             '<div class="empty-state">' +
               '<div style="margin-bottom:12px;">' + esc(L().noOrdersYet) + '</div>' +
@@ -1489,71 +2740,70 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           return;
         }
 
-        const cards = state.trackedOrderIds.map(function (id) {
-          const ord = state.trackedOrders[id];
-          if (!ord) return '';
-          const stepIndex =
-            ord.status === 'PENDING_CONFIRM' ? 0
-              : ord.status === 'ACCEPTED' ? 1
-                : ord.status === 'PREPARING' ? 2
-                  : (ord.status === 'READY' || ord.status === 'SERVED') ? 3 : -1;
-
-          let statusHtml = '';
-          if (ord.status === 'REJECTED') {
-            statusHtml =
-              '<div class="banner banner-warn" style="margin:10px 0 6px;">' +
-                '<div><strong>' + esc(L().statusRejected) + '</strong>' +
-                (ord.rejectionReason ? '<div>' + esc(L().reasonPrefix) + ' ' + esc(ord.rejectionReason) + '</div>' : '') +
-                '</div>' +
-              '</div>';
-          } else if (ord.status === 'SETTLED') {
-            statusHtml =
-              '<div class="banner banner-ok" style="margin:10px 0 6px;">' +
-                '<strong>' + esc(L().statusSettled) + '</strong>' +
-              '</div>';
-          } else {
-            statusHtml =
-              '<div class="steps">' +
-                '<div class="step' + (stepIndex >= 0 ? ' done' : '') + '">' + esc(L().stepPending) + '</div>' +
-                '<div class="step' + (stepIndex >= 1 ? ' done' : '') + '">' + esc(L().stepAccepted) + '</div>' +
-                '<div class="step' + (stepIndex >= 2 ? ' done' : '') + '">' + esc(L().stepPreparing) + '</div>' +
-                '<div class="step' + (stepIndex >= 3 ? ' ready' : '') + '">' + esc(ord.status === 'SERVED' ? L().statusServed : L().stepReady) + '</div>' +
-              '</div>';
-          }
-
-          const linesHtml = (ord.lines || []).map(function (ln) {
-            const qty = Math.max(1, Math.round(Number(ln.quantityMilli || 1000) / 1000));
-            const mods = ln.modifierNames && ln.modifierNames.length > 0 ? ' (' + ln.modifierNames.join(', ') + ')' : '';
-            return (
-              '<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0;">' +
-                '<span>' + qty + 'x ' + esc(ln.itemName + mods) + (ln.note ? ' [' + esc(ln.note) + ']' : '') + '</span>' +
-                '<span class="tnum" style="font-weight:600;">' + esc(formatSatang(ln.lineTotalSatang)) + '</span>' +
-              '</div>'
-            );
-          }).join('');
-
-          return (
-            '<div class="tracker-card">' +
-              '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-                '<div><strong style="font-size:16px;">' + esc(ord.orderCode) + '</strong> · <span class="badge badge-primary">' + esc(L().tablePrefix) + ' ' + esc(ord.tableLabel) + '</span></div>' +
-                '<strong class="tnum" style="color:var(--primary-hover);">' + esc(formatSatang(ord.estimatedTotalSatang)) + '</strong>' +
-              '</div>' +
-              statusHtml +
-              '<div style="border-top:1px solid var(--surface-2);padding-top:8px;">' + linesHtml + '</div>' +
-            '</div>'
-          );
+        const cards = orderedIds.map(function (id) {
+          return renderOrderCardHtml(mergedById[id]);
         }).join('');
 
+        const hasFinished = state.trackedOrderIds.some(function (id) {
+          const o = state.trackedOrders[id];
+          return o && (o.status === 'SETTLED' || o.status === 'REJECTED');
+        });
+
         sec.innerHTML =
+          html +
           cards +
-          '<button type="button" class="btn btn-primary" id="orderMoreBtn" style="width:100%;min-height:46px;">' + esc(L().orderMore) + '</button>';
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-primary" id="orderMoreBtn" style="flex:1;min-height:48px;">' + esc(L().orderMore) + '</button>' +
+            (hasFinished
+              ? '<button type="button" class="btn" id="clearFinishedBtn">' + esc(L().clearFinished) + '</button>'
+              : '') +
+          '</div>';
+
         const btn = document.getElementById('orderMoreBtn');
         if (btn) btn.onclick = function () { state.tab = 'menu'; renderTabs(); renderCartDock(); };
+        const clearFinBtn = document.getElementById('clearFinishedBtn');
+        if (clearFinBtn) {
+          clearFinBtn.onclick = function () {
+            state.trackedOrderIds = state.trackedOrderIds.filter(function (id) {
+              const o = state.trackedOrders[id];
+              return !(o && (o.status === 'SETTLED' || o.status === 'REJECTED'));
+            });
+            try {
+              window.localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(state.trackedOrderIds));
+            } catch (_e) {}
+            renderTabs();
+            renderOrdersTracker();
+          };
+        }
       }
 
       async function pollTrackedOrders() {
-        if (state.trackedOrderIds.length === 0) return;
         let changed = false;
+        if (state.menu && state.menu.signedTableValid && state.menu.lockedTableLabel && BOOT.initialToken) {
+          try {
+            let tblUrl =
+              '/api/guest/table-orders?t=' + encodeURIComponent(state.menu.lockedTableLabel) +
+              '&s=' + encodeURIComponent(BOOT.initialToken) +
+              '&lang=' + encodeURIComponent(state.lang);
+            if (BOOT.outletId && BOOT.outletId !== 'OUTLET-HQ') {
+              tblUrl += '&o=' + encodeURIComponent(BOOT.outletId);
+            }
+            const tRes = await fetch(tblUrl);
+            if (tRes.ok) {
+              const tData = await tRes.json();
+              if (tData.tableBillSummary) {
+                state.tableBillSummary = tData.tableBillSummary;
+                state.lastOrdersSyncIso = new Date().toTimeString().slice(0, 8);
+                changed = true;
+              }
+            } else if (tRes.status === 403) {
+              state.tableBillSummary = null;
+              await loadMenu({ silent: true });
+              return;
+            }
+          } catch (_e) {}
+        }
+
         for (let i = 0; i < state.trackedOrderIds.length; i++) {
           const id = state.trackedOrderIds[i];
           const existing = state.trackedOrders[id];
@@ -1577,12 +2827,14 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
             }
           } catch (_e) {}
         }
-        if (changed && state.tab === 'orders') {
-          renderOrdersTracker();
+        if (changed) {
+          renderTabs();
+          if (state.tab === 'orders') renderOrdersTracker();
         }
       }
 
-      async function loadMenu() {
+      async function loadMenu(opts) {
+        const silent = Boolean(opts && opts.silent);
         try {
           const qs = new URLSearchParams();
           if (BOOT.outletId && BOOT.outletId !== 'OUTLET-HQ') qs.set('o', BOOT.outletId);
@@ -1590,10 +2842,17 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           if (BOOT.initialToken) qs.set('s', BOOT.initialToken);
           if (BOOT.entryChannel === 'NFC') qs.set('via', 'nfc');
           if (BOOT.isCaptiveMode || BOOT.entryChannel === 'CAPTIVE') qs.set('captive', '1');
+          qs.set('lang', state.lang);
           const res = await fetch('/api/guest/menu' + (qs.toString() ? '?' + qs.toString() : ''));
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || L().loadError);
           state.menu = data;
+          if (data.tableBillSummary !== undefined) {
+            state.tableBillSummary = data.tableBillSummary;
+            if (data.tableBillSummary) {
+              state.lastOrdersSyncIso = new Date().toTimeString().slice(0, 8);
+            }
+          }
           const candidateTable = data.lockedTableLabel || state.selectedTable || '';
           if (data.lockedTableLabel && data.signedTableValid) {
             state.selectedTable = data.lockedTableLabel;
@@ -1607,13 +2866,18 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           } else if (!state.selectedTable) {
             state.selectedTable = data.lockedTableLabel || 'T01';
           }
+          reconcileCartWithMenu();
           if (data.signedTableExpired) {
             state.cart = [];
+            state.tableBillSummary = null;
+            persistCartDraft();
             closeItemSheet();
             closeCartSheet();
             setBanner(L().signedExpired, 'error', 'expired');
           } else if (!data.signedTableValid && !data.allowOpenTableSelection) {
             state.cart = [];
+            state.tableBillSummary = null;
+            persistCartDraft();
             closeItemSheet();
             closeCartSheet();
             setBanner(L().signedRequiredOnly, 'error', 'required');
@@ -1625,8 +2889,15 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           renderTabs();
           renderCategoriesAndMenu();
           renderCartDock();
+          if (state.tab === 'orders') renderOrdersTracker();
+          const cartDlg = document.getElementById('cartSheetBackdrop');
+          if (cartDlg && (cartDlg.open || (cartDlg.classList && cartDlg.classList.contains('open')))) {
+            renderCartSheet();
+          }
         } catch (err) {
-          setBanner(err && err.message ? err.message : L().loadError, 'error', '');
+          if (!silent) {
+            setBanner(err && err.message ? err.message : L().loadError, 'error', '');
+          }
         }
       }
 
@@ -1645,6 +2916,14 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           renderCategoriesAndMenu();
           renderCartDock();
           if (state.tab === 'orders') renderOrdersTracker();
+          const itemDlg = document.getElementById('itemSheetBackdrop');
+          if (itemDlg && (itemDlg.open || (itemDlg.classList && itemDlg.classList.contains('open')))) {
+            renderItemSheet();
+          }
+          const cartDlg = document.getElementById('cartSheetBackdrop');
+          if (cartDlg && (cartDlg.open || (cartDlg.classList && cartDlg.classList.contains('open')))) {
+            renderCartSheet();
+          }
         };
       });
       document.getElementById('tabMenuBtn').onclick = function () {
@@ -1663,20 +2942,47 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         state.search = e.target.value;
         renderCategoriesAndMenu();
       };
+      const searchClr = document.getElementById('searchClearBtn');
+      if (searchClr) {
+        searchClr.onclick = function () {
+          state.search = '';
+          const si = document.getElementById('searchInput');
+          if (si) {
+            si.value = '';
+            if (typeof si.focus === 'function') si.focus();
+          }
+          renderCategoriesAndMenu();
+        };
+      }
       document.getElementById('openCartBtn').onclick = openCartSheet;
-      document.getElementById('itemSheetBackdrop').onclick = function (e) {
-        if (e.target === e.currentTarget) closeItemSheet();
-      };
-      document.getElementById('cartSheetBackdrop').onclick = function (e) {
-        if (e.target === e.currentTarget) closeCartSheet();
-      };
+
+      const itemDlgEl = document.getElementById('itemSheetBackdrop');
+      if (itemDlgEl) {
+        itemDlgEl.onclick = function (e) {
+          if (e.target === e.currentTarget) closeItemSheet();
+        };
+        wireDialogBehaviors(itemDlgEl, function () {
+          state.activeItem = null;
+          state.itemError = '';
+        });
+      }
+      const cartDlgEl = document.getElementById('cartSheetBackdrop');
+      if (cartDlgEl) {
+        cartDlgEl.onclick = function (e) {
+          if (e.target === e.currentTarget) closeCartSheet();
+        };
+        wireDialogBehaviors(cartDlgEl, function () {
+          state.cartError = '';
+        });
+      }
 
       renderTopbar();
       renderCaptiveBanner();
       renderTabs();
-      void loadMenu();
+      void loadMenu({ silent: false });
       void pollTrackedOrders();
       window.setInterval(function () { void pollTrackedOrders(); }, 4000);
+      window.setInterval(function () { void loadMenu({ silent: true }); }, 25000);
     })();
   </script>
 </body>

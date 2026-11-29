@@ -579,4 +579,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Vite Production Build (`npm run build:ui`)**: `1,906` modules built cleanly
 - **Live Interactive E2E (`npm start` on Chrome DevTools, `http://127.0.0.1:4173`)**: ทดสอบใช้งานจริงครบทุกเคส **`H1`–`H5`, `M1`–`M4`, `L1`–`L4`, `L6`, `L7`** (ส่วน `L5` เพดาน 100 บิลพักตรวจผ่าน `Phase 8Q` HTTP server integration test) โดยไม่พบ uncaught JS console errors
 
+---
+
+### Guest Mobile Self-Ordering UX/UI Upgrade, Per-Item Modifier Bindings & Cross-Device Table Bill Sync (`Phase 8R`)
+
+#### Added & Improved
+- **Per-Item Modifier Group Bindings (`ipc-commands.ts`, `qr-ordering.ts`, `sqlite-engine.ts`, `pos-transport.ts`, `WarehouseWorkspace.tsx`, `PosRegisterWorkspace.tsx`, `server-error-i18n.ts`)**:
+  - เพิ่ม `modifierGroupIds` บน `ItemVariantDto` และ `GuestMenuItemDto` พร้อมตัวช่วยจัดการ `readExplicitModifierItemSetOnDb`, `writeExplicitModifierItemSetOnDb`, `readItemModifierBindingsMapOnDb`, `resolveItemModifierGroupIdsOnDb` ใน SQLite Engine โดยไม่เปลี่ยน DDL Schema Checksum (`866a600d...`)
+  - บังคับตรวจสิทธิ์ตัวเลือกเสริมรายเมนูใน `validateModifierSelectionsOnDb(..., itemId)` (คืน `HTTP 400` และแปลภาษา `lo`/`en` ผ่าน `server-error-i18n.ts` เมื่อส่งตัวเลือกที่ไม่ได้ผูกกับเมนูนั้น)
+  - เพิ่มโหมดเลือกผูกตัวเลือกเสริม (`Auto` vs `Custom Selection`) ในหน้าสร้าง/แก้ไขสินค้าของ `WarehouseWorkspace` พร้อม checkbox **`Require at least 1 option before ordering (Required)`** (`modGroupRequired`) ตอนสร้างกลุ่มตัวเลือกเสริม และใช้ตัวช่วย `resolveVariantModifierGroups` ร่วมกันทุกจุดใน `PosRegisterWorkspace` (รวมถึงแก้แท็ก JSX ปิดค้างในตารางตัวเลือกของตะกร้าขาย)
+- **Zero-Trust Cross-Device Table Bill Summary Sync (`qr-ordering.ts`, `sqlite-engine.ts`, `local-ipc-bridge.ts`, `guest-qr-server.ts`)**:
+  - เพิ่ม `GuestTableBillSummaryDto`, `computeHeldBillLineTotalSatang`, และ `getGuestTableBillSummary` (ตรวจ `verifyTableQrTokenOnDb` HMAC session nonce อย่างเข้มงวด, รวมยอดบิลพัก + ออเดอร์ QR + รายการที่พนักงานเพิ่มเอง `POS_STAFF`, และไม่ส่งคืน `trackingToken`)
+  - เปิด Endpoint `GET /api/guest/table-orders` (จำกัด rate limit, คืน `HTTP 403` ทันทีเมื่อ session ไม่ถูกต้อง/หมดอายุ/ถูกเช็กบิลแล้ว) และแนบ `tableBillSummary` ตั้งต้นมากับ `GET /api/guest/menu` สำหรับโทเคนโต๊ะที่ถูกต้อง
+- **Offline Guest Mobile Self-Ordering Web App (`guest-menu-html.ts`, `index.html`)**:
+  - ปรับโทนสีและเลย์เอาต์มือถือออฟไลน์ 100% เป็น Emerald/Teal (`#0d9488` / `#0f766e` CTA, ฟอนต์ท้องถิ่น `/fonts/noto-sans-lao-*.woff2`, SVG ไอคอน, `<link rel="icon" href="data:," />` ทั้งหน้ามือถือและเดสก์ท็อป)
+  - เพิ่ม Sticky Control Band (`#stickyNavBand` + แถบหมวดหมู่ `#catStrip` + `#searchInput` พร้อมปุ่มล้างคำค้น), ปุ่ม `Call Staff` / `Request Bill` แบบกดยืนยัน 2 ครั้ง + cooldown 15 วินาที, 1-tap quick-add (`+`) และ `- qty +` บนการ์ดเมนูที่ไม่มีตัวเลือก, และการบันทึกตะกร้าใน `localStorage` (`rube_guest_qr_cart_v1`)
+  - ใช้ `<dialog closedby="any">` (`openDialogSheet`/`closeDialogSheet`) พร้อม Safari `pointerdown`/`pointerup` light-dismiss fallback, `@starting-style`/`allow-discrete`/`data-closing`, และวาง `#itemSheetAlert` / `#cartSheetAlert` ภายใน top-layer เพื่อไม่ให้ alert โดน backdrop บัง
+  - ปรับจูนจากการทดสอบสดบนมือถือ `375×812`: คง DOM identity ของปุ่มข้ามรอบ poll ทุก 4 วินาที (`lastRenderSigs`), ขยาย touch target `@media (pointer: coarse)` เป็น `>= 44×44px` พร้อม wrap `.card-stepper` บนการ์ดแคบไม่ให้ล้นจอ, รองรับ `?lang=` ทั้งฝั่ง SSR (`/m`) และ Client JS, แสดงกราฟีมภาษาไทย/ลาวบน Avatar (`firstGraphemes`), และแสดงชื่อตัวเลือกเสริมในรายการ `POS_STAFF` ของ `Table Bill Summary`
+
+#### Verified & Tested (2026-11-29 — Guest Mobile UX & Table Sync)
+- **TypeScript (`npx tsc --noEmit -p packages/ui-presentation/tsconfig.json`)**: **0 errors**
+- **PR Gatekeeping & Schema (`npm run verify:pr-gatekeeping`, `npm run verify:schema`)**: **PASSED** (`866a600d3e5eaf0351712c2e7d3085dc6abd68f39f800a1dc7d7ada1895b8d37`)
+- **Automated Regression Tests (`Phase 8R` + `Phase 8O`)**:
+  - `npm run test:qr`: **18/18 passed**
+  - `npm test`: **70/70 passed** across **8 suites**
+- **Production Vite UI Build (`npm run build:ui`)**: `1,906` modules (`4.42s`)
+- **Rust Workspace & Tauri Check (`cargo test --workspace` & `cargo check --manifest-path src-tauri/Cargo.toml`)**: **21/21 passed** *(ไม่มีการแก้ไขไฟล์ Rust หลังการรันล่าสุด)*
+- **Live Chrome DevTools E2E (`npm start` ที่ `375×812` Touch Emulation, Pass 1 & Pass 2)**: ทดสอบ Desktop POS + Phone A + Phone B ข้ามอุปกรณ์จริงครบถ้วน พบ **0 console errors**, **0 `/favicon.ico` 404**, ปุ่มทุกจุดใน `@media (pointer: coarse)` วัดได้ `>= 44×44px`, `scrollWidth === innerWidth` (`375/375`), `DOM identity` คงเดิมข้ามรอบ poll 5 วินาที, รองรับ `?lang=lo`/`?lang=en` ทันทีตอนโหลด, และการตรวจตัวเลือกบังคับใน `<dialog>` รวมถึง `Table Bill Summary` ข้ามเครื่องทำงานถูกต้อง
+
 

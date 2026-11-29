@@ -653,15 +653,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             onToast(
               newestCall.callType === 'REQUEST_BILL'
                 ? pick(
-                    `โต๊ะ ${newestCall.tableLabel} ขอเช็กบิล / ชำระเงิน`,
-                    `ໂຕະ ${newestCall.tableLabel} ຂໍເຊັກບິນ / ຊຳລະເງິນ`,
-                    `Table ${newestCall.tableLabel} requested the bill`
-                  )
+                  `โต๊ะ ${newestCall.tableLabel} ขอเช็กบิล / ชำระเงิน`,
+                  `ໂຕະ ${newestCall.tableLabel} ຂໍເຊັກບິນ / ຊຳລະເງິນ`,
+                  `Table ${newestCall.tableLabel} requested the bill`
+                )
                 : pick(
-                    `โต๊ะ ${newestCall.tableLabel} กดเรียกพนักงาน`,
-                    `ໂຕະ ${newestCall.tableLabel} ກົດເອີ້ນພະນັກງານ`,
-                    `Table ${newestCall.tableLabel} called staff`
-                  ),
+                  `โต๊ะ ${newestCall.tableLabel} กดเรียกพนักงาน`,
+                  `ໂຕະ ${newestCall.tableLabel} ກົດເອີ້ນພະນັກງານ`,
+                  `Table ${newestCall.tableLabel} called staff`
+                ),
               'warn'
             );
           }
@@ -729,7 +729,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             });
             setHeldBills(res.heldBills);
           }
-        })().catch(() => {});
+        })().catch(() => { });
       }
     } catch {
       // ignore storage errors
@@ -1062,15 +1062,26 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     [setCart]
   );
 
+  const resolveVariantModifierGroups = useCallback(
+    (variant: CatalogVariantDetailDto | undefined | null) => {
+      if (!variant) return [];
+      if (Array.isArray(variant.modifierGroupIds)) {
+        const byId = new Map(bootstrap.modifierGroups.map((g) => [g.id, g]));
+        return variant.modifierGroupIds
+          .map((id) => byId.get(id))
+          .filter((g): g is (typeof bootstrap.modifierGroups)[number] => Boolean(g));
+      }
+      return variant.isComposite ? bootstrap.modifierGroups : [];
+    },
+    [bootstrap.modifierGroups]
+  );
+
   const handleProductSelect = (variant: CatalogVariantDetailDto) => {
     const qtyMilli = scanMultiplier * 1_000;
-    if (
-      variant.isComposite &&
-      bootstrap.featureFlags.enableRoleBasedModifiers &&
-      bootstrap.modifierGroups.length > 0
-    ) {
+    const itemGroups = resolveVariantModifierGroups(variant);
+    if (bootstrap.featureFlags.enableRoleBasedModifiers && itemGroups.length > 0) {
       const defaultSingleMods: string[] = [];
-      for (const group of bootstrap.modifierGroups) {
+      for (const group of itemGroups) {
         if (group.selectionType === 'SINGLE' && group.modifiers.length > 0) {
           const preferred =
             group.modifiers.find((m) => m.id === 'MOD-SWEET-100') ?? group.modifiers[0];
@@ -1160,8 +1171,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
   const heldBillHasNewerServerVersion = Boolean(
     activeHeldBillMeta &&
-      latestActiveHeldBill &&
-      Number(latestActiveHeldBill.version ?? 1) > activeHeldBillMeta.version
+    latestActiveHeldBill &&
+    Number(latestActiveHeldBill.version ?? 1) > activeHeldBillMeta.version
   );
 
   const getLineLockedMinMilli = useCallback((line: CartItem): number => {
@@ -1424,15 +1435,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     onToast(
       warnings.length > 0
         ? pick(
-            `อัปเดตรายการล่าสุดของ "${latestActiveHeldBill.referenceLabel}" แล้ว (${warnings.join(' · ')})`,
-            `ອັບເດດລາຍການຫຼ້າສຸດຂອງ "${latestActiveHeldBill.referenceLabel}" ແລ້ວ (${warnings.join(' · ')})`,
-            `Synced latest items for "${latestActiveHeldBill.referenceLabel}" (${warnings.join(' · ')})`
-          )
+          `อัปเดตรายการล่าสุดของ "${latestActiveHeldBill.referenceLabel}" แล้ว (${warnings.join(' · ')})`,
+          `ອັບເດດລາຍການຫຼ້າສຸດຂອງ "${latestActiveHeldBill.referenceLabel}" ແລ້ວ (${warnings.join(' · ')})`,
+          `Synced latest items for "${latestActiveHeldBill.referenceLabel}" (${warnings.join(' · ')})`
+        )
         : pick(
-            `อัปเดตรายการสั่งเพิ่มล่าสุดของ "${latestActiveHeldBill.referenceLabel}" เข้ารวมในบิลแล้ว`,
-            `ອັບເດດລາຍການສັ່ງເພີ່ມຫຼ້າສຸດຂອງ "${latestActiveHeldBill.referenceLabel}" ເຂົ້າລວມໃນບິນແລ້ວ`,
-            `Synced latest add-on items for "${latestActiveHeldBill.referenceLabel}" into the bill`
-          ),
+          `อัปเดตรายการสั่งเพิ่มล่าสุดของ "${latestActiveHeldBill.referenceLabel}" เข้ารวมในบิลแล้ว`,
+          `ອັບເດດລາຍການສັ່ງເພີ່ມຫຼ້າສຸດຂອງ "${latestActiveHeldBill.referenceLabel}" ເຂົ້າລວມໃນບິນແລ້ວ`,
+          `Synced latest add-on items for "${latestActiveHeldBill.referenceLabel}" into the bill`
+        ),
       'success'
     );
   }, [activeHeldBillMeta, cart, latestActiveHeldBill, onToast, pick, reconcileCartFromHeldBill, setActiveHeldBillMeta, setCart]);
@@ -1473,14 +1484,13 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
               `ยกเลิกบิลพัก "${held.referenceLabel}" และบันทึก Audit Log เรียบร้อย`,
               `ຍົກເລີກບິນພັກ "${held.referenceLabel}" ແລະ ບັນທຶກ Audit Log ແລ້ວ`,
               `Voided held bill "${held.referenceLabel}" and recorded to Audit Log`
-            )}${
-              res.cancelledKdsOrderIds.length > 0
-                ? pick(
-                    ` (ยกเลิกตั๋วครัว ${res.cancelledKdsOrderIds.length} ใบ)`,
-                    ` (ຍົກເລີກປີ້ຄົວ ${res.cancelledKdsOrderIds.length} ໃບ)`,
-                    ` (${res.cancelledKdsOrderIds.length} KDS ticket(s) cancelled)`
-                  )
-                : ''
+            )}${res.cancelledKdsOrderIds.length > 0
+              ? pick(
+                ` (ยกเลิกตั๋วครัว ${res.cancelledKdsOrderIds.length} ใบ)`,
+                ` (ຍົກເລີກປີ້ຄົວ ${res.cancelledKdsOrderIds.length} ໃບ)`,
+                ` (${res.cancelledKdsOrderIds.length} KDS ticket(s) cancelled)`
+              )
+              : ''
             }`,
             'warn'
           );
@@ -1516,11 +1526,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           receiptNumber: activeHeldBillMeta?.referenceLabel || queueOrTableLabel.trim() || line.itemName,
           abbTaxInvoiceNo: null,
           totalSatang: cartSummary.totalSatang,
-          subtitle: `${line.itemName}: ${curQtyLabel} -> ${nextQtyLabel}${
-            line.kdsDispatched
-              ? pick(' (ส่งเข้าครัว KDS แล้ว)', ' (ສົ່ງເຂົ້າຄົວ KDS ແລ້ວ)', ' (Dispatched to KDS)')
-              : pick(' (รายการบิลพัก)', ' (ລາຍການບິນພັກ)', ' (Held bill item)')
-          }`,
+          subtitle: `${line.itemName}: ${curQtyLabel} -> ${nextQtyLabel}${line.kdsDispatched
+            ? pick(' (ส่งเข้าครัว KDS แล้ว)', ' (ສົ່ງເຂົ້າຄົວ KDS ແລ້ວ)', ' (Dispatched to KDS)')
+            : pick(' (รายการบิลพัก)', ' (ລາຍການບິນພັກ)', ' (Held bill item)')
+            }`,
         },
         onConfirmVoid: async (params) => {
           if (activeHeldBillMeta) {
@@ -1668,15 +1677,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       onToast(
         isExistingHeld
           ? pick(
-              `บันทึกอัปเดตบิลพัก "${refLabel}" กลับเข้าคิวแล้ว (ข้อมูลถูกล็อกป้องกันการลบ)`,
-              `ບັນທຶກອັບເດດບິນພັກ "${refLabel}" ກັບເຂົ້າຄິວແລ້ວ (ຂໍ້ມູນຖືກລັອກປ້ອງກັນການລຶບ)`,
-              `Updated held bill "${refLabel}" and returned to queue (lines locked)`
-            )
+            `บันทึกอัปเดตบิลพัก "${refLabel}" กลับเข้าคิวแล้ว (ข้อมูลถูกล็อกป้องกันการลบ)`,
+            `ບັນທຶກອັບເດດບິນພັກ "${refLabel}" ກັບເຂົ້າຄິວແລ້ວ (ຂໍ້ມູນຖືກລັອກປ້ອງກັນການລຶບ)`,
+            `Updated held bill "${refLabel}" and returned to queue (lines locked)`
+          )
           : pick(
-              `พักบิล "${refLabel}" ลงเซิร์ฟเวอร์เรียบร้อยแล้ว (เรียกข้ามเครื่องได้ · F8)`,
-              `ພັກບິນ "${refLabel}" ລົງເຊີບເວີສຳເລັດແລ້ວ (ເອີ້ນຂ້າມເຄື່ອງໄດ້ · F8)`,
-              `Held bill "${refLabel}" synced to server (F8)`
-            ),
+            `พักบิล "${refLabel}" ลงเซิร์ฟเวอร์เรียบร้อยแล้ว (เรียกข้ามเครื่องได้ · F8)`,
+            `ພັກບິນ "${refLabel}" ລົງເຊີບເວີສຳເລັດແລ້ວ (ເອີ້ນຂ້າມເຄື່ອງໄດ້ · F8)`,
+            `Held bill "${refLabel}" synced to server (F8)`
+          ),
         'success'
       );
     } catch (err) {
@@ -1742,7 +1751,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       if (reconciledCart.length === 0) {
         await posTransport
           .releaseHeldBillClaim({ outletId, id: targetHeld.id, claimToken })
-          .catch(() => {});
+          .catch(() => { });
         onToast(
           pick(
             `ไม่สามารถเรียกบิล "${targetHeld.referenceLabel}" ได้ เนื่องจากสินค้าทั้งหมดถูกลบหรือพักการขายไปแล้ว`,
@@ -2254,15 +2263,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         onToast(
           isLaos
             ? pick(
-                'กรุณาสแกนหรือกรอกเลข Ref / Ticket สลิปโอนเงินลูกค้า',
-                'ກະລຸນາສະແກນ ຫຼື ປ້ອນເລກອ້າງອີງ Ref / Ticket ສະລິບໂອນເງິນ',
-                'Please scan or enter the transfer slip reference ID'
-              )
+              'กรุณาสแกนหรือกรอกเลข Ref / Ticket สลิปโอนเงินลูกค้า',
+              'ກະລຸນາສະແກນ ຫຼື ປ້ອນເລກອ້າງອີງ Ref / Ticket ສະລິບໂອນເງິນ',
+              'Please scan or enter the transfer slip reference ID'
+            )
             : pick(
-                'กรุณาสแกนหรือวางข้อมูล BOT Mini-QR จากสลิปธนาคารลูกค้า',
-                'ກະລຸນາສະແກນ ຫຼື ວາງຂໍ້ມູນ BOT Mini-QR ຈາກສະລິບທະນາຄານ',
-                'Please scan or paste BOT Mini-QR data from the transfer slip'
-              ),
+              'กรุณาสแกนหรือวางข้อมูล BOT Mini-QR จากสลิปธนาคารลูกค้า',
+              'ກະລຸນາສະແກນ ຫຼື ວາງຂໍ້ມູນ BOT Mini-QR ຈາກສະລິບທະນາຄານ',
+              'Please scan or paste BOT Mini-QR data from the transfer slip'
+            ),
           'warn'
         );
         return;
@@ -2289,7 +2298,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         if (!modal.valid) {
           onToast(
             modal.errorMessageThai ||
-              pick('สลิปไม่ผ่านการตรวจสอบ', 'ສະລິບບໍ່ຜ່ານການກວດສອບ', 'Transfer slip verification failed'),
+            pick('สลิปไม่ผ่านการตรวจสอบ', 'ສະລິບບໍ່ຜ່ານການກວດສອບ', 'Transfer slip verification failed'),
             'error'
           );
         }
@@ -2536,9 +2545,9 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         ...(method === 'CASH' && !useForeignCash ? { cashTenderedSatang: tenderedSatang } : {}),
         ...(useForeignCash && foreignTenderAmountSatang !== undefined
           ? {
-              foreignTenderCurrency: cashTenderCurrency as 'THB' | 'USD',
-              foreignTenderAmountSatang,
-            }
+            foreignTenderCurrency: cashTenderCurrency as 'THB' | 'USD',
+            foreignTenderAmountSatang,
+          }
           : {}),
         ...(method === 'PROMPTPAY_QR' && verifiedSlipRaw
           ? { slipTransRefRaw: verifiedSlipRaw }
@@ -2553,10 +2562,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           : {}),
         ...(activeHeldBillMeta
           ? {
-              heldBillId: activeHeldBillMeta.id,
-              expectedHeldBillVersion: activeHeldBillMeta.version,
-              heldBillClaimToken: activeHeldBillMeta.claimToken,
-            }
+            heldBillId: activeHeldBillMeta.id,
+            expectedHeldBillVersion: activeHeldBillMeta.version,
+            heldBillClaimToken: activeHeldBillMeta.claimToken,
+          }
           : {}),
         lines: cart.map((l) => ({
           variantId: l.variantId,
@@ -2578,8 +2587,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
       const paymentSummaryLines = res.order.payments.map(
         (p) =>
-          `${formatPaymentMethodName(p.paymentMethod)}: ${money(p.amountSatang)}${
-            p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''
+          `${formatPaymentMethodName(p.paymentMethod)}: ${money(p.amountSatang)}${p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''
           }`
       );
       if (snapshotQueueOrTable) {
@@ -2634,7 +2642,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         hardwareDispatched = false;
         hardwareError = printErr instanceof Error ? printErr.message : String(printErr);
         if (shouldKickDrawer) {
-          await posTransport.kickCashDrawer().catch(() => {});
+          await posTransport.kickCashDrawer().catch(() => { });
         }
       }
 
@@ -2756,11 +2764,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           const paymentLines =
             matched.payments && matched.payments.length > 0
               ? matched.payments.map(
-                  (p) =>
-                    `${p.paymentMethod === 'PROMPTPAY_QR' ? qrMethodLabel : p.paymentMethod}: ${money(p.amountSatang)}${
-                      p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''
-                    }`
-                )
+                (p) =>
+                  `${p.paymentMethod === 'PROMPTPAY_QR' ? qrMethodLabel : p.paymentMethod}: ${money(p.amountSatang)}${p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''
+                  }`
+              )
               : [`${matched.paymentSummaryLabel ?? matched.paymentMethod}: ${money(matched.totalSatang)}`];
           if (matched.fxTender) {
             paymentLines.push(formatFxTenderReceiptLine(matched.fxTender, receiptLocale));
@@ -2955,9 +2962,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 role="tab"
                 aria-selected={posSubView === 'STUDIO_CARDS'}
                 onClick={() => setPosSubView('STUDIO_CARDS')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                  posSubView === 'STUDIO_CARDS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                }`}
+                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'STUDIO_CARDS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                  }`}
               >
                 <LayoutGrid className="h-4 w-4" />
                 <span>{t('pos.tab.catalog')}</span>
@@ -2972,9 +2978,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                   role="tab"
                   aria-selected={posSubView === 'SCAN_LEDGER'}
                   onClick={() => setPosSubView('SCAN_LEDGER')}
-                  className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                    posSubView === 'SCAN_LEDGER' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                  }`}
+                  className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'SCAN_LEDGER' ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                    }`}
                 >
                   <List className="h-4 w-4" />
                   <span>{t('pos.tab.retailTable')}</span>
@@ -2989,9 +2994,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 role="tab"
                 aria-selected={posSubView === 'HELD_BILLS'}
                 onClick={() => setPosSubView('HELD_BILLS')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                  posSubView === 'HELD_BILLS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                }`}
+                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'HELD_BILLS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                  }`}
               >
                 <PauseCircle className="h-4 w-4" />
                 <span>{t('pos.tab.heldBills')}</span>
@@ -3010,9 +3014,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 role="tab"
                 aria-selected={posSubView === 'QR_ORDERS'}
                 onClick={() => setPosSubView('QR_ORDERS')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                  posSubView === 'QR_ORDERS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                }`}
+                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'QR_ORDERS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                  }`}
               >
                 <QrCode className="h-4 w-4" />
                 <span>{pick('ออเดอร์ QR', 'ອໍເດີ QR', 'QR Orders')}</span>
@@ -3031,9 +3034,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 role="tab"
                 aria-selected={posSubView === 'ORDER_HISTORY'}
                 onClick={() => setPosSubView('ORDER_HISTORY')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                  posSubView === 'ORDER_HISTORY' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                }`}
+                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'ORDER_HISTORY' ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                  }`}
               >
                 <History className="h-4 w-4" />
                 <span>{t('pos.tab.history')} ({bootstrap.recentOrders.length})</span>
@@ -3053,11 +3055,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                     key={mult}
                     type="button"
                     onClick={() => setScanMultiplier(mult)}
-                    className={`min-h-[36px] min-w-[44px] rounded-[48px] border px-3 font-google-display text-xs font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${
-                      active
-                        ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                        : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                    }`}
+                    className={`min-h-[36px] min-w-[44px] rounded-[48px] border px-3 font-google-display text-xs font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${active
+                      ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                      : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                      }`}
                   >
                     ×{mult}
                   </button>
@@ -3126,17 +3127,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
             {/* Category Filter Pills (48px pill radius, minimum 44px touch height) */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategoryId('ALL')}
-                  className={`min-h-[44px] shrink-0 rounded-[48px] border px-5 font-google-display text-sm font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${
-                    selectedCategoryId === 'ALL'
-                      ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                      : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+              <button
+                type="button"
+                onClick={() => setSelectedCategoryId('ALL')}
+                className={`min-h-[44px] shrink-0 rounded-[48px] border px-5 font-google-display text-sm font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${selectedCategoryId === 'ALL'
+                  ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                  : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
                   }`}
-                >
-                  {t('pos.allItems')}
-                </button>
+              >
+                {t('pos.allItems')}
+              </button>
               {visibleCategories.map((cat) => {
                 const active = selectedCategoryId === cat.id;
                 return (
@@ -3144,11 +3144,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                     key={cat.id}
                     type="button"
                     onClick={() => setSelectedCategoryId(cat.id)}
-                    className={`min-h-[44px] shrink-0 rounded-[48px] border px-5 font-google-display text-sm font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${
-                      active
-                        ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                        : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                    }`}
+                    className={`min-h-[44px] shrink-0 rounded-[48px] border px-5 font-google-display text-sm font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${active
+                      ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                      : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                      }`}
                   >
                     {cat.name}
                   </button>
@@ -3204,9 +3203,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleProductSelect(item)}
-                    className={`group flex flex-col justify-between overflow-hidden rounded-[4px] border bg-canvas text-left ${UI_INTERACTION.focusButton} ${
-                      inCartQty > 0 ? 'border-primary' : 'border-hairline hover:border-primary'
-                    }`}
+                    className={`group flex flex-col justify-between overflow-hidden rounded-[4px] border bg-canvas text-left ${UI_INTERACTION.focusButton} ${inCartQty > 0 ? 'border-primary' : 'border-hairline hover:border-primary'
+                      }`}
                   >
                     <div className="w-full">
                       <ProductEditorialArtwork item={item} inCartQtyMilli={inCartQty} />
@@ -3217,9 +3215,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                           {item.itemName}
                         </h3>
                         <p
-                          className={`mt-1 text-[14px] leading-[20px] ${
-                            outOfStock ? 'font-medium text-ink' : 'text-ink-muted'
-                          }`}
+                          className={`mt-1 text-[14px] leading-[20px] ${outOfStock ? 'font-medium text-ink' : 'text-ink-muted'
+                            }`}
                         >
                           {item.isComposite && !item.useProduction
                             ? pick('ตัดวัตถุดิบสดตามสูตร Multi-Level BOM', 'ຕັດວັດຖຸດິບສົດຕາມສູດ Multi-Level BOM', 'Auto-deducts BOM ingredients')
@@ -3227,15 +3224,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                               ? pick(`สินค้าหมดสต็อก (0 ${item.unitName})`, `ສິນຄ້າໝົດສະຕັອກ (0 ${item.unitName})`, `Out of stock (0 ${item.unitName})`)
                               : lowStock
                                 ? pick(
-                                    `สต็อกใกล้หมด · เหลือ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
-                                    `ສະຕັອກໃກ້ໝົດ · ເຫຼືອ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
-                                    `Low stock · ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)} left`
-                                  )
+                                  `สต็อกใกล้หมด · เหลือ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
+                                  `ສະຕັອກໃກ້ໝົດ · ເຫຼືອ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
+                                  `Low stock · ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)} left`
+                                )
                                 : pick(
-                                    `คงเหลือ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
-                                    `ຄົງເຫຼືອ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
-                                    `In stock ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`
-                                  )}
+                                  `คงเหลือ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
+                                  `ຄົງເຫຼືອ ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`,
+                                  `In stock ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}`
+                                )}
                         </p>
                       </div>
                     </div>
@@ -3640,11 +3637,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                         key={f.id}
                         type="button"
                         onClick={() => setOrderStatusFilter(f.id)}
-                        className={`min-h-[36px] rounded-[48px] border px-3.5 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${
-                          active
-                            ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                            : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                        }`}
+                        className={`min-h-[36px] rounded-[48px] border px-3.5 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${active
+                          ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                          : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                          }`}
                       >
                         {f.label}
                       </button>
@@ -3741,11 +3737,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                         </td>
                         <td className="py-3.5 px-5 text-center">
                           <span
-                            className={`inline-block rounded-[4px] border px-2.5 py-0.5 text-xs font-medium ${
-                              ord.status === 'COMPLETED'
-                                ? 'border-hairline bg-surface-1 text-ink'
-                                : 'border-hairline bg-surface-1 text-ink-muted line-through'
-                            }`}
+                            className={`inline-block rounded-[4px] border px-2.5 py-0.5 text-xs font-medium ${ord.status === 'COMPLETED'
+                              ? 'border-hairline bg-surface-1 text-ink'
+                              : 'border-hairline bg-surface-1 text-ink-muted line-through'
+                              }`}
                           >
                             {ord.status}
                           </span>
@@ -4022,9 +4017,9 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                         {(line.mods.length > 0 ||
                           (!isLineLocked &&
                             bootstrap.featureFlags.enableRoleBasedModifiers &&
-                            bootstrap.modifierGroups.length > 0 &&
-                            bootstrap.catalogDetailed.find((v) => v.id === line.variantId)
-                              ?.isComposite)) && (
+                            resolveVariantModifierGroups(
+                              bootstrap.catalogDetailed.find((v) => v.id === line.variantId)
+                            ).length > 0)) && (
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             {line.mods.map((m) => (
                               <span
@@ -4039,9 +4034,9 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                             ))}
                             {!isLineLocked &&
                               bootstrap.featureFlags.enableRoleBasedModifiers &&
-                              bootstrap.modifierGroups.length > 0 &&
-                              bootstrap.catalogDetailed.find((v) => v.id === line.variantId)
-                                ?.isComposite && (
+                              resolveVariantModifierGroups(
+                                bootstrap.catalogDetailed.find((v) => v.id === line.variantId)
+                              ).length > 0 && (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenCartLineModifierEditor(line)}
@@ -4082,15 +4077,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                           title={
                             isLineLocked && line.quantityMilli <= minLockedMilli
                               ? pick(
-                                  'ลดต่ำกว่ายอดที่พักไว้ต้องใช้ PIN ผู้จัดการ',
-                                  'ຫຼຸດຕ່ຳກວ່າຍອດທີ່ພັກໄວ້ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ',
-                                  'Reducing below held quantity requires Manager PIN'
-                                )
+                                'ลดต่ำกว่ายอดที่พักไว้ต้องใช้ PIN ผู้จัดการ',
+                                'ຫຼຸດຕ່ຳກວ່າຍອດທີ່ພັກໄວ້ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ',
+                                'Reducing below held quantity requires Manager PIN'
+                              )
                               : pick(
-                                  `ลดจำนวน ${line.itemName}`,
-                                  `ຫຼຸດຈຳນວນ ${line.itemName}`,
-                                  `Decrease quantity of ${line.itemName}`
-                                )
+                                `ลดจำนวน ${line.itemName}`,
+                                `ຫຼຸດຈຳນວນ ${line.itemName}`,
+                                `Decrease quantity of ${line.itemName}`
+                              )
                           }
                           onClick={() => {
                             const step = line.isWeightedScale ? 250 : 1_000;
@@ -4197,27 +4192,26 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                         aria-label={
                           isLineLocked
                             ? pick(
-                                `ขอยกเลิกรายการ ${line.itemName} (ต้องใช้ PIN ผู้จัดการ)`,
-                                `ຂໍຍົກເລີກລາຍການ ${line.itemName} (ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ)`,
-                                `Request removal of ${line.itemName} (Manager PIN required)`
-                              )
+                              `ขอยกเลิกรายการ ${line.itemName} (ต้องใช้ PIN ผู้จัดการ)`,
+                              `ຂໍຍົກເລີກລາຍການ ${line.itemName} (ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ)`,
+                              `Request removal of ${line.itemName} (Manager PIN required)`
+                            )
                             : pick(`ลบ ${line.itemName}`, `ລຶບ ${line.itemName}`, `Remove ${line.itemName}`)
                         }
                         title={
                           isLineLocked
                             ? pick(
-                                'รายการในบิลพัก/ส่งครัวแล้ว — ต้องใช้ PIN ผู้จัดการเพื่อลบออก',
-                                'ລາຍການໃນບິນພັກ/ສົ່ງຄົວແລ້ວ — ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການເພື່ອລຶບ',
-                                'Locked held/KDS item — removing requires Manager PIN'
-                              )
+                              'รายการในบิลพัก/ส่งครัวแล้ว — ต้องใช้ PIN ผู้จัดการเพื่อลบออก',
+                              'ລາຍການໃນບິນພັກ/ສົ່ງຄົວແລ້ວ — ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການເພື່ອລຶບ',
+                              'Locked held/KDS item — removing requires Manager PIN'
+                            )
                             : pick(`ลบ ${line.itemName}`, `ລຶບ ${line.itemName}`, `Remove ${line.itemName}`)
                         }
                         onClick={() => handleRequestReduceOrRemoveCartLine(line, 0)}
-                        className={`flex h-11 w-11 items-center justify-center rounded-full ${
-                          isLineLocked
-                            ? 'text-danger hover:bg-danger-soft'
-                            : 'text-ink-muted hover:bg-surface-1 hover:text-ink'
-                        } ${UI_INTERACTION.focusButton}`}
+                        className={`flex h-11 w-11 items-center justify-center rounded-full ${isLineLocked
+                          ? 'text-danger hover:bg-danger-soft'
+                          : 'text-ink-muted hover:bg-surface-1 hover:text-ink'
+                          } ${UI_INTERACTION.focusButton}`}
                       >
                         {isLineLocked ? <Lock className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
                       </button>
@@ -4253,11 +4247,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                       type="button"
                       aria-label={fiscal.currencySymbol}
                       onClick={() => setDiscountMode('BAHT')}
-                      className={`min-h-[38px] min-w-[44px] rounded-[48px] px-3 text-xs font-medium ${UI_INTERACTION.focusButton} ${
-                        discountMode === 'BAHT'
-                          ? 'bg-primary text-white hover:bg-primary-hover'
-                          : 'text-ink-muted hover:text-ink'
-                      }`}
+                      className={`min-h-[38px] min-w-[44px] rounded-[48px] px-3 text-xs font-medium ${UI_INTERACTION.focusButton} ${discountMode === 'BAHT'
+                        ? 'bg-primary text-white hover:bg-primary-hover'
+                        : 'text-ink-muted hover:text-ink'
+                        }`}
                     >
                       {fiscal.currencySymbol}
                     </button>
@@ -4265,11 +4258,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                       type="button"
                       aria-label="%"
                       onClick={() => setDiscountMode('PERCENT')}
-                      className={`min-h-[38px] min-w-[44px] rounded-[48px] px-3 text-xs font-medium ${UI_INTERACTION.focusButton} ${
-                        discountMode === 'PERCENT'
-                          ? 'bg-primary text-white hover:bg-primary-hover'
-                          : 'text-ink-muted hover:text-ink'
-                      }`}
+                      className={`min-h-[38px] min-w-[44px] rounded-[48px] px-3 text-xs font-medium ${UI_INTERACTION.focusButton} ${discountMode === 'PERCENT'
+                        ? 'bg-primary text-white hover:bg-primary-hover'
+                        : 'text-ink-muted hover:text-ink'
+                        }`}
                     >
                       %
                     </button>
@@ -4422,11 +4414,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                       },
                     });
                   }}
-                  className={`flex h-[44px] items-center justify-center gap-1.5 rounded-[48px] border px-3 font-google-display text-xs font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${
-                    hasLockedHeldLines
-                      ? 'border-danger/40 bg-canvas text-danger hover:bg-danger-soft'
-                      : 'border-hairline bg-canvas text-ink-muted hover:border-ink hover:text-ink'
-                  }`}
+                  className={`flex h-[44px] items-center justify-center gap-1.5 rounded-[48px] border px-3 font-google-display text-xs font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${hasLockedHeldLines
+                    ? 'border-danger/40 bg-canvas text-danger hover:bg-danger-soft'
+                    : 'border-hairline bg-canvas text-ink-muted hover:border-ink hover:text-ink'
+                    }`}
                 >
                   {hasLockedHeldLines ? (
                     <>
@@ -4503,7 +4494,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             </div>
 
             <div className="p-6 space-y-5 overflow-y-auto flex-1">
-              {bootstrap.modifierGroups.map((group) => (
+              {resolveVariantModifierGroups(customizingVariant).map((group) => (
                 <div key={group.id} className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-google-display text-sm font-medium text-ink">
@@ -4537,11 +4528,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                               );
                             }
                           }}
-                          className={`min-h-[68px] rounded-[4px] border p-3.5 text-left ${UI_INTERACTION.focusButton} ${
-                            active
-                              ? 'border-primary bg-surface-1 text-ink'
-                              : 'border-hairline bg-canvas text-ink-soft hover:border-primary'
-                          }`}
+                          className={`min-h-[68px] rounded-[4px] border p-3.5 text-left ${UI_INTERACTION.focusButton} ${active
+                            ? 'border-primary bg-surface-1 text-ink'
+                            : 'border-hairline bg-canvas text-ink-soft hover:border-primary'
+                            }`}
                         >
                           <div className="font-google-display text-sm font-medium text-ink">
                             {mod.name}
@@ -4746,9 +4736,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                       void loadPromptPayQr(splitRemainingSatang);
                     }
                   }}
-                  className={`relative flex h-full items-center gap-2 px-1 font-google-display text-[14px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                    active ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                  }`}
+                  className={`relative flex h-full items-center gap-2 px-1 font-google-display text-[14px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${active ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                    }`}
                 >
                   <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} />
                   <span>{tabItem.label}</span>
@@ -4909,11 +4898,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                             key={curOpt.id}
                             type="button"
                             onClick={() => handleSelectCashTenderCurrency(curOpt.id)}
-                            className={`rounded-[4px] border px-3 py-2 text-left ${UI_INTERACTION.focusButton} ${
-                              active
-                                ? 'border-primary bg-primary-soft text-primary-dark'
-                                : 'border-hairline bg-surface-1 text-ink hover:border-primary'
-                            }`}
+                            className={`rounded-[4px] border px-3 py-2 text-left ${UI_INTERACTION.focusButton} ${active
+                              ? 'border-primary bg-primary-soft text-primary-dark'
+                              : 'border-hairline bg-surface-1 text-ink hover:border-primary'
+                              }`}
                           >
                             <div className="font-google-display text-xs font-medium">{curOpt.label}</div>
                             <div className="text-[10px] text-ink-muted tabular-nums-google">{curOpt.sub}</div>
@@ -4955,31 +4943,31 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 <div className="flex flex-wrap gap-2">
                   {(activeForeignCurrency
                     ? [
-                        {
-                          label: `${t('pos.exactAmount')} (${activeForeignCurrency})`,
-                          val: formatForeignAmountForInput(
-                            baseLakMinorToRequiredForeignMinor(
-                              cartSummary.cashPayableTotalSatang,
-                              activeFxRateWholeLak
-                            ),
-                            activeForeignCurrency
+                      {
+                        label: `${t('pos.exactAmount')} (${activeForeignCurrency})`,
+                        val: formatForeignAmountForInput(
+                          baseLakMinorToRequiredForeignMinor(
+                            cartSummary.cashPayableTotalSatang,
+                            activeFxRateWholeLak
                           ),
-                        },
-                        ...getForeignQuickCashButtons(activeForeignCurrency).map((btn) => ({
-                          label: btn.label,
-                          val: formatForeignAmountForInput(btn.satang, activeForeignCurrency),
-                        })),
-                      ]
+                          activeForeignCurrency
+                        ),
+                      },
+                      ...getForeignQuickCashButtons(activeForeignCurrency).map((btn) => ({
+                        label: btn.label,
+                        val: formatForeignAmountForInput(btn.satang, activeForeignCurrency),
+                      })),
+                    ]
                     : [
-                        {
-                          label: t('pos.exactAmount'),
-                          val: moneyInput(cartSummary.cashPayableTotalSatang),
-                        },
-                        ...getQuickCashTenderButtonsForCountry(countryCode).map((btn) => ({
-                          label: money(btn.satang),
-                          val: moneyInput(btn.satang),
-                        })),
-                      ]
+                      {
+                        label: t('pos.exactAmount'),
+                        val: moneyInput(cartSummary.cashPayableTotalSatang),
+                      },
+                      ...getQuickCashTenderButtonsForCountry(countryCode).map((btn) => ({
+                        label: money(btn.satang),
+                        val: moneyInput(btn.satang),
+                      })),
+                    ]
                   ).map((b) => (
                     <button
                       key={b.label}
@@ -5029,13 +5017,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                                 : `${pick('ป้อนเลข', 'ປ້ອນເລກ', 'Enter')} ${k}`
                       }
                       onClick={() => handleCashNumpadPress(k)}
-                      className={`flex h-12 items-center justify-center rounded-[4px] border border-hairline font-google-display text-[18px] font-normal hover:border-primary ${UI_INTERACTION.focusButton} ${
-                        k === '0'
-                          ? 'col-span-2 bg-surface-1 text-ink hover:bg-canvas'
-                          : k === 'EXACT'
-                            ? 'border-primary bg-surface-1 text-primary-dark hover:bg-canvas'
-                            : 'bg-surface-1 text-ink hover:bg-canvas'
-                      }`}
+                      className={`flex h-12 items-center justify-center rounded-[4px] border border-hairline font-google-display text-[18px] font-normal hover:border-primary ${UI_INTERACTION.focusButton} ${k === '0'
+                        ? 'col-span-2 bg-surface-1 text-ink hover:bg-canvas'
+                        : k === 'EXACT'
+                          ? 'border-primary bg-surface-1 text-primary-dark hover:bg-canvas'
+                          : 'bg-surface-1 text-ink hover:bg-canvas'
+                        }`}
                     >
                       {k === 'BACKSPACE' ? (
                         <Delete className="h-5 w-5 text-ink-muted" />
@@ -5096,213 +5083,213 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                   </div>
                 ) : (
                   <>
-                <div className="flex flex-col sm:flex-row items-center gap-5 rounded-[4px] border border-hairline p-4">
-                  {qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt={`${qrMethodLabel} Dynamic Code`}
-                      className="h-44 w-44 rounded-[4px] border border-hairline shrink-0"
-                    />
-                  ) : (
-                    <div className="h-44 w-44 rounded-[4px] border border-hairline bg-surface-1 flex items-center justify-center text-xs text-ink-muted shrink-0">
-                      {pick('กำลังสร้าง QR...', 'ກຳລັງສ້າງ QR...', 'Generating QR...')}
+                    <div className="flex flex-col sm:flex-row items-center gap-5 rounded-[4px] border border-hairline p-4">
+                      {qrDataUrl ? (
+                        <img
+                          src={qrDataUrl}
+                          alt={`${qrMethodLabel} Dynamic Code`}
+                          className="h-44 w-44 rounded-[4px] border border-hairline shrink-0"
+                        />
+                      ) : (
+                        <div className="h-44 w-44 rounded-[4px] border border-hairline bg-surface-1 flex items-center justify-center text-xs text-ink-muted shrink-0">
+                          {pick('กำลังสร้าง QR...', 'ກຳລັງສ້າງ QR...', 'Generating QR...')}
+                        </div>
+                      )}
+                      <div className="space-y-1.5 text-sm">
+                        <div className="font-google-display text-[18px] text-ink">
+                          {isLaos
+                            ? pick(
+                              'สแกนจ่าย LAOQR / BCEL OnePay (Dynamic QR)',
+                              'ສະແກນຈ່າຍ LAOQR / BCEL OnePay (Dynamic QR)',
+                              'Scan LAOQR / BCEL OnePay (Dynamic QR)'
+                            )
+                            : pick(
+                              'สแกนจ่ายพร้อมเพย์ (Offline EMVCo Dynamic QR)',
+                              'ສະແກນຈ່າຍ PromptPay (EMVCo Dynamic QR)',
+                              'Scan Thai QR PromptPay (Dynamic QR)'
+                            )}
+                        </div>
+                        <p className="text-xs text-ink-muted">
+                          {isLaos
+                            ? pick(
+                              `ล็อกยอด ${money(cartSummary.totalSatang)} อัตโนมัติ (Tag 53=418 LAK · Tag 58=LA · CRC16 ${qrCrcHex}) ทำงานออฟไลน์ 100%`,
+                              `ລັອກຍອດ ${money(cartSummary.totalSatang)} ອັດຕະໂນມັດ (Tag 53=418 LAK · CRC16 ${qrCrcHex}) ໃຊ້ງານອອບໄລນ໌ 100%`,
+                              `Amount locked at ${money(cartSummary.totalSatang)} (EMVCo 418 LAK · CRC16 ${qrCrcHex}) — 100% offline.`
+                            )
+                            : pick(
+                              `ล็อกยอดเงินตรงตามบิลอัตโนมัติ คำนวณรหัสตรวจสอบ CRC16 (${qrCrcHex}) โดยไม่ต้องพึ่งอินเทอร์เน็ต`,
+                              `ລັອກຍອດເງິນຕົງຕາມບິນອັດຕະໂນມັດ ຄຳນວນລະຫັດ CRC16 (${qrCrcHex}) ແບບອອບໄລນ໌`,
+                              `Exact bill amount locked offline with EMVCo CRC16 checksum (${qrCrcHex}).`
+                            )}
+                        </p>
+                        {qrPayloadText && (
+                          <p className="text-[11px] text-ink-muted break-all line-clamp-2">
+                            {qrPayloadText}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  )}
-                  <div className="space-y-1.5 text-sm">
-                    <div className="font-google-display text-[18px] text-ink">
-                      {isLaos
-                        ? pick(
-                            'สแกนจ่าย LAOQR / BCEL OnePay (Dynamic QR)',
-                            'ສະແກນຈ່າຍ LAOQR / BCEL OnePay (Dynamic QR)',
-                            'Scan LAOQR / BCEL OnePay (Dynamic QR)'
-                          )
-                        : pick(
-                            'สแกนจ่ายพร้อมเพย์ (Offline EMVCo Dynamic QR)',
-                            'ສະແກນຈ່າຍ PromptPay (EMVCo Dynamic QR)',
-                            'Scan Thai QR PromptPay (Dynamic QR)'
-                          )}
-                    </div>
-                    <p className="text-xs text-ink-muted">
-                      {isLaos
-                        ? pick(
-                            `ล็อกยอด ${money(cartSummary.totalSatang)} อัตโนมัติ (Tag 53=418 LAK · Tag 58=LA · CRC16 ${qrCrcHex}) ทำงานออฟไลน์ 100%`,
-                            `ລັອກຍອດ ${money(cartSummary.totalSatang)} ອັດຕະໂນມັດ (Tag 53=418 LAK · CRC16 ${qrCrcHex}) ໃຊ້ງານອອບໄລນ໌ 100%`,
-                            `Amount locked at ${money(cartSummary.totalSatang)} (EMVCo 418 LAK · CRC16 ${qrCrcHex}) — 100% offline.`
-                          )
-                        : pick(
-                            `ล็อกยอดเงินตรงตามบิลอัตโนมัติ คำนวณรหัสตรวจสอบ CRC16 (${qrCrcHex}) โดยไม่ต้องพึ่งอินเทอร์เน็ต`,
-                            `ລັອກຍອດເງິນຕົງຕາມບິນອັດຕະໂນມັດ ຄຳນວນລະຫັດ CRC16 (${qrCrcHex}) ແບບອອບໄລນ໌`,
-                            `Exact bill amount locked offline with EMVCo CRC16 checksum (${qrCrcHex}).`
-                          )}
-                    </p>
-                    {qrPayloadText && (
-                      <p className="text-[11px] text-ink-muted break-all line-clamp-2">
-                        {qrPayloadText}
-                      </p>
-                    )}
-                  </div>
-                </div>
 
-                <div className="space-y-2.5">
-                  {isLaos && (
-                    <div>
-                      <label htmlFor={`${uid}-lao-bank`} className="block text-xs font-medium text-ink-muted mb-1">
-                        {t('pos.laoSlipBankLabel')}
+                    <div className="space-y-2.5">
+                      {isLaos && (
+                        <div>
+                          <label htmlFor={`${uid}-lao-bank`} className="block text-xs font-medium text-ink-muted mb-1">
+                            {t('pos.laoSlipBankLabel')}
+                          </label>
+                          <select
+                            id={`${uid}-lao-bank`}
+                            value={laoSenderBankCode}
+                            onChange={(e) => {
+                              setLaoSenderBankCode(e.target.value);
+                              setSlipVerificationModal(null);
+                            }}
+                            className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                          >
+                            {LAO_BANKS.map((bank) => (
+                              <option key={bank.code} value={bank.code}>
+                                {bank.code} — {locale === 'lo' ? bank.displayNameLao : locale === 'en' ? bank.displayNameEn : bank.displayNameThai}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <label htmlFor={`${uid}-slip-miniqr`} className="block text-xs font-medium text-ink">
+                        {isLaos
+                          ? pick(
+                            'ตรวจสลิปโอนเงินป้องกันใช้ซ้ำ: สแกนหรือกรอกเลข Ref / Ticket สลิปลูกค้า (SHA-256 Deduplication)',
+                            'ກວດສອບສະລິບປ້ອງກັນການໂອນຊ້ຳ: ສະແກນ ຫຼື ປ້ອນເລກ Ref / Ticket ຈາກສະລິບລູກຄ້າ',
+                            'Anti-duplicate slip check: scan or type customer transfer Ticket / Ref ID'
+                          )
+                          : pick(
+                            'ขั้นตอนป้องกันสลิปปลอม: ยิงปืนสแกน 2D ที่ Mini-QR บนสลิปลูกค้าได้ทันที (ระบบตรวจให้อัตโนมัติ)',
+                            'ຂັ້ນຕອນປ້ອງກັນສະລິບປອມ: ຍິງສະແກນ 2D ທີ່ Mini-QR ເທິງສະລິບລູກຄ້າໄດ້ທັນທີ',
+                            'Slip fraud check: scan the customer BOT Mini-QR with your 2D scanner'
+                          )}
                       </label>
-                      <select
-                        id={`${uid}-lao-bank`}
-                        value={laoSenderBankCode}
+                      <input
+                        id={`${uid}-slip-miniqr`}
+                        data-scanner-slip-allow="true"
+                        type="text"
+                        value={slipMiniQrInput}
                         onChange={(e) => {
-                          setLaoSenderBankCode(e.target.value);
+                          setSlipMiniQrInput(e.target.value);
                           setSlipVerificationModal(null);
                         }}
-                        className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
-                      >
-                        {LAO_BANKS.map((bank) => (
-                          <option key={bank.code} value={bank.code}>
-                            {bank.code} — {locale === 'lo' ? bank.displayNameLao : locale === 'en' ? bank.displayNameEn : bank.displayNameThai}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                        placeholder={
+                          isLaos
+                            ? t('pos.laoSlipRefPlaceholder')
+                            : pick(
+                              'ยิงปืนสแกน 2D บนสลิปโอนเงินลูกค้าทันทีโดยไม่ต้องคลิกช่องนี้...',
+                              'ຍິງສະແກນ 2D ເທິງສະລິບໂອນເງິນໄດ້ທັນທີ...',
+                              'Scan customer slip Mini-QR directly...'
+                            )
+                        }
+                        className={`h-11 w-full rounded-[4px] border border-hairline px-3.5 text-xs text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                      />
 
-                  <label htmlFor={`${uid}-slip-miniqr`} className="block text-xs font-medium text-ink">
-                    {isLaos
-                      ? pick(
-                          'ตรวจสลิปโอนเงินป้องกันใช้ซ้ำ: สแกนหรือกรอกเลข Ref / Ticket สลิปลูกค้า (SHA-256 Deduplication)',
-                          'ກວດສອບສະລິບປ້ອງກັນການໂອນຊ້ຳ: ສະແກນ ຫຼື ປ້ອນເລກ Ref / Ticket ຈາກສະລິບລູກຄ້າ',
-                          'Anti-duplicate slip check: scan or type customer transfer Ticket / Ref ID'
-                        )
-                      : pick(
-                          'ขั้นตอนป้องกันสลิปปลอม: ยิงปืนสแกน 2D ที่ Mini-QR บนสลิปลูกค้าได้ทันที (ระบบตรวจให้อัตโนมัติ)',
-                          'ຂັ້ນຕອນປ້ອງກັນສະລິບປອມ: ຍິງສະແກນ 2D ທີ່ Mini-QR ເທິງສະລິບລູກຄ້າໄດ້ທັນທີ',
-                          'Slip fraud check: scan the customer BOT Mini-QR with your 2D scanner'
-                        )}
-                  </label>
-                  <input
-                    id={`${uid}-slip-miniqr`}
-                    data-scanner-slip-allow="true"
-                    type="text"
-                    value={slipMiniQrInput}
-                    onChange={(e) => {
-                      setSlipMiniQrInput(e.target.value);
-                      setSlipVerificationModal(null);
-                    }}
-                    placeholder={
-                      isLaos
-                        ? t('pos.laoSlipRefPlaceholder')
-                        : pick(
-                            'ยิงปืนสแกน 2D บนสลิปโอนเงินลูกค้าทันทีโดยไม่ต้องคลิกช่องนี้...',
-                            'ຍິງສະແກນ 2D ເທິງສະລິບໂອນເງິນໄດ້ທັນທີ...',
-                            'Scan customer slip Mini-QR directly...'
-                          )
-                    }
-                    className={`h-11 w-full rounded-[4px] border border-hairline px-3.5 text-xs text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
-                  />
+                      {simulationModeEnabled && !isLaos && (
+                        <div className="flex flex-wrap gap-2">
+                          {SLIP_PRESETS_RAW.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setSlipMiniQrInput(p.raw);
+                                setSlipVerificationModal(null);
+                              }}
+                              className={`rounded-[48px] border border-hairline bg-canvas px-3.5 py-1.5 text-xs text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                            >
+                              {getSlipPresetLabel(p.id, pick)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
-                  {simulationModeEnabled && !isLaos && (
-                    <div className="flex flex-wrap gap-2">
-                      {SLIP_PRESETS_RAW.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => {
-                            setSlipMiniQrInput(p.raw);
-                            setSlipVerificationModal(null);
-                          }}
-                          className={`rounded-[48px] border border-hairline bg-canvas px-3.5 py-1.5 text-xs text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
-                        >
-                          {getSlipPresetLabel(p.id, pick)}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                      {!slipVerificationModal?.valid ? (
+                        <>
+                          {slipVerificationModal && !slipVerificationModal.valid && (
+                            <div className="rounded-[4px] border border-ink bg-surface-1 p-3.5 flex items-start gap-2.5 text-xs text-ink">
+                              <ShieldAlert className="h-5 w-5 text-ink shrink-0" />
+                              <div>
+                                <div className="font-medium">{slipVerificationModal.errorCode}</div>
+                                <div className="text-ink-muted mt-0.5">
+                                  {slipVerificationModal.errorMessageThai}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            disabled={processingCheckout}
+                            onClick={() => void handleVerifySlipStep1()}
+                            className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                          >
+                            {isLaos
+                              ? `${t('pos.verifySlipBtn')} LAOQR (Step 1)`
+                              : pick(
+                                'ตรวจสอบโครงสร้างสลิป BOT Mini-QR (Step 1)',
+                                'ກວດສອບໂຄງສ້າງສະລິບ BOT Mini-QR (Step 1)',
+                                'Verify BOT Mini-QR Slip (Step 1)'
+                              )}
+                          </button>
 
-                  {!slipVerificationModal?.valid ? (
-                    <>
-                      {slipVerificationModal && !slipVerificationModal.valid && (
-                        <div className="rounded-[4px] border border-ink bg-surface-1 p-3.5 flex items-start gap-2.5 text-xs text-ink">
-                          <ShieldAlert className="h-5 w-5 text-ink shrink-0" />
-                          <div>
-                            <div className="font-medium">{slipVerificationModal.errorCode}</div>
-                            <div className="text-ink-muted mt-0.5">
-                              {slipVerificationModal.errorMessageThai}
+                          {isLaos && fiscal.laoQrVerificationPolicy === 'VISUAL_CONFIRM_ALLOWED' && (
+                            <button
+                              type="button"
+                              disabled={processingCheckout || cartSummary.totalSatang <= 0}
+                              onClick={() => void executeFinalCheckout('PROMPTPAY_QR', undefined)}
+                              className={`h-[44px] w-full rounded-[48px] border border-primary bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                            >
+                              {t('pos.visualConfirmOnePay')}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <div className="rounded-[8px] bg-primary-soft p-4 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="inline-flex items-center gap-1.5 font-google-display text-sm font-medium text-primary-dark">
+                              <CheckCircle2 className="h-4 w-4" />
+                              {pick(
+                                'สลิปถูกต้องและไม่เคยถูกใช้ซ้ำ',
+                                'ສະລິບຖືກຕ້ອງ ແລະ ບໍ່ເຄີຍຖືກໃຊ້ຊ້ຳ',
+                                'Slip valid and not previously used'
+                              )}
+                            </span>
+                            <span className="text-xs font-medium text-ink tabular-nums-google">
+                              Ref *{slipVerificationModal.transRefLast4}
+                            </span>
+                          </div>
+                          <div className="rounded-[4px] border border-hairline bg-canvas p-3">
+                            <div className="text-xs text-ink-muted">
+                              {pick('ธนาคารต้นทาง', 'ທະນາຄານຕົ້ນທາງ', 'Sender Bank')}
+                            </div>
+                            <div className="font-google-display text-[18px] text-ink">
+                              {slipVerificationModal.bankDisplayNameThai}
+                            </div>
+                            <div className="mt-1.5 text-xs text-ink-soft flex items-center gap-1.5">
+                              <AlertTriangle className="h-4 w-4 text-primary shrink-0" />
+                              {pick(
+                                'โปรดตรวจยอดเงินบนสลิปลูกค้าให้ตรงกับ',
+                                'ກະລຸນາກວດຍອດເງິນເທິງສະລິບໃຫ້ກົງກັບ',
+                                'Verify slip amount matches'
+                              )}{' '}
+                              <strong>{slipVerificationModal.expectedAmountFormatted}</strong>
                             </div>
                           </div>
+                          <button
+                            type="button"
+                            disabled={processingCheckout || cartSummary.totalSatang <= 0}
+                            onClick={() =>
+                              void executeFinalCheckout('PROMPTPAY_QR', slipMiniQrInput.trim())
+                            }
+                            className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] sm:text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                          >
+                            {t('pos.confirmPayQr')}
+                          </button>
                         </div>
                       )}
-                      <button
-                        type="button"
-                        disabled={processingCheckout}
-                        onClick={() => void handleVerifySlipStep1()}
-                        className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-                      >
-                        {isLaos
-                          ? `${t('pos.verifySlipBtn')} LAOQR (Step 1)`
-                          : pick(
-                              'ตรวจสอบโครงสร้างสลิป BOT Mini-QR (Step 1)',
-                              'ກວດສອບໂຄງສ້າງສະລິບ BOT Mini-QR (Step 1)',
-                              'Verify BOT Mini-QR Slip (Step 1)'
-                            )}
-                      </button>
-
-                      {isLaos && fiscal.laoQrVerificationPolicy === 'VISUAL_CONFIRM_ALLOWED' && (
-                        <button
-                          type="button"
-                          disabled={processingCheckout || cartSummary.totalSatang <= 0}
-                          onClick={() => void executeFinalCheckout('PROMPTPAY_QR', undefined)}
-                          className={`h-[44px] w-full rounded-[48px] border border-primary bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
-                        >
-                          {t('pos.visualConfirmOnePay')}
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <div className="rounded-[8px] bg-primary-soft p-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-google-display text-sm font-medium text-primary-dark">
-                          <CheckCircle2 className="h-4 w-4" />
-                          {pick(
-                            'สลิปถูกต้องและไม่เคยถูกใช้ซ้ำ',
-                            'ສະລິບຖືກຕ້ອງ ແລະ ບໍ່ເຄີຍຖືກໃຊ້ຊ້ຳ',
-                            'Slip valid and not previously used'
-                          )}
-                        </span>
-                        <span className="text-xs font-medium text-ink tabular-nums-google">
-                          Ref *{slipVerificationModal.transRefLast4}
-                        </span>
-                      </div>
-                      <div className="rounded-[4px] border border-hairline bg-canvas p-3">
-                        <div className="text-xs text-ink-muted">
-                          {pick('ธนาคารต้นทาง', 'ທະນາຄານຕົ້ນທາງ', 'Sender Bank')}
-                        </div>
-                        <div className="font-google-display text-[18px] text-ink">
-                          {slipVerificationModal.bankDisplayNameThai}
-                        </div>
-                        <div className="mt-1.5 text-xs text-ink-soft flex items-center gap-1.5">
-                          <AlertTriangle className="h-4 w-4 text-primary shrink-0" />
-                          {pick(
-                            'โปรดตรวจยอดเงินบนสลิปลูกค้าให้ตรงกับ',
-                            'ກະລຸນາກວດຍອດເງິນເທິງສະລິບໃຫ້ກົງກັບ',
-                            'Verify slip amount matches'
-                          )}{' '}
-                          <strong>{slipVerificationModal.expectedAmountFormatted}</strong>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={processingCheckout || cartSummary.totalSatang <= 0}
-                        onClick={() =>
-                          void executeFinalCheckout('PROMPTPAY_QR', slipMiniQrInput.trim())
-                        }
-                        className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] sm:text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-                      >
-                        {t('pos.confirmPayQr')}
-                      </button>
                     </div>
-                  )}
-                </div>
                   </>
                 )}
               </div>
@@ -5353,195 +5340,208 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                   </div>
                 ) : (
                   <>
-                <div>
-                  <label htmlFor={`${uid}-split-cash`} className="block text-xs font-medium text-ink-muted mb-1.5">
-                    {pick('ส่วนที่ 1: ยอดรับเงินสด', 'ສ່ວນທີ 1: ຍອດຮັບເງິນສົດ', 'Part 1: Cash Amount')} ({currencyCode})
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      id={`${uid}-split-cash`}
-                      type="text"
-                      value={splitCashBahtInput}
-                      onChange={(e) => {
-                        setSplitCashBahtInput(e.target.value);
-                        setSlipVerificationModal(null);
-                        clearPromptPayQrState();
-                      }}
-                      className={`h-12 flex-1 rounded-[4px] border border-hairline bg-canvas px-4 font-google-display text-[22px] text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                    />
-                    {splitSecondMethod === 'PROMPTPAY_QR' && splitRemainingSatang > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void loadPromptPayQr(splitRemainingSatang)}
-                        className={`min-h-[44px] rounded-[48px] border border-primary bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:bg-surface-1 whitespace-nowrap ${UI_INTERACTION.focusButton}`}
-                      >
-                        {pick('อัปเดต QR ยอดคงเหลือ', 'ອັບເດດ QR ຍອດທີ່ເຫຼືອ', 'Refresh Remainder QR')}
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {[
-                      ...getSplitCashQuickPresetsForCountry(countryCode).map((p) => ({
-                        label: money(p.satang),
-                        satang: p.satang,
-                      })),
-                      {
-                        label: t('pos.halfBill'),
-                        satang: Math.floor(cartSummary.totalSatang / 200) * 100,
-                      },
-                    ]
-                      .filter((x) => x.satang > 0 && x.satang < cartSummary.totalSatang)
-                      .map((preset) => (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() => {
-                            setSplitCashBahtInput(moneyInput(preset.satang));
+                    <div>
+                      <label htmlFor={`${uid}-split-cash`} className="block text-xs font-medium text-ink-muted mb-1.5">
+                        {pick('ส่วนที่ 1: ยอดรับเงินสด', 'ສ່ວນທີ 1: ຍອດຮັບເງິນສົດ', 'Part 1: Cash Amount')} ({currencyCode})
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          id={`${uid}-split-cash`}
+                          type="text"
+                          value={splitCashBahtInput}
+                          onChange={(e) => {
+                            setSplitCashBahtInput(e.target.value);
                             setSlipVerificationModal(null);
-                            const rem = Math.max(0, cartSummary.totalSatang - preset.satang);
-                            if (splitSecondMethod === 'PROMPTPAY_QR' && rem > 0) {
-                              void loadPromptPayQr(rem);
-                            }
+                            clearPromptPayQrState();
                           }}
-                          className={`rounded-[48px] border border-hairline bg-canvas px-3 py-1 text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                  </div>
-                </div>
-
-                <div className="border-t border-hairline pt-3 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
-                      {pick('ส่วนที่ 2: ชำระยอดคงเหลือ', 'ສ່ວນທີ 2: ຊຳລະຍອດທີ່ເຫຼືອ', 'Part 2: Pay remainder')}{' '}
-                      {money(splitRemainingSatang)}{' '}
-                      {pick('ด้วย', 'ດ້ວຍ', 'via')}
-                    </span>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSplitSecondMethod('PROMPTPAY_QR');
-                          setSlipVerificationModal(null);
-                          if (splitRemainingSatang > 0) {
-                            void loadPromptPayQr(splitRemainingSatang);
-                          }
-                        }}
-                        className={`rounded-[48px] border px-3.5 py-1.5 text-xs font-medium ${UI_INTERACTION.focusButton} ${
-                          splitSecondMethod === 'PROMPTPAY_QR'
-                            ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                            : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                        }`}
-                      >
-                        {qrMethodLabel}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSplitSecondMethod('CARD');
-                          setSlipVerificationModal(null);
-                          clearPromptPayQrState();
-                        }}
-                        className={`rounded-[48px] border px-3.5 py-1.5 text-xs font-medium ${UI_INTERACTION.focusButton} ${
-                          splitSecondMethod === 'CARD'
-                            ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                            : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                        }`}
-                      >
-                        {t('pos.cardTab')}
-                      </button>
-                    </div>
-                  </div>
-
-                  {splitSecondMethod === 'PROMPTPAY_QR' ? (
-                    <div className="space-y-3">
-                      <div className="flex flex-col sm:flex-row items-center gap-4 rounded-[4px] border border-hairline p-3">
-                        {qrDataUrl ? (
-                          <img
-                            src={qrDataUrl}
-                            alt={`Split ${qrMethodLabel}`}
-                            className="h-28 w-28 rounded-[4px] border border-hairline shrink-0"
-                          />
-                        ) : (
-                          <div className="h-28 w-28 rounded-[4px] border border-hairline bg-surface-1 flex items-center justify-center text-[11px] text-ink-muted shrink-0">
-                            {pick('กดอัปเดต QR', 'ກົດອັບເດດ QR', 'Refresh QR')}
-                          </div>
+                          className={`h-12 flex-1 rounded-[4px] border border-hairline bg-canvas px-4 font-google-display text-[22px] text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                        />
+                        {splitSecondMethod === 'PROMPTPAY_QR' && splitRemainingSatang > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void loadPromptPayQr(splitRemainingSatang)}
+                            className={`min-h-[44px] rounded-[48px] border border-primary bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:bg-surface-1 whitespace-nowrap ${UI_INTERACTION.focusButton}`}
+                          >
+                            {pick('อัปเดต QR ยอดคงเหลือ', 'ອັບເດດ QR ຍອດທີ່ເຫຼືອ', 'Refresh Remainder QR')}
+                          </button>
                         )}
-                        <div className="text-xs space-y-1">
-                          <div className="font-google-display text-sm font-medium text-ink">
-                            {qrMethodLabel}: {money(splitRemainingSatang)}
-                          </div>
-                          <p className="text-ink-muted">
-                            {isLaos
-                              ? pick(
-                                  'สแกนหรือกรอกเลข Ref สลิปสำหรับยอดโอนส่วนที่ 2',
-                                  'ສະແກນ ຫຼື ປ້ອນເລກ Ref ສະລິບສຳລັບຍອດໂອນສ່ວນທີ 2',
-                                  'Scan or enter transfer Ref for Part 2'
-                                )
-                              : pick(
-                                  'สแกน Mini-QR บนสลิปลูกค้าเพื่อป้องกันสลิปซ้ำ หรือกดตรวจสลิป Step 1',
-                                  'ສະແກນ Mini-QR ເທິງສະລິບລູກຄ້າເພື່ອປ້ອງກັນສະລິບຊ້ຳ ຫຼື ກົດກວດສະລິບ Step 1',
-                                  'Scan slip Mini-QR to prevent duplicate reuse or run Step 1 check'
-                                )}
-                          </p>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {[
+                          ...getSplitCashQuickPresetsForCountry(countryCode).map((p) => ({
+                            label: money(p.satang),
+                            satang: p.satang,
+                          })),
+                          {
+                            label: t('pos.halfBill'),
+                            satang: Math.floor(cartSummary.totalSatang / 200) * 100,
+                          },
+                        ]
+                          .filter((x) => x.satang > 0 && x.satang < cartSummary.totalSatang)
+                          .map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                setSplitCashBahtInput(moneyInput(preset.satang));
+                                setSlipVerificationModal(null);
+                                const rem = Math.max(0, cartSummary.totalSatang - preset.satang);
+                                if (splitSecondMethod === 'PROMPTPAY_QR' && rem > 0) {
+                                  void loadPromptPayQr(rem);
+                                }
+                              }}
+                              className={`rounded-[48px] border border-hairline bg-canvas px-3 py-1 text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-hairline pt-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-ink-muted">
+                          {pick('ส่วนที่ 2: ชำระยอดคงเหลือ', 'ສ່ວນທີ 2: ຊຳລະຍອດທີ່ເຫຼືອ', 'Part 2: Pay remainder')}{' '}
+                          {money(splitRemainingSatang)}{' '}
+                          {pick('ด้วย', 'ດ້ວຍ', 'via')}
+                        </span>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSplitSecondMethod('PROMPTPAY_QR');
+                              setSlipVerificationModal(null);
+                              if (splitRemainingSatang > 0) {
+                                void loadPromptPayQr(splitRemainingSatang);
+                              }
+                            }}
+                            className={`rounded-[48px] border px-3.5 py-1.5 text-xs font-medium ${UI_INTERACTION.focusButton} ${splitSecondMethod === 'PROMPTPAY_QR'
+                              ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                              : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                              }`}
+                          >
+                            {qrMethodLabel}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSplitSecondMethod('CARD');
+                              setSlipVerificationModal(null);
+                              clearPromptPayQrState();
+                            }}
+                            className={`rounded-[48px] border px-3.5 py-1.5 text-xs font-medium ${UI_INTERACTION.focusButton} ${splitSecondMethod === 'CARD'
+                              ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                              : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                              }`}
+                          >
+                            {t('pos.cardTab')}
+                          </button>
                         </div>
                       </div>
 
-                      {isLaos && (
-                        <select
-                          aria-label={t('pos.laoSlipBankLabel')}
-                          value={laoSenderBankCode}
-                          onChange={(e) => {
-                            setLaoSenderBankCode(e.target.value);
-                            setSlipVerificationModal(null);
-                          }}
-                          className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
-                        >
-                          {LAO_BANKS.map((bank) => (
-                            <option key={bank.code} value={bank.code}>
-                              {bank.code} — {locale === 'lo' ? bank.displayNameLao : locale === 'en' ? bank.displayNameEn : bank.displayNameThai}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                      {splitSecondMethod === 'PROMPTPAY_QR' ? (
+                        <div className="space-y-3">
+                          <div className="flex flex-col sm:flex-row items-center gap-4 rounded-[4px] border border-hairline p-3">
+                            {qrDataUrl ? (
+                              <img
+                                src={qrDataUrl}
+                                alt={`Split ${qrMethodLabel}`}
+                                className="h-28 w-28 rounded-[4px] border border-hairline shrink-0"
+                              />
+                            ) : (
+                              <div className="h-28 w-28 rounded-[4px] border border-hairline bg-surface-1 flex items-center justify-center text-[11px] text-ink-muted shrink-0">
+                                {pick('กดอัปเดต QR', 'ກົດອັບເດດ QR', 'Refresh QR')}
+                              </div>
+                            )}
+                            <div className="text-xs space-y-1">
+                              <div className="font-google-display text-sm font-medium text-ink">
+                                {qrMethodLabel}: {money(splitRemainingSatang)}
+                              </div>
+                              <p className="text-ink-muted">
+                                {isLaos
+                                  ? pick(
+                                    'สแกนหรือกรอกเลข Ref สลิปสำหรับยอดโอนส่วนที่ 2',
+                                    'ສະແກນ ຫຼື ປ້ອນເລກ Ref ສະລິບສຳລັບຍອດໂອນສ່ວນທີ 2',
+                                    'Scan or enter transfer Ref for Part 2'
+                                  )
+                                  : pick(
+                                    'สแกน Mini-QR บนสลิปลูกค้าเพื่อป้องกันสลิปซ้ำ หรือกดตรวจสลิป Step 1',
+                                    'ສະແກນ Mini-QR ເທິງສະລິບລູກຄ້າເພື່ອປ້ອງກັນສະລິບຊ້ຳ ຫຼື ກົດກວດສະລິບ Step 1',
+                                    'Scan slip Mini-QR to prevent duplicate reuse or run Step 1 check'
+                                  )}
+                              </p>
+                            </div>
+                          </div>
 
-                      <input
-                        type="text"
-                        data-scanner-slip-allow="true"
-                        aria-label={pick('ข้อมูลสลิปสำหรับส่วนที่ 2', 'ຂໍ້ມູນສະລິບສ່ວນທີ 2', 'Part 2 Slip Ref')}
-                        value={slipMiniQrInput}
-                        onChange={(e) => {
-                          setSlipMiniQrInput(e.target.value);
-                          setSlipVerificationModal(null);
-                        }}
-                        placeholder={
-                          isLaos
-                            ? t('pos.laoSlipRefPlaceholder')
-                            : pick(
-                                'ยิงปืน 2D สแกนสลิปส่วนที่ 2 ได้ทันที...',
-                                'ຍິງສະແກນ 2D ສະລິບສ່ວນທີ 2 ໄດ້ທັນທີ...',
-                                'Scan Part 2 transfer slip Mini-QR...'
-                              )
-                        }
-                        className={`h-10 w-full rounded-[4px] border border-hairline px-3 text-xs text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
-                      />
+                          {isLaos && (
+                            <select
+                              aria-label={t('pos.laoSlipBankLabel')}
+                              value={laoSenderBankCode}
+                              onChange={(e) => {
+                                setLaoSenderBankCode(e.target.value);
+                                setSlipVerificationModal(null);
+                              }}
+                              className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                            >
+                              {LAO_BANKS.map((bank) => (
+                                <option key={bank.code} value={bank.code}>
+                                  {bank.code} — {locale === 'lo' ? bank.displayNameLao : locale === 'en' ? bank.displayNameEn : bank.displayNameThai}
+                                </option>
+                              ))}
+                            </select>
+                          )}
 
-                      {!slipVerificationModal?.valid ? (
-                        <div className="space-y-2">
-                          <button
-                            type="button"
-                            disabled={
-                              processingCheckout ||
-                              splitCashSatang <= 0 ||
-                              splitRemainingSatang <= 0
+                          <input
+                            type="text"
+                            data-scanner-slip-allow="true"
+                            aria-label={pick('ข้อมูลสลิปสำหรับส่วนที่ 2', 'ຂໍ້ມູນສະລິບສ່ວນທີ 2', 'Part 2 Slip Ref')}
+                            value={slipMiniQrInput}
+                            onChange={(e) => {
+                              setSlipMiniQrInput(e.target.value);
+                              setSlipVerificationModal(null);
+                            }}
+                            placeholder={
+                              isLaos
+                                ? t('pos.laoSlipRefPlaceholder')
+                                : pick(
+                                  'ยิงปืน 2D สแกนสลิปส่วนที่ 2 ได้ทันที...',
+                                  'ຍິງສະແກນ 2D ສະລິບສ່ວນທີ 2 ໄດ້ທັນທີ...',
+                                  'Scan Part 2 transfer slip Mini-QR...'
+                                )
                             }
-                            onClick={() => void handleVerifySlipStep1(splitRemainingSatang)}
-                            className={`h-[48px] w-full rounded-[48px] bg-primary px-6 font-google-display text-sm font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-                          >
-                            {t('pos.verifySlipBtn')} ({money(splitRemainingSatang)})
-                          </button>
-                          {isLaos && fiscal.laoQrVerificationPolicy === 'VISUAL_CONFIRM_ALLOWED' && (
+                            className={`h-10 w-full rounded-[4px] border border-hairline px-3 text-xs text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                          />
+
+                          {!slipVerificationModal?.valid ? (
+                            <div className="space-y-2">
+                              <button
+                                type="button"
+                                disabled={
+                                  processingCheckout ||
+                                  splitCashSatang <= 0 ||
+                                  splitRemainingSatang <= 0
+                                }
+                                onClick={() => void handleVerifySlipStep1(splitRemainingSatang)}
+                                className={`h-[48px] w-full rounded-[48px] bg-primary px-6 font-google-display text-sm font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                              >
+                                {t('pos.verifySlipBtn')} ({money(splitRemainingSatang)})
+                              </button>
+                              {isLaos && fiscal.laoQrVerificationPolicy === 'VISUAL_CONFIRM_ALLOWED' && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    processingCheckout ||
+                                    splitCashSatang <= 0 ||
+                                    splitRemainingSatang <= 0
+                                  }
+                                  onClick={() => void executeFinalCheckout('SPLIT', undefined)}
+                                  className={`h-[42px] w-full rounded-[48px] border border-primary bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                                >
+                                  {t('pos.visualConfirmOnePay')}
+                                </button>
+                              )}
+                            </div>
+                          ) : (
                             <button
                               type="button"
                               disabled={
@@ -5549,10 +5549,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                                 splitCashSatang <= 0 ||
                                 splitRemainingSatang <= 0
                               }
-                              onClick={() => void executeFinalCheckout('SPLIT', undefined)}
-                              className={`h-[42px] w-full rounded-[48px] border border-primary bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                              onClick={() =>
+                                void executeFinalCheckout('SPLIT', slipMiniQrInput.trim())
+                              }
+                              className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
                             >
-                              {t('pos.visualConfirmOnePay')}
+                              {pick(
+                                `ยืนยันแยกจ่าย (เงินสด + ${qrMethodLabel}) · เปิดลิ้นชัก & พิมพ์ใบเสร็จ`,
+                                `ຢືນຢັນແຍກຈ່າຍ (ເງິນສົດ + ${qrMethodLabel}) · ພິມໃບບິນ`,
+                                `Confirm Split (Cash + ${qrMethodLabel}) & Print`
+                              )}
                             </button>
                           )}
                         </div>
@@ -5561,42 +5567,21 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                           type="button"
                           disabled={
                             processingCheckout ||
+                            cartSummary.totalSatang <= 0 ||
                             splitCashSatang <= 0 ||
                             splitRemainingSatang <= 0
                           }
-                          onClick={() =>
-                            void executeFinalCheckout('SPLIT', slipMiniQrInput.trim())
-                          }
+                          onClick={() => void executeFinalCheckout('SPLIT')}
                           className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
                         >
                           {pick(
-                            `ยืนยันแยกจ่าย (เงินสด + ${qrMethodLabel}) · เปิดลิ้นชัก & พิมพ์ใบเสร็จ`,
-                            `ຢືນຢັນແຍກຈ່າຍ (ເງິນສົດ + ${qrMethodLabel}) · ພິມໃບບິນ`,
-                            `Confirm Split (Cash + ${qrMethodLabel}) & Print`
+                            'ยืนยันแยกจ่าย (เงินสด + บัตร EDC) · เปิดลิ้นชัก & พิมพ์ใบเสร็จ',
+                            'ຢືນຢັນແຍກຈ່າຍ (ເງິນສົດ + ບັດ EDC) · ພິມໃບບິນ',
+                            'Confirm Split (Cash + Card) & Print'
                           )}
                         </button>
                       )}
                     </div>
-                  ) : (
-                      <button
-                        type="button"
-                        disabled={
-                          processingCheckout ||
-                          cartSummary.totalSatang <= 0 ||
-                          splitCashSatang <= 0 ||
-                          splitRemainingSatang <= 0
-                        }
-                        onClick={() => void executeFinalCheckout('SPLIT')}
-                        className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-                      >
-                        {pick(
-                          'ยืนยันแยกจ่าย (เงินสด + บัตร EDC) · เปิดลิ้นชัก & พิมพ์ใบเสร็จ',
-                          'ຢືນຢັນແຍກຈ່າຍ (ເງິນສົດ + ບັດ EDC) · ພິມໃບບິນ',
-                          'Confirm Split (Cash + Card) & Print'
-                        )}
-                      </button>
-                    )}
-                  </div>
                   </>
                 )}
               </div>
@@ -5628,15 +5613,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 <p className="text-xs text-ink-muted">
                   {lastPrintedReceipt.spoolStatus === 'PRINTED_IMMEDIATELY'
                     ? pick(
-                        `ส่งออกชุดคำสั่ง 203-DPI สำเร็จ (${lastPrintedReceipt.packetsCount} แถบ GS v 0)`,
-                        `ສົ່ງອອກຄຳສັ່ງພິມ 203-DPI ສຳເລັດ (${lastPrintedReceipt.packetsCount} ແຖບ GS v 0)`,
-                        `Dispatched 203-DPI print job (${lastPrintedReceipt.packetsCount} GS v 0 band(s))`
-                      )
+                      `ส่งออกชุดคำสั่ง 203-DPI สำเร็จ (${lastPrintedReceipt.packetsCount} แถบ GS v 0)`,
+                      `ສົ່ງອອກຄຳສັ່ງພິມ 203-DPI ສຳເລັດ (${lastPrintedReceipt.packetsCount} ແຖບ GS v 0)`,
+                      `Dispatched 203-DPI print job (${lastPrintedReceipt.packetsCount} GS v 0 band(s))`
+                    )
                     : pick(
-                        `เก็บเข้าคิวรอพิมพ์อัตโนมัติ (${lastPrintedReceipt.pendingQueueLength} ใบค้างคิว)`,
-                        `ເກັບເຂົ້າຄິວລໍຖ້າພິມອັດຕະໂນມັດ (${lastPrintedReceipt.pendingQueueLength} ໃບຄ້າງຄິວ)`,
-                        `Queued for printing (${lastPrintedReceipt.pendingQueueLength} receipt(s) pending)`
-                      )}
+                      `เก็บเข้าคิวรอพิมพ์อัตโนมัติ (${lastPrintedReceipt.pendingQueueLength} ใบค้างคิว)`,
+                      `ເກັບເຂົ້າຄິວລໍຖ້າພິມອັດຕະໂນມັດ (${lastPrintedReceipt.pendingQueueLength} ໃບຄ້າງຄິວ)`,
+                      `Queued for printing (${lastPrintedReceipt.pendingQueueLength} receipt(s) pending)`
+                    )}
                   {canvasRasterStats?.transportMode
                     ? ` · ${pick('พอร์ต', 'ພອດ', 'Port')} ${canvasRasterStats.transportMode}`
                     : ''}
@@ -5658,22 +5643,20 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setReceiptViewMode('CANVAS_203DPI')}
-                  className={`rounded-[48px] px-3 py-1 font-medium ${UI_INTERACTION.focusButton} ${
-                    receiptViewMode === 'CANVAS_203DPI'
-                      ? 'bg-primary text-white hover:bg-primary-hover'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
+                  className={`rounded-[48px] px-3 py-1 font-medium ${UI_INTERACTION.focusButton} ${receiptViewMode === 'CANVAS_203DPI'
+                    ? 'bg-primary text-white hover:bg-primary-hover'
+                    : 'text-ink-muted hover:text-ink'
+                    }`}
                 >
                   {pick('ฟอนต์ 203-DPI (1-Bit)', 'ຟອນ 203-DPI (1-Bit)', '203-DPI Raster (1-Bit)')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setReceiptViewMode('TEXT')}
-                  className={`rounded-[48px] px-3 py-1 font-medium ${UI_INTERACTION.focusButton} ${
-                    receiptViewMode === 'TEXT'
-                      ? 'bg-primary text-white hover:bg-primary-hover'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
+                  className={`rounded-[48px] px-3 py-1 font-medium ${UI_INTERACTION.focusButton} ${receiptViewMode === 'TEXT'
+                    ? 'bg-primary text-white hover:bg-primary-hover'
+                    : 'text-ink-muted hover:text-ink'
+                    }`}
                 >
                   {pick('ข้อความ (Text)', 'ຂໍ້ຄວາມ (Text)', 'Plain Text')}
                 </button>
@@ -5695,11 +5678,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                         );
                       }
                     }}
-                    className={`rounded-[48px] px-3 py-1 font-medium ${UI_INTERACTION.focusButton} ${
-                      printPaperWidthMm === w
-                        ? 'bg-ink text-white hover:bg-hero'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
+                    className={`rounded-[48px] px-3 py-1 font-medium ${UI_INTERACTION.focusButton} ${printPaperWidthMm === w
+                      ? 'bg-ink text-white hover:bg-hero'
+                      : 'text-ink-muted hover:text-ink'
+                      }`}
                   >
                     {w}mm
                   </button>
@@ -5710,12 +5692,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             <div className="p-5 bg-surface-1 overflow-y-auto flex-1 flex justify-center">
               <div
                 id="rube-printable-receipt"
-                className={`thermal-receipt-paper rounded-[4px] p-3 overflow-x-auto ${
-                  printPaperWidthMm === 58 ? 'paper-58mm max-w-[260px]' : 'max-w-[380px]'
-                } w-full`}
+                className={`thermal-receipt-paper rounded-[4px] p-3 overflow-x-auto ${printPaperWidthMm === 58 ? 'paper-58mm max-w-[260px]' : 'max-w-[380px]'
+                  } w-full`}
               >
                 {receiptViewMode === 'CANVAS_203DPI' &&
-                lastPrintedReceipt.canvasRasterPreviewUrl ? (
+                  lastPrintedReceipt.canvasRasterPreviewUrl ? (
                   <img
                     src={lastPrintedReceipt.canvasRasterPreviewUrl}
                     alt="203-DPI Thai Monochrome Thermal Receipt Raster"
@@ -5748,15 +5729,15 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                         onToast(
                           r.outcome.dispatchedToHardware
                             ? pick(
-                                'ส่งพัลส์เปิดลิ้นชักเก็บเงิน RJ11 สำเร็จ',
-                                'ສົ່ງສັນຍານເປີດລິ້ນຊັກເງິນ RJ11 ສຳເລັດ',
-                                'Sent RJ11 cash drawer pulse'
-                              )
+                              'ส่งพัลส์เปิดลิ้นชักเก็บเงิน RJ11 สำเร็จ',
+                              'ສົ່ງສັນຍານເປີດລິ້ນຊັກເງິນ RJ11 ສຳເລັດ',
+                              'Sent RJ11 cash drawer pulse'
+                            )
                             : pick(
-                                'จำลองคำสั่งเปิดลิ้นชัก RJ11 (ไม่ได้ต่อพอร์ตจริง)',
-                                'ຈຳລອງຄຳສັ່ງເປີດລິ້ນຊັກ RJ11 (ບໍ່ໄດ້ຕໍ່ພອດຈິງ)',
-                                'Simulated RJ11 cash drawer kick (virtual mode)'
-                              ),
+                              'จำลองคำสั่งเปิดลิ้นชัก RJ11 (ไม่ได้ต่อพอร์ตจริง)',
+                              'ຈຳລອງຄຳສັ່ງເປີດລິ້ນຊັກ RJ11 (ບໍ່ໄດ້ຕໍ່ພອດຈິງ)',
+                              'Simulated RJ11 cash drawer kick (virtual mode)'
+                            ),
                           'success'
                         )
                       )

@@ -154,6 +154,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   const [prodUseProduction, setProdUseProduction] = useState(false);
   const [prodIsScale, setProdIsScale] = useState(false);
   const [prodActive, setProdActive] = useState(true);
+  const [prodModBindingMode, setProdModBindingMode] = useState<'AUTO' | 'CUSTOM'>('AUTO');
+  const [prodModifierGroupIds, setProdModifierGroupIds] = useState<string[]>([]);
   const [prodImagePreviewUrl, setProdImagePreviewUrl] = useState<string | null>(null);
   const [prodImagePendingDataUrl, setProdImagePendingDataUrl] = useState<
     string | null | undefined
@@ -249,6 +251,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   // Modifier Groups & Items CRUD State
   const [modGroupName, setModGroupName] = useState('');
   const [modGroupType, setModGroupType] = useState<'SINGLE' | 'MULTIPLE'>('MULTIPLE');
+  const [modGroupRequired, setModGroupRequired] = useState(false);
   const [modTargetGroupId, setModTargetGroupId] = useState(
     bootstrap.modifierGroups[0]?.id ?? 'GRP-TOPPING'
   );
@@ -310,9 +313,9 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
           validSet.has(line.variantId)
             ? line
             : {
-                ...line,
-                variantId: first.id,
-              }
+              ...line,
+              variantId: first.id,
+            }
         );
       });
     } else if (poLines.length > 0) {
@@ -340,8 +343,10 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       const res = await posTransport.upsertModifierGroup({
         name: modGroupName,
         selectionType: modGroupType,
+        minSelections: modGroupRequired ? 1 : 0,
       });
       setModGroupName('');
+      setModGroupRequired(false);
       setModTargetGroupId(res.group.id);
       await onRefreshState();
       onToast(
@@ -454,6 +459,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       setProdUseProduction(false);
       setProdIsScale(false);
       setProdActive(true);
+      setProdModBindingMode('AUTO');
+      setProdModifierGroupIds([]);
       setProdImagePreviewUrl(null);
       setProdImagePendingDataUrl(undefined);
       setInlineCatOpen(false);
@@ -480,6 +487,13 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       setProdUseProduction(v.useProduction);
       setProdIsScale(v.isWeightedScale);
       setProdActive(v.active);
+      if (Array.isArray(v.modifierGroupIds)) {
+        setProdModBindingMode('CUSTOM');
+        setProdModifierGroupIds([...v.modifierGroupIds]);
+      } else {
+        setProdModBindingMode('AUTO');
+        setProdModifierGroupIds([]);
+      }
       setProdImagePreviewUrl(resolveBackendAssetUrl(v.imageUrl));
       setProdImagePendingDataUrl(undefined);
       setInlineCatOpen(false);
@@ -588,11 +602,11 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       const prePushSnap =
         target instanceof HTMLInputElement
           ? {
-              el: target,
-              value: target.value,
-              selStart: target.selectionStart,
-              selEnd: target.selectionEnd,
-            }
+            el: target,
+            value: target.value,
+            selStart: target.selectionStart,
+            selEnd: target.selectionEnd,
+          }
           : null;
 
       const buf = whScannerBufferRef.current;
@@ -701,6 +715,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         useProduction: bootstrap.profile === 'RETAIL' ? false : prodUseProduction,
         isWeightedScale: bootstrap.profile === 'HOSPITALITY' ? false : prodIsScale,
         active: prodActive,
+        ...(prodModBindingMode === 'CUSTOM' ? { modifierGroupIds: prodModifierGroupIds } : {}),
         performedByUserId: currentUser.id,
       });
 
@@ -822,15 +837,15 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       onToast(
         nextActive
           ? pick(
-              `เปิดขาย "${v.itemName}" บนหน้าจอ POS อีกครั้งแล้ว`,
-              `ເປີດຂາຍ "${v.itemName}" ເທິງໜ້າຈໍ POS ອີກຄັ້ງແລ້ວ`,
-              `Re-enabled "${v.itemName}" on POS register`
-            )
+            `เปิดขาย "${v.itemName}" บนหน้าจอ POS อีกครั้งแล้ว`,
+            `ເປີດຂາຍ "${v.itemName}" ເທິງໜ້າຈໍ POS ອີກຄັ້ງແລ້ວ`,
+            `Re-enabled "${v.itemName}" on POS register`
+          )
           : pick(
-              `พักการขาย "${v.itemName}" ชั่วคราวแล้ว (ซ่อนจากหน้าขาย POS)`,
-              `ພັກການຂາຍ "${v.itemName}" ຊົ່ວຄາວແລ້ວ (ຊ່ອນຈາກໜ້າຂາຍ POS)`,
-              `Paused "${v.itemName}" (hidden from POS register)`
-            ),
+            `พักการขาย "${v.itemName}" ชั่วคราวแล้ว (ซ่อนจากหน้าขาย POS)`,
+            `ພັກການຂາຍ "${v.itemName}" ຊົ່ວຄາວແລ້ວ (ຊ່ອນຈາກໜ້າຂາຍ POS)`,
+            `Paused "${v.itemName}" (hidden from POS register)`
+          ),
         nextActive ? 'success' : 'warn'
       );
     } catch (err) {
@@ -1111,8 +1126,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       showOtherProfileItems
         ? bootstrap.catalogDetailed
         : bootstrap.catalogDetailed.filter((v) =>
-            isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
-          ),
+          isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
+        ),
     [bootstrap.catalogDetailed, bootstrap.profile, showOtherProfileItems]
   );
 
@@ -1209,9 +1224,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSubTab(tab.id)}
-                  className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                    active ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                  }`}
+                  className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${active ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                    }`}
                 >
                   <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} />
                   <span>{tab.label}</span>
@@ -1336,11 +1350,10 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                       key={pill.id}
                       type="button"
                       onClick={() => setCatalogFilterMode(pill.id)}
-                      className={`min-h-[36px] rounded-[48px] border px-4 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${
-                        active
-                          ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                          : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                      }`}
+                      className={`min-h-[36px] rounded-[48px] border px-4 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${active
+                        ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                        : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                        }`}
                     >
                       {pill.label}
                     </button>
@@ -1352,19 +1365,18 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowOtherProfileItems((v) => !v)}
-                  className={`min-h-[36px] rounded-[48px] border px-3.5 text-xs font-medium ${UI_INTERACTION.focusButton} ${
-                    showOtherProfileItems
-                      ? 'border-ink bg-ink text-white'
-                      : 'border-hairline bg-canvas text-ink-muted hover:border-primary hover:text-primary'
-                  }`}
+                  className={`min-h-[36px] rounded-[48px] border px-3.5 text-xs font-medium ${UI_INTERACTION.focusButton} ${showOtherProfileItems
+                    ? 'border-ink bg-ink text-white'
+                    : 'border-hairline bg-canvas text-ink-muted hover:border-primary hover:text-primary'
+                    }`}
                 >
                   {showOtherProfileItems
                     ? pick('ซ่อนสินค้าต่างโหมดธุรกิจ', 'ຊ່ອນສິນຄ້າຕ່າງໂໝດທຸລະກິດ', 'Hide Other Profile Items')
                     : pick(
-                        `มีสินค้าต่างโหมดธุรกิจซ่อนอยู่ ${otherProfileItemsCount} รายการ (คลิกดู)`,
-                        `ມີສິນຄ້າຕ່າງໂໝດທຸລະກິດຊ່ອນຢູ່ ${otherProfileItemsCount} ລາຍການ (ຄລິກເບິ່ງ)`,
-                        `${otherProfileItemsCount} items in other profiles hidden (Show)`
-                      )}
+                      `มีสินค้าต่างโหมดธุรกิจซ่อนอยู่ ${otherProfileItemsCount} รายการ (คลิกดู)`,
+                      `ມີສິນຄ້າຕ່າງໂໝດທຸລະກິດຊ່ອນຢູ່ ${otherProfileItemsCount} ລາຍການ (ຄລິກເບິ່ງ)`,
+                      `${otherProfileItemsCount} items in other profiles hidden (Show)`
+                    )}
                 </button>
               )}
             </div>
@@ -1389,151 +1401,150 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                     <td colSpan={7} className="py-12 text-center text-ink-muted">
                       {catalogSearch.trim()
                         ? pick(
-                            'ไม่พบสินค้าหรือวัตถุดิบที่ตรงกับคำค้นหา',
-                            'ບໍ່ພົບສິນຄ້າ ຫຼື ວັດຖຸດິບທີ່ກົງກັບຄຳຄົ້ນຫາ',
-                            'No matching products or raw materials found'
-                          )
+                          'ไม่พบสินค้าหรือวัตถุดิบที่ตรงกับคำค้นหา',
+                          'ບໍ່ພົບສິນຄ້າ ຫຼື ວັດຖຸດິບທີ່ກົງກັບຄຳຄົ້ນຫາ',
+                          'No matching products or raw materials found'
+                        )
                         : pick(
-                            'ยังไม่มีรายการสินค้า/วัตถุดิบในคลัง — กดปุ่ม "+ เพิ่มสินค้า / วัตถุดิบใหม่" มุมขวาบนเพื่อเริ่มต้น',
-                            'ຍັງບໍ່ມີສິນຄ້າ/ວັດຖຸດິບໃນສາງ — ກົດປຸ່ມ "+ ເພີ່ມສິນຄ້າ / ວັດຖຸດິບໃໝ່" ມຸມຂວາເທິງເພື່ອເລີ່ມຕົ້ນ',
-                            'Catalog is empty — click "+ New Product / Material" at the top right to start'
-                          )}
+                          'ยังไม่มีรายการสินค้า/วัตถุดิบในคลัง — กดปุ่ม "+ เพิ่มสินค้า / วัตถุดิบใหม่" มุมขวาบนเพื่อเริ่มต้น',
+                          'ຍັງບໍ່ມີສິນຄ້າ/ວັດຖຸດິບໃນສາງ — ກົດປຸ່ມ "+ ເພີ່ມສິນຄ້າ / ວັດຖຸດິບໃໝ່" ມຸມຂວາເທິງເພື່ອເລີ່ມຕົ້ນ',
+                          'Catalog is empty — click "+ New Product / Material" at the top right to start'
+                        )}
                     </td>
                   </tr>
                 ) : (
                   filteredCatalog.map((v) => {
-                  const isLow =
-                    (!v.isComposite || v.useProduction) &&
-                    v.inStockMilli <= v.lowStockThresholdMilli;
-                  return (
-                    <tr key={v.id} className="hover:bg-surface-1 transition-colors duration-150">
-                      <td className="py-3 px-4 tabular-nums-google">
-                        <div className="font-medium text-ink">{v.sku}</div>
-                        <div className="text-[11px] text-ink-muted">
-                          {v.barcode ?? pick('ไม่มีบาร์โค้ด', 'ບໍ່ມີບາໂຄດ', 'No barcode')}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-3">
-                          {resolveBackendAssetUrl(v.imageUrl) ? (
-                            <img
-                              src={resolveBackendAssetUrl(v.imageUrl)!}
-                              alt={v.itemName}
-                              loading="lazy"
-                              className="h-11 w-11 rounded-[4px] border border-hairline object-cover shrink-0 bg-surface-1"
-                            />
-                          ) : (
-                            <div
-                              aria-hidden="true"
-                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[4px] border border-hairline bg-surface-1 text-ink-muted"
-                            >
-                              <ImagePlus className="h-4 w-4" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <div className="font-google-display text-sm font-medium text-ink flex flex-wrap items-center gap-1.5">
-                              <span className={!v.active ? 'line-through text-ink-muted' : ''}>
-                                {v.itemName}
-                              </span>
-                              {!v.active && (
-                                <span className="rounded-[4px] bg-ink px-2 py-0.5 text-[10px] font-medium text-white">
-                                  {pick('พักขายชั่วคราว', 'ພັກຂາຍຊົ່ວຄາວ', 'Paused')}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-ink-muted">ID: {v.id}</div>
+                    const isLow =
+                      (!v.isComposite || v.useProduction) &&
+                      v.inStockMilli <= v.lowStockThresholdMilli;
+                    return (
+                      <tr key={v.id} className="hover:bg-surface-1 transition-colors duration-150">
+                        <td className="py-3 px-4 tabular-nums-google">
+                          <div className="font-medium text-ink">{v.sku}</div>
+                          <div className="text-[11px] text-ink-muted">
+                            {v.barcode ?? pick('ไม่มีบาร์โค้ด', 'ບໍ່ມີບາໂຄດ', 'No barcode')}
                           </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 space-y-1">
-                        <div className="inline-flex items-center gap-1.5 rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] text-ink">
-                          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                          {v.categoryName}
-                        </div>
-                        <div className="text-[11px] text-ink-muted">
-                          {v.useProduction
-                            ? pick('Pre-Built ต้มเตรียมขาย', 'Pre-Built ຕົ້ມກຽມຂາຍ', 'Pre-Built Prep Batch')
-                            : v.isComposite
-                              ? pick('เมนูผูกสูตร BOM ตัดสด', 'ເມນູຜູກສູດ BOM ຕັດສົດ', 'Live BOM Recipe')
-                              : v.isWeightedScale
-                                ? pick('สินค้าชั่งน้ำหนักสด EAN-13', 'ສິນຄ້າຊັ່ງນ້ຳໜັກສົດ EAN-13', 'Weighted Scale EAN-13')
-                                : pick('ตัดสต็อกรายชิ้นโดยตรง', 'ຕັດສະຕັອກລາຍຊິ້ນໂດຍກົງ', 'Direct Unit Deduction')}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-right tabular-nums-google">
-                        {v.isComposite && !v.useProduction ? (
-                          <span className="text-ink-muted">{pick('ตามวัตถุดิบ', 'ຕາມວັດຖຸດິບ', 'By Ingredients')}</span>
-                        ) : (
-                          <div>
-                            <span className="text-sm font-medium text-ink">
-                              {formatMilliUnitsToQtyString(v.inStockMilli, v.unitName)}
-                            </span>
-                            {isLow && (
-                              <div className="mt-0.5 inline-flex items-center justify-end gap-1 rounded-[4px] bg-ink px-1.5 py-0.5 text-[10px] text-white ml-1.5">
-                                <AlertCircle className="h-3 w-3" /> {pick('ต่ำกว่าเกณฑ์', 'ຕ່ຳກວ່າເກນ', 'Low Stock')}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-3">
+                            {resolveBackendAssetUrl(v.imageUrl) ? (
+                              <img
+                                src={resolveBackendAssetUrl(v.imageUrl)!}
+                                alt={v.itemName}
+                                loading="lazy"
+                                className="h-11 w-11 rounded-[4px] border border-hairline object-cover shrink-0 bg-surface-1"
+                              />
+                            ) : (
+                              <div
+                                aria-hidden="true"
+                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[4px] border border-hairline bg-surface-1 text-ink-muted"
+                              >
+                                <ImagePlus className="h-4 w-4" />
                               </div>
                             )}
+                            <div className="min-w-0">
+                              <div className="font-google-display text-sm font-medium text-ink flex flex-wrap items-center gap-1.5">
+                                <span className={!v.active ? 'line-through text-ink-muted' : ''}>
+                                  {v.itemName}
+                                </span>
+                                {!v.active && (
+                                  <span className="rounded-[4px] bg-ink px-2 py-0.5 text-[10px] font-medium text-white">
+                                    {pick('พักขายชั่วคราว', 'ພັກຂາຍຊົ່ວຄາວ', 'Paused')}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-ink-muted">ID: {v.id}</div>
+                            </div>
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right text-ink-muted tabular-nums-google">
-                        {unitCost(v.averageCostMicroBaht)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-medium text-primary-hover tabular-nums-google">
-                        {v.priceSatang > 0 ? money(v.priceSatang) : '—'}
-                      </td>
-                      <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleQuickToggleVariantActive(v)}
-                          className={`rounded-[48px] border px-3 py-1.5 text-[11px] font-medium ${UI_INTERACTION.focusButton} ${
-                            v.active
-                              ? 'border-hairline bg-surface-1 text-ink-soft hover:border-ink hover:text-ink'
-                              : 'border-primary bg-primary-soft text-primary-dark hover:bg-primary-soft/80'
-                          }`}
-                        >
-                          {v.active ? pick('พักขาย', 'ພັກຂາຍ', 'Pause') : pick('เปิดขาย', 'ເປີດຂາຍ', 'Activate')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQuickBarcodeTarget(v)}
-                          className={`inline-flex items-center gap-1 rounded-[48px] border border-hairline bg-canvas px-3 py-1.5 text-[11px] font-medium text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>{pick('บาร์โค้ด', 'ບາໂຄດ', 'Label')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditProductModal(v)}
-                          className={`rounded-[48px] border border-hairline bg-canvas px-3.5 py-1.5 text-[11px] font-medium text-primary hover:border-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
-                        >
-                          {pick('แก้ไข', 'ແກ້ໄຂ', 'Edit')}
-                        </button>
-                        {(!v.isComposite || v.useProduction) && (
+                        </td>
+                        <td className="py-3 px-4 space-y-1">
+                          <div className="inline-flex items-center gap-1.5 rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] text-ink">
+                            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                            {v.categoryName}
+                          </div>
+                          <div className="text-[11px] text-ink-muted">
+                            {v.useProduction
+                              ? pick('Pre-Built ต้มเตรียมขาย', 'Pre-Built ຕົ້ມກຽມຂາຍ', 'Pre-Built Prep Batch')
+                              : v.isComposite
+                                ? pick('เมนูผูกสูตร BOM ตัดสด', 'ເມນູຜູກສູດ BOM ຕັດສົດ', 'Live BOM Recipe')
+                                : v.isWeightedScale
+                                  ? pick('สินค้าชั่งน้ำหนักสด EAN-13', 'ສິນຄ້າຊັ່ງນ້ຳໜັກສົດ EAN-13', 'Weighted Scale EAN-13')
+                                  : pick('ตัดสต็อกรายชิ้นโดยตรง', 'ຕັດສະຕັອກລາຍຊິ້ນໂດຍກົງ', 'Direct Unit Deduction')}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums-google">
+                          {v.isComposite && !v.useProduction ? (
+                            <span className="text-ink-muted">{pick('ตามวัตถุดิบ', 'ຕາມວັດຖຸດິບ', 'By Ingredients')}</span>
+                          ) : (
+                            <div>
+                              <span className="text-sm font-medium text-ink">
+                                {formatMilliUnitsToQtyString(v.inStockMilli, v.unitName)}
+                              </span>
+                              {isLow && (
+                                <div className="mt-0.5 inline-flex items-center justify-end gap-1 rounded-[4px] bg-ink px-1.5 py-0.5 text-[10px] text-white ml-1.5">
+                                  <AlertCircle className="h-3 w-3" /> {pick('ต่ำกว่าเกณฑ์', 'ຕ່ຳກວ່າເກນ', 'Low Stock')}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right text-ink-muted tabular-nums-google">
+                          {unitCost(v.averageCostMicroBaht)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-medium text-primary-hover tabular-nums-google">
+                          {v.priceSatang > 0 ? money(v.priceSatang) : '—'}
+                        </td>
+                        <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => {
-                              setAdjTarget(v);
-                              setAdjDeltaInput('-1.000');
-                            }}
-                            className={`rounded-[48px] border border-hairline bg-canvas px-3.5 py-1.5 text-[11px] font-medium text-ink-soft hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
+                            disabled={busy}
+                            onClick={() => void handleQuickToggleVariantActive(v)}
+                            className={`rounded-[48px] border px-3 py-1.5 text-[11px] font-medium ${UI_INTERACTION.focusButton} ${v.active
+                              ? 'border-hairline bg-surface-1 text-ink-soft hover:border-ink hover:text-ink'
+                              : 'border-primary bg-primary-soft text-primary-dark hover:bg-primary-soft/80'
+                              }`}
                           >
-                            {pick('ปรับสต็อก', 'ປັບສະຕັອກ', 'Adjust')}
+                            {v.active ? pick('พักขาย', 'ພັກຂາຍ', 'Pause') : pick('เปิดขาย', 'ເປີດຂາຍ', 'Activate')}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={pick(`ลบสินค้า ${v.itemName}`, `ລຶບສິນຄ້າ ${v.itemName}`, `Delete product ${v.itemName}`)}
-                          onClick={() => setConfirmDeleteVariant(v)}
-                          className={`inline-flex h-11 w-11 items-center justify-center rounded-full border border-hairline bg-canvas text-ink-muted hover:border-ink hover:bg-surface-1 hover:text-ink align-middle ${UI_INTERACTION.focusButton}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
+                          <button
+                            type="button"
+                            onClick={() => setQuickBarcodeTarget(v)}
+                            className={`inline-flex items-center gap-1 rounded-[48px] border border-hairline bg-canvas px-3 py-1.5 text-[11px] font-medium text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>{pick('บาร์โค้ด', 'ບາໂຄດ', 'Label')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditProductModal(v)}
+                            className={`rounded-[48px] border border-hairline bg-canvas px-3.5 py-1.5 text-[11px] font-medium text-primary hover:border-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
+                          >
+                            {pick('แก้ไข', 'ແກ້ໄຂ', 'Edit')}
+                          </button>
+                          {(!v.isComposite || v.useProduction) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdjTarget(v);
+                                setAdjDeltaInput('-1.000');
+                              }}
+                              className={`rounded-[48px] border border-hairline bg-canvas px-3.5 py-1.5 text-[11px] font-medium text-ink-soft hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
+                            >
+                              {pick('ปรับสต็อก', 'ປັບສະຕັອກ', 'Adjust')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={pick(`ลบสินค้า ${v.itemName}`, `ລຶບສິນຄ້າ ${v.itemName}`, `Delete product ${v.itemName}`)}
+                            onClick={() => setConfirmDeleteVariant(v)}
+                            className={`inline-flex h-11 w-11 items-center justify-center rounded-full border border-hairline bg-canvas text-ink-muted hover:border-ink hover:bg-surface-1 hover:text-ink align-middle ${UI_INTERACTION.focusButton}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1731,13 +1742,32 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                 <select
                   aria-label={pick('ประเภทการเลือกกลุ่มตัวเลือก', 'ປະເພດການເລືອກກຸ່ມຕົວເລືອກ', 'Modifier selection type')}
                   value={modGroupType}
-                  onChange={(e) => setModGroupType(e.target.value as 'SINGLE' | 'MULTIPLE')}
+                  onChange={(e) => {
+                    const nextType = e.target.value as 'SINGLE' | 'MULTIPLE';
+                    setModGroupType(nextType);
+                    setModGroupRequired(nextType === 'SINGLE');
+                  }}
                   className={`h-11 rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
                 >
                   <option value="SINGLE">{pick('เลือก 1 ข้อ', 'ເລືອກ 1 ຂໍ້', 'Single Choice')}</option>
                   <option value="MULTIPLE">{pick('เลือกหลายข้อ', 'ເລືອກຫຼາຍຂໍ້', 'Multi-Select')}</option>
                 </select>
               </div>
+              <label className="flex items-center gap-2 text-xs text-ink-soft cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={modGroupRequired}
+                  onChange={(e) => setModGroupRequired(e.target.checked)}
+                  className="h-4 w-4 rounded border-hairline accent-primary"
+                />
+                <span>
+                  {pick(
+                    'บังคับลูกค้าเลือกอย่างน้อย 1 ข้อก่อนสั่ง (Required)',
+                    'ບັງຄັບລູກຄ້າເລືອກຢ່າງໜ້ອຍ 1 ຂໍ້ກ່ອນສັ່ງ (Required)',
+                    'Require at least 1 option before ordering (Required)'
+                  )}
+                </span>
+              </label>
               <button
                 type="button"
                 disabled={busy || !modGroupName.trim()}
@@ -1922,74 +1952,74 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
               </div>
             ) : (
               bootstrap.modifierGroups.map((group) => (
-              <div
-                key={group.id}
-                className="rounded-[4px] border border-hairline bg-canvas p-5 space-y-4"
-              >
-                <div className="flex items-center justify-between border-b border-hairline pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-google-display text-[18px] font-normal text-ink">
-                      {group.name}
-                    </span>
-                    <span className="rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-primary-dark">
-                      {group.selectionType}
-                    </span>
+                <div
+                  key={group.id}
+                  className="rounded-[4px] border border-hairline bg-canvas p-5 space-y-4"
+                >
+                  <div className="flex items-center justify-between border-b border-hairline pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-google-display text-[18px] font-normal text-ink">
+                        {group.name}
+                      </span>
+                      <span className="rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-primary-dark">
+                        {group.selectionType}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmDeleteMod({ kind: 'group', id: group.id, name: group.name })
+                      }
+                      className={`rounded-[48px] border border-hairline bg-canvas px-3 py-1 text-xs font-medium text-ink-muted hover:border-ink hover:text-ink flex items-center gap-1 ${UI_INTERACTION.focusButton}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> {pick('ลบกลุ่ม', 'ລຶບກຸ່ມ', 'Delete Group')}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmDeleteMod({ kind: 'group', id: group.id, name: group.name })
-                    }
-                    className={`rounded-[48px] border border-hairline bg-canvas px-3 py-1 text-xs font-medium text-ink-muted hover:border-ink hover:text-ink flex items-center gap-1 ${UI_INTERACTION.focusButton}`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> {pick('ลบกลุ่ม', 'ລຶບກຸ່ມ', 'Delete Group')}
-                  </button>
-                </div>
 
-                {group.modifiers.length === 0 ? (
-                  <div className="rounded-[4px] border border-hairline bg-surface-1 py-5 text-center text-xs text-ink-muted">
-                    {pick('ยังไม่มีตัวเลือกย่อยในกลุ่มนี้', 'ຍັງບໍ່ມີຕົວເລືອກຍ່ອຍໃນກຸ່ມນີ້', 'No options in this group yet')}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {group.modifiers.map((mod) => (
-                      <div
-                        key={mod.id}
-                        className="rounded-[4px] border border-hairline bg-surface-1 p-3.5 flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <div className="font-medium text-ink">{mod.name}</div>
-                          <div className="text-[11px] tabular-nums-google text-primary-hover mt-0.5">
-                            {mod.priceDeltaSatang > 0
-                              ? `+${money(mod.priceDeltaSatang)}`
-                              : mod.priceDeltaSatang < 0
-                                ? `-${money(Math.abs(mod.priceDeltaSatang))}`
-                                : pick('ไม่บวกราคา', 'ບໍ່ບວກລາຄາ', 'No charge')}{' '}
-                            ·{' '}
-                            <span className="text-ink-muted">
-                              {mod.modifierMode === 'ROLE_SCALE_BPS'
-                                ? `${mod.targetComponentRole} ${mod.scaleBasisPoints / 100}%`
-                                : mod.componentVariantId
-                                  ? `${mod.quantityDeltaMilli >= 0 ? '+' : ''}${mod.quantityDeltaMilli / 1000} ${pick('หน่วย', 'ໜ່ວຍ', 'units')}`
-                                  : pick('ไม่ตัดสต็อก', 'ບໍ່ຕັດສະຕັອກ', 'No stock deduction')}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={pick(`ลบ ${mod.name}`, `ລຶບ ${mod.name}`, `Delete ${mod.name}`)}
-                          onClick={() =>
-                            setConfirmDeleteMod({ kind: 'item', id: mod.id, name: mod.name })
-                          }
-                          className={`flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink ${UI_INTERACTION.focusButton}`}
+                  {group.modifiers.length === 0 ? (
+                    <div className="rounded-[4px] border border-hairline bg-surface-1 py-5 text-center text-xs text-ink-muted">
+                      {pick('ยังไม่มีตัวเลือกย่อยในกลุ่มนี้', 'ຍັງບໍ່ມີຕົວເລືອກຍ່ອຍໃນກຸ່ມນີ້', 'No options in this group yet')}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {group.modifiers.map((mod) => (
+                        <div
+                          key={mod.id}
+                          className="rounded-[4px] border border-hairline bg-surface-1 p-3.5 flex items-center justify-between text-xs"
                         >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                          <div>
+                            <div className="font-medium text-ink">{mod.name}</div>
+                            <div className="text-[11px] tabular-nums-google text-primary-hover mt-0.5">
+                              {mod.priceDeltaSatang > 0
+                                ? `+${money(mod.priceDeltaSatang)}`
+                                : mod.priceDeltaSatang < 0
+                                  ? `-${money(Math.abs(mod.priceDeltaSatang))}`
+                                  : pick('ไม่บวกราคา', 'ບໍ່ບວກລາຄາ', 'No charge')}{' '}
+                              ·{' '}
+                              <span className="text-ink-muted">
+                                {mod.modifierMode === 'ROLE_SCALE_BPS'
+                                  ? `${mod.targetComponentRole} ${mod.scaleBasisPoints / 100}%`
+                                  : mod.componentVariantId
+                                    ? `${mod.quantityDeltaMilli >= 0 ? '+' : ''}${mod.quantityDeltaMilli / 1000} ${pick('หน่วย', 'ໜ່ວຍ', 'units')}`
+                                    : pick('ไม่ตัดสต็อก', 'ບໍ່ຕັດສະຕັອກ', 'No stock deduction')}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={pick(`ลบ ${mod.name}`, `ລຶບ ${mod.name}`, `Delete ${mod.name}`)}
+                            onClick={() =>
+                              setConfirmDeleteMod({ kind: 'item', id: mod.id, name: mod.name })
+                            }
+                            className={`flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink ${UI_INTERACTION.focusButton}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ))
             )}
           </div>
@@ -2070,75 +2100,75 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                 </div>
               ) : (
                 poLines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-[4px] border border-hairline bg-surface-1 p-2.5"
-                >
-                  <div className="sm:col-span-6">
-                    <select
-                      aria-label={pick(`สินค้าแถวที่ ${idx + 1}`, `ສິນຄ້າແຖວທີ ${idx + 1}`, `Item line ${idx + 1}`)}
-                      value={line.variantId}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPoLines((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, variantId: val } : r))
-                        );
-                      }}
-                      className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
-                    >
-                      {bootstrap.catalogDetailed
-                        .filter((v) => !v.isComposite || v.useProduction)
-                        .map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.itemName} ({v.unitName})
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                  <div className="sm:col-span-3">
-                    <input
-                      type="text"
-                      aria-label={pick(`จำนวนสินค้าแถวที่ ${idx + 1}`, `ຈຳນວນສິນຄ້າແຖວທີ ${idx + 1}`, `Quantity line ${idx + 1}`)}
-                      value={line.qtyInput}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPoLines((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, qtyInput: val } : r))
-                        );
-                      }}
-                      placeholder={pick('จำนวน', 'ຈຳນວນ', 'Qty')}
-                      className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-right text-xs text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <input
-                      type="text"
-                      aria-label={pick(`ต้นทุนต่อหน่วยแถวที่ ${idx + 1}`, `ຕົ້ນທຶນຕໍ່ໜ່ວຍແຖວທີ ${idx + 1}`, `Unit cost line ${idx + 1}`)}
-                      value={line.unitCostBahtInput}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPoLines((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, unitCostBahtInput: val } : r))
-                        );
-                      }}
-                      placeholder={pick('ทุน/หน่วย', 'ທຶນ/ໜ່ວຍ', 'Unit Cost')}
-                      className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-right text-xs text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                    />
-                  </div>
-                  <div className="sm:col-span-1 text-right sm:text-center">
-                    {poLines.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label={pick(`ลบแถวสินค้าที่ ${idx + 1}`, `ລຶບແຖວສິນຄ້າທີ ${idx + 1}`, `Remove line ${idx + 1}`)}
-                        onClick={() => setPoLines((prev) => prev.filter((_, i) => i !== idx))}
-                        className={`inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink ${UI_INTERACTION.focusButton}`}
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-[4px] border border-hairline bg-surface-1 p-2.5"
+                  >
+                    <div className="sm:col-span-6">
+                      <select
+                        aria-label={pick(`สินค้าแถวที่ ${idx + 1}`, `ສິນຄ້າແຖວທີ ${idx + 1}`, `Item line ${idx + 1}`)}
+                        value={line.variantId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPoLines((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, variantId: val } : r))
+                          );
+                        }}
+                        className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                       >
-                        <X className="h-4 w-4" />
-                      </button>
-                    )}
+                        {bootstrap.catalogDetailed
+                          .filter((v) => !v.isComposite || v.useProduction)
+                          .map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.itemName} ({v.unitName})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <input
+                        type="text"
+                        aria-label={pick(`จำนวนสินค้าแถวที่ ${idx + 1}`, `ຈຳນວນສິນຄ້າແຖວທີ ${idx + 1}`, `Quantity line ${idx + 1}`)}
+                        value={line.qtyInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPoLines((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, qtyInput: val } : r))
+                          );
+                        }}
+                        placeholder={pick('จำนวน', 'ຈຳນວນ', 'Qty')}
+                        className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-right text-xs text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <input
+                        type="text"
+                        aria-label={pick(`ต้นทุนต่อหน่วยแถวที่ ${idx + 1}`, `ຕົ້ນທຶນຕໍ່ໜ່ວຍແຖວທີ ${idx + 1}`, `Unit cost line ${idx + 1}`)}
+                        value={line.unitCostBahtInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPoLines((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, unitCostBahtInput: val } : r))
+                          );
+                        }}
+                        placeholder={pick('ทุน/หน่วย', 'ທຶນ/ໜ່ວຍ', 'Unit Cost')}
+                        className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-right text-xs text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                      />
+                    </div>
+                    <div className="sm:col-span-1 text-right sm:text-center">
+                      {poLines.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={pick(`ลบแถวสินค้าที่ ${idx + 1}`, `ລຶບແຖວສິນຄ້າທີ ${idx + 1}`, `Remove line ${idx + 1}`)}
+                          onClick={() => setPoLines((prev) => prev.filter((_, i) => i !== idx))}
+                          className={`inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink ${UI_INTERACTION.focusButton}`}
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                ))
               )}
             </div>
 
@@ -2576,20 +2606,20 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
             )}
 
             <div className="space-y-3 text-xs">
-            <div>
-              <label htmlFor={`${uid}-tr-dest`} className="block text-ink-muted mb-1">
-                {pick(`โอนจากสาขาปัจจุบัน (${outletId}) ไปยัง`, `ໂອນຈາກສາຂາປັດຈຸບັນ (${outletId}) ໄປຍັງ`, `Transfer from ${outletId} to`)}
-              </label>
-              <select
-                id={`${uid}-tr-dest`}
-                value={trDestOutletId}
-                onChange={(e) => setTrDestOutletId(e.target.value)}
-                className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink ${UI_INTERACTION.focusSelect}`}
-              >
-                <option value="">{pick('-- เลือกสาขาปลายทาง --', '-- ເລືອກສາຂາປາຍທາງ --', '-- Select Destination Branch --')}</option>
-                {bootstrap.outlets
-                  .filter((o) => o.id !== outletId)
-                  .map((o) => (
+              <div>
+                <label htmlFor={`${uid}-tr-dest`} className="block text-ink-muted mb-1">
+                  {pick(`โอนจากสาขาปัจจุบัน (${outletId}) ไปยัง`, `ໂອນຈາກສາຂາປັດຈຸບັນ (${outletId}) ໄປຍັງ`, `Transfer from ${outletId} to`)}
+                </label>
+                <select
+                  id={`${uid}-tr-dest`}
+                  value={trDestOutletId}
+                  onChange={(e) => setTrDestOutletId(e.target.value)}
+                  className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink ${UI_INTERACTION.focusSelect}`}
+                >
+                  <option value="">{pick('-- เลือกสาขาปลายทาง --', '-- ເລືອກສາຂາປາຍທາງ --', '-- Select Destination Branch --')}</option>
+                  {bootstrap.outlets
+                    .filter((o) => o.id !== outletId)
+                    .map((o) => (
                       <option key={o.id} value={o.id}>
                         {o.code} — {o.name}
                       </option>
@@ -2715,36 +2745,35 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                 </p>
               </div>
             </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span
-                  className={`rounded-[48px] border px-3 py-1 text-[11px] font-medium ${
-                    bootstrap.ledgerInvariant.valid
-                      ? 'border-primary bg-primary-soft text-primary-dark'
-                      : 'border-ink bg-ink text-white'
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className={`rounded-[48px] border px-3 py-1 text-[11px] font-medium ${bootstrap.ledgerInvariant.valid
+                  ? 'border-primary bg-primary-soft text-primary-dark'
+                  : 'border-ink bg-ink text-white'
                   }`}
-                >
-                  {bootstrap.ledgerInvariant.valid
-                    ? pick('Ledger Conservation: 100% ตรงกัน', 'Ledger Conservation: 100% ຕົງກັນ', 'Ledger Conservation: 100% Exact')
-                    : pick(
-                        `พบส่วนต่าง ${bootstrap.ledgerInvariant.mismatches.length} รายการ`,
-                        `ພົບສ່ວນຕ່າງ ${bootstrap.ledgerInvariant.mismatches.length} ລາຍການ`,
-                        `${bootstrap.ledgerInvariant.mismatches.length} ledger mismatch(es)`
-                      )}
-                </span>
-                <select
-                  aria-label={pick('กรองสมุดบัญชีตามสินค้าหรือวัตถุดิบ', 'ກັ່ນຕອງປຶ້ມບັນຊີຕາມສິນຄ້າ', 'Filter ledger by item')}
-                  value={ledgerVariantFilter}
-                  onChange={(e) => setLedgerVariantFilter(e.target.value)}
-                  className={`h-10 max-w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
-                >
-                  <option value="">{pick('-- แสดงทุกรายการสินค้า --', '-- ສະແດງທຸກລາຍການ --', '-- All Inventory Items --')}</option>
-                  {bootstrap.catalogDetailed.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.sku} — {v.itemName}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              >
+                {bootstrap.ledgerInvariant.valid
+                  ? pick('Ledger Conservation: 100% ตรงกัน', 'Ledger Conservation: 100% ຕົງກັນ', 'Ledger Conservation: 100% Exact')
+                  : pick(
+                    `พบส่วนต่าง ${bootstrap.ledgerInvariant.mismatches.length} รายการ`,
+                    `ພົບສ່ວນຕ່າງ ${bootstrap.ledgerInvariant.mismatches.length} ລາຍການ`,
+                    `${bootstrap.ledgerInvariant.mismatches.length} ledger mismatch(es)`
+                  )}
+              </span>
+              <select
+                aria-label={pick('กรองสมุดบัญชีตามสินค้าหรือวัตถุดิบ', 'ກັ່ນຕອງປຶ້ມບັນຊີຕາມສິນຄ້າ', 'Filter ledger by item')}
+                value={ledgerVariantFilter}
+                onChange={(e) => setLedgerVariantFilter(e.target.value)}
+                className={`h-10 max-w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+              >
+                <option value="">{pick('-- แสดงทุกรายการสินค้า --', '-- ສະແດງທຸກລາຍການ --', '-- All Inventory Items --')}</option>
+                {bootstrap.catalogDetailed.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.sku} — {v.itemName}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="overflow-x-auto max-h-[500px]">
@@ -2777,40 +2806,38 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                           {row.referenceType} · {row.referenceId} · {pick('โดย', 'ໂດຍ', 'by')} {row.performedByName}
                         </div>
                       </td>
-                    <td className="py-2.5 px-4">
-                      <span
-                        className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${
-                          row.quantityChangeMilli >= 0
+                      <td className="py-2.5 px-4">
+                        <span
+                          className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${row.quantityChangeMilli >= 0
                             ? 'border-primary bg-primary-soft text-primary-dark'
                             : 'border-hairline bg-surface-1 text-ink-soft'
-                        }`}
+                            }`}
+                        >
+                          {row.transactionType}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium text-ink">{row.itemName}</div>
+                        <div className="text-[11px] text-ink-muted tabular-nums-google">{row.sku}</div>
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-medium tabular-nums-google ${row.quantityChangeMilli >= 0 ? 'text-primary-hover' : 'text-ink'
+                          }`}
                       >
-                        {row.transactionType}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <div className="font-medium text-ink">{row.itemName}</div>
-                      <div className="text-[11px] text-ink-muted tabular-nums-google">{row.sku}</div>
-                    </td>
-                    <td
-                      className={`py-2.5 px-4 text-right font-medium tabular-nums-google ${
-                        row.quantityChangeMilli >= 0 ? 'text-primary-hover' : 'text-ink'
-                      }`}
-                    >
-                      {row.quantityChangeMilli >= 0 ? '+' : ''}
-                      {formatMilliUnitsToQtyString(row.quantityChangeMilli, row.unitName)}
-                    </td>
-                    <td className="py-2.5 px-4 text-right text-ink-muted tabular-nums-google">
-                      {formatMilliUnitsToQtyString(row.stockBeforeMilli)} →{' '}
-                      <strong className="font-medium text-ink">
-                        {formatMilliUnitsToQtyString(row.stockAfterMilli)}
-                      </strong>
-                    </td>
-                    <td className="py-2.5 px-4 text-right text-ink-muted tabular-nums-google">
-                      {unitCost(row.unitCostMicroBaht)}
-                    </td>
-                  </tr>
-                ))
+                        {row.quantityChangeMilli >= 0 ? '+' : ''}
+                        {formatMilliUnitsToQtyString(row.quantityChangeMilli, row.unitName)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-ink-muted tabular-nums-google">
+                        {formatMilliUnitsToQtyString(row.stockBeforeMilli)} →{' '}
+                        <strong className="font-medium text-ink">
+                          {formatMilliUnitsToQtyString(row.stockAfterMilli)}
+                        </strong>
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-ink-muted tabular-nums-google">
+                        {unitCost(row.unitCostMicroBaht)}
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
@@ -3166,6 +3193,96 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
               </label>
             )}
           </div>
+
+          {bootstrap.modifierGroups.length > 0 && (
+            <div className="sm:col-span-2 rounded-[4px] border border-hairline bg-surface-1 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink">
+                  {pick(
+                    'กลุ่มตัวเลือกเสริมประจำเมนูนี้ (Modifiers)',
+                    'ກຸ່ມຕົວເລືອກເສີມປະຈຳເມນູນີ້ (Modifiers)',
+                    'Item-Specific Modifier Groups'
+                  )}
+                </span>
+                <div className="inline-flex rounded-[48px] border border-hairline bg-canvas p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setProdModBindingMode('AUTO')}
+                    className={`rounded-[48px] px-3 py-1 font-medium transition-colors ${UI_INTERACTION.focusButton} ${prodModBindingMode === 'AUTO'
+                      ? 'bg-primary text-white'
+                      : 'text-ink-muted hover:text-ink'
+                      }`}
+                  >
+                    {pick('ค่าอัตโนมัติตามหมวด/สูตร', 'ຄ່າອັດຕະໂນມັດຕາມໝວດ/ສູດ', 'Auto by Recipe/Station')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProdModBindingMode('CUSTOM')}
+                    className={`rounded-[48px] px-3 py-1 font-medium transition-colors ${UI_INTERACTION.focusButton} ${prodModBindingMode === 'CUSTOM'
+                      ? 'bg-primary text-white'
+                      : 'text-ink-muted hover:text-ink'
+                      }`}
+                  >
+                    {pick('เลือกผูกเฉพาะเมนูนี้', 'ເລືອກຜູກສະເພາະເມນູນີ້', 'Custom Selection')}
+                  </button>
+                </div>
+              </div>
+              {prodModBindingMode === 'AUTO' ? (
+                <p className="text-[11px] text-ink-muted">
+                  {pick(
+                    'ใช้กฎเดิมอัตโนมัติ (แสดงทุกกลุ่มตัวเลือกเฉพาะเมนูที่ผูกสูตร BOM หรืออยู่สถานีบาร์/ครัว)',
+                    'ໃຊ້ກົດເດີມອັດຕະໂນມັດ (ສະແດງທຸກກຸ່ມຕົວເລືອກສະເພາະເມນູທີ່ຜູກສູດ BOM ຫຼື ສະຖານີບາ/ຄົວ)',
+                    'Uses legacy rule (shows store modifier groups on BOM composite items and Bar/Kitchen dishes).'
+                  )}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {bootstrap.modifierGroups.map((grp) => {
+                      const checked = prodModifierGroupIds.includes(grp.id);
+                      return (
+                        <label
+                          key={grp.id}
+                          className={`flex items-center justify-between gap-2 rounded-[4px] border p-2.5 text-xs cursor-pointer transition-colors ${checked
+                            ? 'border-primary bg-primary-soft text-ink font-medium'
+                            : 'border-hairline bg-canvas text-ink-soft hover:border-primary'
+                            }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setProdModifierGroupIds((prev) =>
+                                    prev.includes(grp.id) ? prev : [...prev, grp.id]
+                                  );
+                                } else {
+                                  setProdModifierGroupIds((prev) =>
+                                    prev.filter((id) => id !== grp.id)
+                                  );
+                                }
+                              }}
+                              className="accent-primary"
+                            />
+                            <span>{grp.name}</span>
+                          </span>
+                          <span className="text-[10px] text-ink-muted">{grp.selectionType}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-ink-muted">
+                    {pick(
+                      'หากไม่ติ๊กเลือกกลุ่มใดเลย ระบบจะซ่อนตัวเลือกเสริมสำหรับเมนูนี้ (กดสั่งได้ทันทีใน 1 คลิก)',
+                      'ຫາກບໍ່ຕິກເລືອກກຸ່ມໃດເລີຍ ລະບົບຈະຊ່ອນຕົວເລືອກເສີມສຳລັບເມນູນີ້ (ສັ່ງໄດ້ທັນທີໃນ 1 ຄລິກ)',
+                      'Leave all unchecked to hide all modifiers for this menu item (enables 1-tap quick-add).'
+                    )}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="border-t border-hairline bg-surface-1 px-6 py-4 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -3311,7 +3428,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         variant={
           quickBarcodeTarget
             ? bootstrap.catalogDetailed.find((v) => v.id === quickBarcodeTarget.id) ??
-              quickBarcodeTarget
+            quickBarcodeTarget
             : null
         }
         bootstrap={bootstrap}
@@ -3382,15 +3499,15 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
               onToast(
                 res.mode === 'HARD_DELETED'
                   ? pick(
-                      `ลบสินค้า "${confirmDeleteVariant.itemName}" ออกจากฐานข้อมูลเรียบร้อยแล้ว`,
-                      `ລຶບສິນຄ້າ "${confirmDeleteVariant.itemName}" ອອກຈາກຖານຂໍ້ມູນຮຽບຮ້ອຍແລ້ວ`,
-                      `Deleted "${confirmDeleteVariant.itemName}" from catalog`
-                    )
+                    `ลบสินค้า "${confirmDeleteVariant.itemName}" ออกจากฐานข้อมูลเรียบร้อยแล้ว`,
+                    `ລຶບສິນຄ້າ "${confirmDeleteVariant.itemName}" ອອກຈາກຖານຂໍ້ມູນຮຽບຮ້ອຍແລ້ວ`,
+                    `Deleted "${confirmDeleteVariant.itemName}" from catalog`
+                  )
                   : pick(
-                      `ลบสินค้า "${confirmDeleteVariant.itemName}" ออกจากคลังและปลดล็อกบาร์โค้ดแล้ว (คงประวัติบัญชีเดิมไว้ 100%)`,
-                      `ລຶບສິນຄ້າ "${confirmDeleteVariant.itemName}" ອອກຈາກສາງ ແລະ ປົດລັອກບາໂຄດແລ້ວ (ຮັກສາປະຫວັດບັນຊີເດີມໄວ້ 100%)`,
-                      `Archived "${confirmDeleteVariant.itemName}" and freed barcode (historical ledger preserved)`
-                    ),
+                    `ลบสินค้า "${confirmDeleteVariant.itemName}" ออกจากคลังและปลดล็อกบาร์โค้ดแล้ว (คงประวัติบัญชีเดิมไว้ 100%)`,
+                    `ລຶບສິນຄ້າ "${confirmDeleteVariant.itemName}" ອອກຈາກສາງ ແລະ ປົດລັອກບາໂຄດແລ້ວ (ຮັກສາປະຫວັດບັນຊີເດີມໄວ້ 100%)`,
+                    `Archived "${confirmDeleteVariant.itemName}" and freed barcode (historical ledger preserved)`
+                  ),
                 'warn'
               );
             })
@@ -3449,28 +3566,28 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         title={
           confirmDeleteMod?.kind === 'group'
             ? pick(
-                `ยืนยันลบกลุ่มตัวเลือก "${confirmDeleteMod.name}"?`,
-                `ຢືນຢັນລຶບກຸ່ມຕົວເລືອກ "${confirmDeleteMod.name}"?`,
-                `Delete modifier group "${confirmDeleteMod.name}"?`
-              )
+              `ยืนยันลบกลุ่มตัวเลือก "${confirmDeleteMod.name}"?`,
+              `ຢືນຢັນລຶບກຸ່ມຕົວເລືອກ "${confirmDeleteMod.name}"?`,
+              `Delete modifier group "${confirmDeleteMod.name}"?`
+            )
             : pick(
-                `ยืนยันลบตัวเลือก "${confirmDeleteMod?.name ?? ''}"?`,
-                `ຢືນຢັນລຶບຕົວເລືອກ "${confirmDeleteMod?.name ?? ''}"?`,
-                `Delete modifier option "${confirmDeleteMod?.name ?? ''}"?`
-              )
+              `ยืนยันลบตัวเลือก "${confirmDeleteMod?.name ?? ''}"?`,
+              `ຢືນຢັນລຶບຕົວເລືອກ "${confirmDeleteMod?.name ?? ''}"?`,
+              `Delete modifier option "${confirmDeleteMod?.name ?? ''}"?`
+            )
         }
         description={
           confirmDeleteMod?.kind === 'group'
             ? pick(
-                'ตัวเลือกย่อยทั้งหมดภายในกลุ่มนี้จะถูกลบออกจากหน้าจอขาย POS ด้วย',
-                'ຕົວເລືອກຍ່ອຍທັງໝົດພາຍໃນກຸ່ມນີ້ຈະຖືກລຶບອອກຈາກໜ້າຈໍຂາຍ POS ນຳ',
-                'All options inside this group will also be removed from the POS register'
-              )
+              'ตัวเลือกย่อยทั้งหมดภายในกลุ่มนี้จะถูกลบออกจากหน้าจอขาย POS ด้วย',
+              'ຕົວເລືອກຍ່ອຍທັງໝົດພາຍໃນກຸ່ມນີ້ຈະຖືກລຶບອອກຈາກໜ້າຈໍຂາຍ POS ນຳ',
+              'All options inside this group will also be removed from the POS register'
+            )
             : pick(
-                'ตัวเลือกนี้จะไม่สามารถเลือกใช้จากหน้าจอขาย POS ได้อีกต่อไป',
-                'ຕົວເລືອກນີ້ຈະບໍ່ສາມາດເລືອກໃຊ້ຈາກໜ້າຈໍຂາຍ POS ໄດ້ອີກຕໍ່ໄປ',
-                'This option will no longer be selectable at checkout'
-              )
+              'ตัวเลือกนี้จะไม่สามารถเลือกใช้จากหน้าจอขาย POS ได้อีกต่อไป',
+              'ຕົວເລືອກນີ້ຈະບໍ່ສາມາດເລືອກໃຊ້ຈາກໜ້າຈໍຂາຍ POS ໄດ້ອີກຕໍ່ໄປ',
+              'This option will no longer be selectable at checkout'
+            )
         }
         confirmLabel={pick('ยืนยันการลบ', 'ຢືນຢັນການລຶບ', 'Confirm Delete')}
         tone="danger"
@@ -3491,15 +3608,15 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
               onToast(
                 confirmDeleteMod.kind === 'group'
                   ? pick(
-                      `ลบกลุ่มตัวเลือก "${confirmDeleteMod.name}" แล้ว`,
-                      `ລຶບກຸ່ມຕົວເລືອກ "${confirmDeleteMod.name}" ແລ້ວ`,
-                      `Deleted modifier group "${confirmDeleteMod.name}"`
-                    )
+                    `ลบกลุ่มตัวเลือก "${confirmDeleteMod.name}" แล้ว`,
+                    `ລຶບກຸ່ມຕົວເລືອກ "${confirmDeleteMod.name}" ແລ້ວ`,
+                    `Deleted modifier group "${confirmDeleteMod.name}"`
+                  )
                   : pick(
-                      `ลบตัวเลือก "${confirmDeleteMod.name}" แล้ว`,
-                      `ລຶບຕົວເລືອກ "${confirmDeleteMod.name}" ແລ້ວ`,
-                      `Deleted modifier option "${confirmDeleteMod.name}"`
-                    ),
+                    `ลบตัวเลือก "${confirmDeleteMod.name}" แล้ว`,
+                    `ລຶບຕົວເລືອກ "${confirmDeleteMod.name}" ແລ້ວ`,
+                    `Deleted modifier option "${confirmDeleteMod.name}"`
+                  ),
                 'warn'
               );
             })

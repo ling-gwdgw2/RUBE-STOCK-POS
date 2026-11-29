@@ -642,6 +642,15 @@ export class LocalIpcBridge {
     return this.engine.getGuestOrderStatusById(outletId, guestOrderId, trackingToken);
   }
 
+  public getGuestTableBillSummary(
+    outletId: string,
+    tableLabel: string,
+    rawToken: string
+  ) {
+    this.totalReadsRouted++;
+    return this.engine.getGuestTableBillSummary(outletId, tableLabel, rawToken);
+  }
+
   public computeGuestMenuAvailabilityMap(outletId = 'OUTLET-HQ') {
     this.totalReadsRouted++;
     return this.engine.computeGuestMenuAvailabilityMap(outletId);

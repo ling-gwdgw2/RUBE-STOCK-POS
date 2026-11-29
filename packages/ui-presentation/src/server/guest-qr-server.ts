@@ -432,6 +432,7 @@ export class GuestQrOrderingServer {
           isAvailable: availMap[v.id] ?? (v.isComposite || v.inStockMilli >= 1_000),
           isComposite: v.isComposite,
           kitchenStation: v.kitchenStation,
+          ...(v.modifierGroupIds !== undefined ? { modifierGroupIds: v.modifierGroupIds } : {}),
         };
       });
 
@@ -461,6 +462,11 @@ export class GuestQrOrderingServer {
       }
     }
 
+    const tableBillSummary =
+      signedTableValid && lockedTableLabel
+        ? this.deps.ipc.getGuestTableBillSummary(outletId, lockedTableLabel, tokenParam)
+        : null;
+
     return {
       storeName: store.storeName,
       storeAddress: store.storeAddress ?? fiscal.storeAddress,
@@ -484,6 +490,7 @@ export class GuestQrOrderingServer {
       categories: visibleCategories,
       items: visibleItems,
       modifierGroups: sanitizedModGroups,
+      tableBillSummary,
     };
   }
 
@@ -541,6 +548,9 @@ export class GuestQrOrderingServer {
         const outletId = this.resolveEffectiveOutletId(url.searchParams.get('o'));
         const store = this.deps.ipc.getStoreIdentitySettings(outletId);
         const fiscal = this.deps.ipc.getFiscalConfig();
+        const reqLang = url.searchParams.get('lang');
+        const initialLocale =
+          reqLang === 'th' || reqLang === 'lo' || reqLang === 'en' ? reqLang : fiscal.uiLocale;
         const initialTableLabel = (url.searchParams.get('t') ?? '').trim().slice(0, 24);
         const initialSignedToken = (url.searchParams.get('s') ?? '').trim().slice(0, 80);
         const isCaptiveMode = url.searchParams.get('captive') === '1';
@@ -556,7 +566,7 @@ export class GuestQrOrderingServer {
           initialSignedToken,
           isCaptiveMode,
           entryChannel,
-          defaultLocale: fiscal.uiLocale,
+          defaultLocale: initialLocale,
         });
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -777,6 +787,38 @@ export class GuestQrOrderingServer {
           return;
         }
         this.sendJson(res, 200, { order });
+        return;
+      }
+
+      // 9.5 Signed-Table Cross-Device Bill Summary (Zero-Trust: requires valid active table token)
+      if (method === 'GET' && pathname === '/api/guest/table-orders') {
+        const guestLocale = resolveRequestLocale(
+          req,
+          this.deps.ipc.getFiscalConfig().uiLocale,
+          url.searchParams.get('lang')
+        );
+        const clientIp = req.socket.remoteAddress ?? 'unknown';
+        if (!this.checkBucketLimit(this.readRateBuckets, clientIp, 120)) {
+          this.sendJson(res, 429, { error: 'HTTP 429 Too Many Requests' });
+          return;
+        }
+        const outletId = this.resolveEffectiveOutletId(url.searchParams.get('o'));
+        const tableParam = (url.searchParams.get('t') ?? '').trim().slice(0, 24);
+        const tokenParam = (url.searchParams.get('s') ?? '').trim().slice(0, 80);
+        const tableBillSummary =
+          tableParam && tokenParam
+            ? this.deps.ipc.getGuestTableBillSummary(outletId, tableParam, tokenParam)
+            : null;
+        if (!tableBillSummary) {
+          this.sendJson(res, 403, {
+            error: localizeServerMessage(
+              'HTTP 403 QR โต๊ะนี้หมดอายุหรือถูกปิดบิลแล้ว กรุณาขอใบ QR ใหม่จากพนักงาน',
+              guestLocale
+            ),
+          });
+          return;
+        }
+        this.sendJson(res, 200, { tableBillSummary });
         return;
       }
 

@@ -165,6 +165,46 @@ export interface GuestMenuItemDto {
   isAvailable: boolean;
   isComposite: boolean;
   kitchenStation: string;
+  modifierGroupIds?: string[] | undefined;
+}
+
+export interface GuestTableBillLineDto {
+  variantId: string;
+  itemName: string;
+  unitName: string;
+  quantityMilli: MilliUnit;
+  lineTotalSatang: Satang;
+  modifierNames: string[];
+  note: string;
+  source: 'GUEST_QR' | 'POS_STAFF';
+}
+
+export interface GuestTableBillOrderDto {
+  id: string;
+  orderCode: string;
+  tableLabel: string;
+  customerName: string;
+  customerNote: string;
+  entryChannel: GuestEntryChannel;
+  status: QrGuestOrderStatus;
+  rejectionReason: string | null;
+  estimatedTotalSatang: Satang;
+  createdAtIso: string;
+  updatedAtIso: string;
+  lines: GuestOrderLineSnapshotDto[];
+}
+
+export interface GuestTableBillSummaryDto {
+  outletId: string;
+  tableLabel: string;
+  heldBillId: string | null;
+  confirmedHeldTotalSatang: Satang;
+  pendingConfirmTotalSatang: Satang;
+  combinedEstimatedTotalSatang: Satang;
+  activeOrdersCount: number;
+  heldBillLines: GuestTableBillLineDto[];
+  orders: GuestTableBillOrderDto[];
+  updatedAtIso: string;
 }
 
 export interface GuestMenuPayloadDto {
@@ -190,6 +230,7 @@ export interface GuestMenuPayloadDto {
   categories: GuestMenuCategoryDto[];
   items: GuestMenuItemDto[];
   modifierGroups: GuestMenuModifierGroupDto[];
+  tableBillSummary?: GuestTableBillSummaryDto | null | undefined;
 }
 
 export interface GuestOrderLineInputDto {

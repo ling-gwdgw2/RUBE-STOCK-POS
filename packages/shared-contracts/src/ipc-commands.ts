@@ -43,6 +43,7 @@ export interface ItemVariantDto {
   isComposite: boolean;
   useProduction: boolean;
   isWeightedScale: boolean;
+  modifierGroupIds?: string[] | undefined;
 }
 
 export interface BomEdgeDto {
@@ -301,8 +302,8 @@ export function calculateOrderLineDeductions(
 
         const cumulativeQtyMilli = roundDivBigInt(
           parentMultiplierMilli *
-            scaledRecipeQtyMilli *
-            (SCALE_BASIS_POINTS + BigInt(edge.wastageBasisPoints)),
+          scaledRecipeQtyMilli *
+          (SCALE_BASIS_POINTS + BigInt(edge.wastageBasisPoints)),
           SCALE_MILLI * SCALE_BASIS_POINTS
         );
 
