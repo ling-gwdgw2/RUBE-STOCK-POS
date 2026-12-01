@@ -256,7 +256,7 @@ export const DEFAULT_CLOUD_ALERT_TOGGLES: CloudAlertTogglesDto = {
 export const DEFAULT_CLOUD_COMPANION_CONFIG: CloudCompanionConfigDto = {
   enabled: false,
   apiBaseUrl: 'https://asia-southeast1-rube-pos-app.cloudfunctions.net',
-  webPortalBaseUrl: 'https://rube-pos-app.web.app',
+  webPortalBaseUrl: 'https://rube-pos-app.firebaseapp.com',
   linkedStoreId: '',
   linkedTerminalId: '',
   linkedOwnerLabel: '',
@@ -264,7 +264,7 @@ export const DEFAULT_CLOUD_COMPANION_CONFIG: CloudCompanionConfigDto = {
   syncIntervalSeconds: 30,
   alertToggles: { ...DEFAULT_CLOUD_ALERT_TOGGLES },
   autoUpdateEnabled: false,
-  releaseFeedUrl: 'https://rube-pos-app.web.app/releases/latest.json',
+  releaseFeedUrl: 'https://rube-pos-app.firebaseapp.com/releases/latest.json',
   allowedDownloadHosts: [...DEFAULT_ALLOWED_DOWNLOAD_HOSTS],
   lastCheckedUpdateAtIso: null,
   lastDeliveredAtIso: null,
