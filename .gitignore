@@ -29,6 +29,9 @@ ui-debug.log
 firestore-debug.log
 firebase/functions/lib/
 firebase/functions/node_modules/
+apps/web-portal/dist/
+apps/web-portal/node_modules/
+apps/web-portal/.env.local
 
 # OS & Editor
 .DS_Store

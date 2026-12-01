@@ -1,0 +1,75 @@
+@import "tailwindcss";
+@import "@fontsource/noto-sans-lao/400.css";
+@import "@fontsource/noto-sans-lao/500.css";
+@import "@fontsource/noto-sans-lao/600.css";
+@import "@fontsource/noto-sans-lao/700.css";
+@import "@fontsource/noto-sans-thai/400.css";
+@import "@fontsource/noto-sans-thai/500.css";
+@import "@fontsource/noto-sans-thai/600.css";
+@import "@fontsource/noto-sans-thai/700.css";
+
+@theme {
+  --color-primary: #1a73e8;
+  --color-primary-hover: #1967d2;
+  --color-primary-dark: #174ea6;
+  --color-primary-soft: #e8f0fe;
+  --color-danger: #d93025;
+  --color-danger-soft: #fce8e6;
+  --color-success: #188038;
+  --color-success-soft: #e6f4ea;
+  --color-ink: #202124;
+  --color-ink-soft: #3c4043;
+  --color-ink-muted: #5f6368;
+  --color-hairline: #dadce0;
+  --color-surface-1: #f8f9fa;
+  --color-surface-2: #f1f3f4;
+  --color-canvas: #ffffff;
+  --color-hero: #000000;
+}
+
+@layer base {
+  :root {
+    --font-google-sans: "Noto Sans Lao", "Noto Sans Thai", "Google Sans", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    --font-google-text: "Noto Sans Lao", "Noto Sans Thai", "Google Sans Text", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    font-family: var(--font-google-text);
+    color-scheme: light;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-google-display {
+  font-family: var(--font-google-sans);
+}
+
+.font-google-body {
+  font-family: var(--font-google-text);
+}
+
+.tabular-nums-google {
+  font-family: var(--font-google-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <dialog> scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: rgba(32, 33, 36, 0.48);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

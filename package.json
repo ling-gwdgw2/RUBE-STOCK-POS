@@ -41,7 +41,10 @@
     "firebase:build": "npm --prefix firebase/functions run build",
     "firebase:emulators": "npx -y firebase-tools@latest emulators:start --only auth,firestore,functions,hosting",
     "test:firebase:unit": "npm --prefix firebase/functions run build && npm --prefix firebase/functions run test:unit",
-    "test:firebase:emulator": "npm --prefix firebase/functions run build && npx -y firebase-tools@latest emulators:exec --only firestore \"npm --prefix firebase/functions run test:emulator\""
+    "test:firebase:emulator": "npm --prefix firebase/functions run build && npx -y firebase-tools@latest emulators:exec --only firestore \"npm --prefix firebase/functions run test:emulator\"",
+    "portal:dev": "npm --prefix apps/web-portal run dev",
+    "portal:build": "npm --prefix apps/web-portal run build",
+    "portal:typecheck": "npm --prefix apps/web-portal run typecheck"
   },
   "devDependencies": {
     "@fontsource/archivo-black": "^5.3.0",

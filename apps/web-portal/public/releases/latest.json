@@ -1,0 +1,16 @@
+{
+  "product": "RUBE-STOCK-POS",
+  "version": "3.1.1",
+  "downloadUrl": "/releases/RubeStockPOS_3.1.1_x64_Setup.exe",
+  "sha256Hex": "pending-offline-release-sign-run-npm-run-release-sign",
+  "sizeBytes": 48056320,
+  "minSchemaVersion": 1,
+  "releaseNotes": {
+    "lo": "ແຖບເມນູແນວຕັ້ງແບບຫຍໍ້ຂະຫຍາຍ, ໜ້າຕັ້ງຄ່າແບບ Google Settings ພ້ອມຄົ້ນຫາ 3 ພາສາ, Brand Studio ສຳລັບເມນູ QR ລູກຄ້າ, ລະບົບເຊື່ອມຕໍ່ມືຖື Owner Companion PWA & FCM (Opt-In) ແລະ Auto-Update ຢືນຢັນລາຍເຊັນ Ed25519",
+    "th": "แถบเมนูแนวตั้งพับเก็บได้, หน้าตั้งค่าสไตล์ Google Settings พร้อมค้นหา 3 ภาษา, Brand Studio ปรับแต่งธีมเมนู QR ลูกค้า, เชื่อมต่อมือถือ Owner Companion PWA & FCM (Opt-In) และ Auto-Update ตรวจสอบลายเซ็น Ed25519",
+    "en": "Collapsible left vertical sidebar, Google Settings redesign with trilingual search, Guest QR Brand Studio, Opt-In Owner Companion PWA & FCM alerts, and offline Ed25519 verified Auto-Update."
+  },
+  "publishedAtIso": "2026-12-01T00:00:00.000Z",
+  "keyId": "rube-ed25519-release",
+  "ed25519SignatureBase64": ""
+}
