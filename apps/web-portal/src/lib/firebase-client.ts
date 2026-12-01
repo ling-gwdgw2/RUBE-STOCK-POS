@@ -142,7 +142,7 @@ export const CLOUD_API_BASE_URL = (() => {
   const custom = typeof env.VITE_CLOUD_API_BASE_URL === 'string' ? env.VITE_CLOUD_API_BASE_URL.trim() : '';
   if (custom) return custom.replace(/\/+$/, '');
   if (IS_EMULATOR_MODE) {
-    return 'http://127.0.0.1:5001/rube-stock-pos/asia-southeast1';
+    return 'http://127.0.0.1:5001/rube-pos-app/asia-southeast1';
   }
   return '/api/cloud';
 })();

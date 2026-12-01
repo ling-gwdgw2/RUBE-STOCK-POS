@@ -1,5 +1,21 @@
 {
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "RUBE-STOCK-POS",
+        "supportEmail": "djalingaling@gmail.com",
+        "authorizedRedirectUris": [
+          "https://rube-pos-app.firebaseapp.com/__/auth/handler",
+          "https://rube-pos-app.web.app/__/auth/handler",
+          "http://localhost:5000"
+        ]
+      }
+    }
+  },
   "firestore": {
+    "database": "(default)",
+    "location": "asia-southeast1",
     "rules": "firebase/firestore.rules",
     "indexes": "firebase/firestore.indexes.json"
   },
@@ -87,41 +103,6 @@
       }
     ],
     "rewrites": [
-      {
-        "source": "/api/cloud/createPairingSession",
-        "function": {
-          "functionId": "createPairingSession",
-          "region": "asia-southeast1"
-        }
-      },
-      {
-        "source": "/api/cloud/claimPairingSession",
-        "function": {
-          "functionId": "claimPairingSession",
-          "region": "asia-southeast1"
-        }
-      },
-      {
-        "source": "/api/cloud/pollPairingSession",
-        "function": {
-          "functionId": "pollPairingSession",
-          "region": "asia-southeast1"
-        }
-      },
-      {
-        "source": "/api/cloud/ingestPosOutboxBatch",
-        "function": {
-          "functionId": "ingestPosOutboxBatch",
-          "region": "asia-southeast1"
-        }
-      },
-      {
-        "source": "/api/cloud/revokeTerminal",
-        "function": {
-          "functionId": "revokeTerminal",
-          "region": "asia-southeast1"
-        }
-      },
       {
         "source": "/owner/**",
         "destination": "/index.html"

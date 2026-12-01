@@ -527,11 +527,11 @@ export const OwnerPwaPage: React.FC = () => {
             </button>
 
             <div className="relative flex items-center justify-center">
-              <div className="w-full border-t border-hairline" />
-              <span className="bg-canvas px-3 text-xs text-ink-muted">
+              <div className="flex-1 border-t border-hairline" />
+              <span className="shrink-0 whitespace-nowrap bg-canvas px-3 text-xs text-ink-muted">
                 {pick('ຫຼື ໃຊ້ອີເມວ', 'หรือใช้อีเมล', 'or use email')}
               </span>
-              <div className="w-full border-t border-hairline" />
+              <div className="flex-1 border-t border-hairline" />
             </div>
 
             <div className="grid grid-cols-2 rounded-[48px] border border-hairline bg-surface-1 p-1 text-xs font-medium">
