@@ -15,6 +15,8 @@ import type {
   ForeignTenderCurrencyCode,
   FxCashTenderDetailDto,
   FxRatesConfigDto,
+  GuestBrandThemeConfigDto,
+  GuestMenuBadgeId,
   GuestOrderRecordDto,
   GuestServiceCallDto,
   HeldBillRecordDto,
@@ -821,6 +823,8 @@ export const posTransport = {
     isWeightedScale?: boolean;
     active?: boolean;
     modifierGroupIds?: string[];
+    menuDescription?: string;
+    menuBadges?: GuestMenuBadgeId[];
     performedByUserId?: string;
   }): Promise<{ variant: CatalogVariantDetailDto }> {
     return requestJson('/api/catalog/variant', {
@@ -1451,6 +1455,36 @@ export const posTransport = {
     tableSessions: TableQrSessionDto[];
   }> {
     return requestJson('/api/qr-ordering/config', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  uploadQrBrandImage(input: {
+    kind: 'LOGO' | 'HERO';
+    dataUrl: string | null;
+    outletId?: string;
+  }): Promise<{
+    ok: boolean;
+    kind: 'LOGO' | 'HERO';
+    filename: string | null;
+    imageUrl: string | null;
+    config: QrOrderingConfigDto;
+    status: QrOrderingRuntimeStatusDto;
+    tableSessions: TableQrSessionDto[];
+  }> {
+    return requestJson('/api/qr-ordering/brand-image', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  fetchQrBrandPreviewHtml(input: {
+    outletId?: string;
+    locale?: 'th' | 'lo' | 'en';
+    brandTheme?: Partial<GuestBrandThemeConfigDto>;
+  }): Promise<{ html: string }> {
+    return requestJson('/api/qr-ordering/brand-preview', {
       method: 'POST',
       body: JSON.stringify(input),
     });

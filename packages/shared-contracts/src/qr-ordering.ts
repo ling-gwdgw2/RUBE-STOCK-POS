@@ -17,7 +17,16 @@ import {
   type TaxMode,
 } from './fixed-point.ts';
 import type { CountryCode, CurrencyCode, LocaleCode } from './currency.ts';
+import type { GuestMenuBadgeId } from './ipc-commands.ts';
+import {
+  DEFAULT_GUEST_BRAND_THEME,
+  normalizeGuestBrandThemeConfig,
+  type GuestBrandThemeConfigDto,
+  type GuestResolvedPaletteDto,
+} from './guest-brand-theme.ts';
 
+export * from './guest-brand-theme.ts';
+export type { GuestMenuBadgeId };
 export type QrOrderApprovalMode = 'CASHIER_CONFIRM' | 'AUTO_ACCEPT_SIGNED_TABLE';
 export type QrWifiSecurityType = 'WPA' | 'NOPASS';
 export type GuestEntryChannel = 'QR' | 'NFC' | 'CAPTIVE' | 'DIRECT';
@@ -108,6 +117,8 @@ export interface QrOrderingConfigDto {
   nfcRecordLayout?: NfcRecordLayout | undefined;
   /** Target NFC Forum Type 2 chip EEPROM size check (`NTAG213` | `NTAG215` | `NTAG216`). */
   nfcChipType?: NfcTagChipType | undefined;
+  /** Token-based Brand Studio theme, layout preset, typography, and hero assets. */
+  brandTheme?: GuestBrandThemeConfigDto | undefined;
 }
 
 export interface QrOrderingRuntimeStatusDto {
@@ -166,6 +177,8 @@ export interface GuestMenuItemDto {
   isComposite: boolean;
   kitchenStation: string;
   modifierGroupIds?: string[] | undefined;
+  description?: string | undefined;
+  badges?: GuestMenuBadgeId[] | undefined;
 }
 
 export interface GuestTableBillLineDto {
@@ -207,6 +220,12 @@ export interface GuestTableBillSummaryDto {
   updatedAtIso: string;
 }
 
+export interface GuestMenuBrandThemePayloadDto extends GuestBrandThemeConfigDto {
+  logoUrl: string | null;
+  heroImageUrl: string | null;
+  resolvedPalette?: GuestResolvedPaletteDto | undefined;
+}
+
 export interface GuestMenuPayloadDto {
   storeName: string;
   storeAddress: string;
@@ -231,6 +250,7 @@ export interface GuestMenuPayloadDto {
   items: GuestMenuItemDto[];
   modifierGroups: GuestMenuModifierGroupDto[];
   tableBillSummary?: GuestTableBillSummaryDto | null | undefined;
+  brandTheme?: GuestMenuBrandThemePayloadDto | undefined;
 }
 
 export interface GuestOrderLineInputDto {
@@ -314,6 +334,7 @@ export const DEFAULT_QR_ORDERING_CONFIG: QrOrderingConfigDto = {
   nfcTagMode: 'STATIC_TABLE',
   nfcRecordLayout: 'URI_ONLY',
   nfcChipType: 'NTAG215',
+  brandTheme: { ...DEFAULT_GUEST_BRAND_THEME, methodHighlights: [] },
 };
 
 /**
@@ -405,6 +426,8 @@ export function normalizeQrOrderingConfig(
       ? src.nfcChipType
       : 'NTAG215';
 
+  const brandTheme = normalizeGuestBrandThemeConfig(src.brandTheme);
+
   return {
     enabled: Boolean(src.enabled),
     port,
@@ -420,6 +443,7 @@ export function normalizeQrOrderingConfig(
     nfcTagMode,
     nfcRecordLayout,
     nfcChipType,
+    brandTheme,
   };
 }
 

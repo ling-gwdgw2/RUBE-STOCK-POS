@@ -17,11 +17,14 @@ import {
   buildNfcTableTagPackage,
   buildWifiQrPayload,
   buildWifiWscCredentialBytes,
+  DEFAULT_GUEST_BRAND_THEME,
   DEFAULT_QR_ORDERING_CONFIG,
   NFC_CHIP_USABLE_NDEF_BYTES,
+  normalizeGuestBrandThemeConfig,
   normalizeTableLabels,
   sanitizeGuestText,
   sanitizeHostOverride,
+  type GuestBrandThemeConfigDto,
   type NfcRecordLayout,
   type NfcTableTagPackageDto,
   type NfcTagChipType,
@@ -41,6 +44,7 @@ import {
   isWebNfcSupported,
   writeNfcPackageViaBrowserReader,
 } from '../utils/web-nfc-writer.ts';
+import { GuestBrandStudioPanel } from './GuestBrandStudioPanel.tsx';
 import { UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 interface QrOrderingSettingsCardProps {
@@ -88,6 +92,10 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
   const [nfcChipType, setNfcChipType] = useState<NfcTagChipType>(
     initialCfg.nfcChipType ?? 'NTAG215'
   );
+  const [brandTheme, setBrandTheme] = useState<GuestBrandThemeConfigDto>(() =>
+    normalizeGuestBrandThemeConfig(initialCfg.brandTheme ?? DEFAULT_GUEST_BRAND_THEME)
+  );
+  const skipNextBrandThemeResetRef = useRef<boolean>(false);
   const [runtimeStatus, setRuntimeStatus] = useState<QrOrderingRuntimeStatusDto | undefined>(
     bootstrap.qrOrderingStatus
   );
@@ -134,6 +142,16 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
     setNfcTagMode(cfg.nfcTagMode ?? 'STATIC_TABLE');
     setNfcRecordLayout(cfg.nfcRecordLayout ?? 'URI_ONLY');
     setNfcChipType(cfg.nfcChipType ?? 'NTAG215');
+    if (skipNextBrandThemeResetRef.current) {
+      skipNextBrandThemeResetRef.current = false;
+      setBrandTheme((prev) => ({
+        ...prev,
+        logoImageFile: cfg.brandTheme ? cfg.brandTheme.logoImageFile : prev.logoImageFile,
+        heroImageFile: cfg.brandTheme ? cfg.brandTheme.heroImageFile : prev.heroImageFile,
+      }));
+    } else {
+      setBrandTheme(normalizeGuestBrandThemeConfig(cfg.brandTheme));
+    }
   };
 
   const cfgSyncKey = JSON.stringify(bootstrap.qrOrderingConfig ?? DEFAULT_QR_ORDERING_CONFIG);
@@ -174,6 +192,7 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
     nfcTagMode,
     nfcRecordLayout,
     nfcChipType,
+    brandTheme,
   };
   const sessionByUpper = new Map(
     tableSessions.map((s) => [s.tableLabel.trim().toUpperCase(), s])
@@ -266,6 +285,7 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
     setBusy(true);
     try {
       const tableLabels = normalizeTableLabels(tablesText);
+      skipNextBrandThemeResetRef.current = false;
       const res = await posTransport.saveQrOrderingConfig({
         outletId,
         enabled,
@@ -282,6 +302,7 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
         nfcTagMode,
         nfcRecordLayout,
         nfcChipType,
+        brandTheme: normalizeGuestBrandThemeConfig(brandTheme),
       });
       if (isMountedRef.current) {
         applyConfigToForm(res.config);
@@ -310,6 +331,53 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
       onToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleUploadBrandImage = async (kind: 'LOGO' | 'HERO', dataUrl: string | null) => {
+    setBusy(true);
+    try {
+      const res = await posTransport.uploadQrBrandImage({
+        kind,
+        dataUrl,
+        outletId,
+      });
+      if (isMountedRef.current) {
+        setBrandTheme((prev) => ({
+          ...prev,
+          logoImageFile: res.config.brandTheme
+            ? res.config.brandTheme.logoImageFile
+            : prev.logoImageFile,
+          heroImageFile: res.config.brandTheme
+            ? res.config.brandTheme.heroImageFile
+            : prev.heroImageFile,
+        }));
+        setRuntimeStatus(res.status);
+        setTableSessions(res.tableSessions);
+      }
+      skipNextBrandThemeResetRef.current = true;
+      await onRefreshState();
+      onToast(
+        dataUrl
+          ? pick(
+              kind === 'LOGO' ? 'อัปโหลดโลโก้ร้านสำเร็จ' : 'อัปโหลดภาพปกเมนูสำเร็จ',
+              kind === 'LOGO' ? 'ອັບໂຫຼດໂລໂກ້ຮ້ານສຳເລັດ' : 'ອັບໂຫຼດພາບປົກເມນູສຳເລັດ',
+              kind === 'LOGO' ? 'Store logo updated' : 'Hero cover image updated'
+            )
+          : pick(
+              kind === 'LOGO' ? 'ลบโลโก้ร้านแล้ว' : 'ลบภาพปกเมนูแล้ว',
+              kind === 'LOGO' ? 'ລຶບໂລໂກ້ຮ້ານແລ້ວ' : 'ລຶບພາບປົກເມນູແລ້ວ',
+              kind === 'LOGO' ? 'Store logo removed' : 'Hero cover image removed'
+            ),
+        'success'
+      );
+    } catch (err) {
+      skipNextBrandThemeResetRef.current = false;
+      onToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      if (isMountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
@@ -1229,6 +1297,17 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
           </div>
         )}
       </div>
+
+      {/* 4. Guest Mobile Brand Studio & Live 375px Preview */}
+      <GuestBrandStudioPanel
+        outletId={outletId}
+        value={brandTheme}
+        canManage={canManage}
+        busy={busy}
+        onChange={setBrandTheme}
+        onUploadBrandImage={handleUploadBrandImage}
+        onToast={onToast}
+      />
 
       {/* Router Captive Portal & Windows Firewall Guide */}
       <div className="rounded-[4px] border border-hairline bg-surface-1 p-4 space-y-2.5 text-xs">

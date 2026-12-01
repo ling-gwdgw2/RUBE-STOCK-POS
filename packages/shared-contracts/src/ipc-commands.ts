@@ -29,6 +29,14 @@ export type ComponentRole =
 
 export type ModifierMode = 'FIXED_QTY_DELTA' | 'ROLE_SCALE_BPS';
 
+export type GuestMenuBadgeId =
+  | 'SIGNATURE'
+  | 'CHEF_PICK'
+  | 'SPICY'
+  | 'VEGETARIAN'
+  | 'VEGAN'
+  | 'GLUTEN_FREE';
+
 export interface ItemVariantDto {
   id: string;
   itemId: string;
@@ -44,6 +52,8 @@ export interface ItemVariantDto {
   useProduction: boolean;
   isWeightedScale: boolean;
   modifierGroupIds?: string[] | undefined;
+  menuDescription?: string | undefined;
+  menuBadges?: GuestMenuBadgeId[] | undefined;
 }
 
 export interface BomEdgeDto {

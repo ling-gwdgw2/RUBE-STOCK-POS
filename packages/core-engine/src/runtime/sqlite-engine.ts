@@ -96,6 +96,7 @@ import {
   buildWifiQrPayload,
   computeGuestOrderLineSatang,
   normalizeGuestEntryChannel,
+  normalizeGuestMenuBadges,
   normalizeQrOrderingConfig,
   sanitizeGuestText,
 } from '../../../shared-contracts/src/qr-ordering.ts';
@@ -106,6 +107,7 @@ import {
   type BusinessProfile,
   type CheckoutOrderRequest,
   type ComponentRole,
+  type GuestMenuBadgeId,
   type HeldBillCartLineDto,
   type HeldBillRecordDto,
   type ItemVariantDto,
@@ -5311,11 +5313,45 @@ export class SqliteReadWritePoolEngine {
     return exp.has(itemId) ? [] : undefined;
   }
 
+  private readItemEditorialMetaMapOnDb(
+    db: DatabaseSync
+  ): Record<string, { description?: string; badges?: GuestMenuBadgeId[] }> {
+    const row = db
+      .prepare(`SELECT value FROM store_config WHERE key = 'guest_item_editorial_meta'`)
+      .get() as { value?: string } | undefined;
+    if (!row?.value) return {};
+    try {
+      const parsed = JSON.parse(row.value) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, { description?: string; badges?: GuestMenuBadgeId[] }>;
+      }
+    } catch {
+      // ignore corrupted fallback
+    }
+    return {};
+  }
+
+  private writeItemEditorialMetaMapOnDb(
+    db: DatabaseSync,
+    metaMap: Record<string, { description?: string; badges?: GuestMenuBadgeId[] }>,
+    actorUserId: string
+  ): void {
+    db.prepare(
+      `INSERT INTO store_config (key, value, is_protected, updated_by, updated_at)
+       VALUES ('guest_item_editorial_meta', ?, 0, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_by = excluded.updated_by,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+    ).run(JSON.stringify(metaMap), actorUserId);
+  }
+
   public listCatalogVariantsDetailed(outletId = 'OUTLET-HQ'): CatalogVariantDetailDto[] {
     return this.executeRead((db) => {
       const deletedIds = this.readDeletedVariantIdSet(db);
       const modifierBindingsMap = this.readItemModifierBindingsMapOnDb(db);
       const explicitModItemSet = this.readExplicitModifierItemSetOnDb(db);
+      const editorialMetaMap = this.readItemEditorialMetaMapOnDb(db);
       const rows = db
         .prepare(
           `SELECT
@@ -5351,6 +5387,7 @@ export class SqliteReadWritePoolEngine {
       return rows
         .filter((r) => !deletedIds.has(String(r.id)))
         .map((r) => {
+          const variantId = String(r.id);
           const itemId = String(r.itemId);
           const modifierGroupIds = this.resolveItemModifierGroupIdsOnDb(
             db,
@@ -5358,8 +5395,16 @@ export class SqliteReadWritePoolEngine {
             modifierBindingsMap,
             explicitModItemSet
           );
+          const meta = editorialMetaMap[variantId];
+          const menuDescription =
+            typeof meta?.description === 'string' && meta.description.trim()
+              ? meta.description.trim()
+              : undefined;
+          const menuBadges = Array.isArray(meta?.badges) && meta.badges.length > 0
+            ? normalizeGuestMenuBadges(meta.badges)
+            : undefined;
           return {
-            id: String(r.id),
+            id: variantId,
             itemId,
             itemName: String(r.itemName),
             variantName: String(r.variantName),
@@ -5381,6 +5426,8 @@ export class SqliteReadWritePoolEngine {
             kitchenStation: String(r.kitchenStation),
             active: Number(r.active) === 1,
             ...(modifierGroupIds !== undefined ? { modifierGroupIds } : {}),
+            ...(menuDescription !== undefined ? { menuDescription } : {}),
+            ...(menuBadges !== undefined ? { menuBadges } : {}),
           };
         });
     });
@@ -5546,6 +5593,32 @@ export class SqliteReadWritePoolEngine {
         this.writeExplicitModifierItemSetOnDb(
           db,
           explicitSet,
+          input.performedByUserId ?? 'USR-OWNER-01'
+        );
+      }
+
+      if (input.menuDescription !== undefined || input.menuBadges !== undefined) {
+        const editorialMetaMap = this.readItemEditorialMetaMapOnDb(db);
+        const prevMeta = editorialMetaMap[variantId] ?? {};
+        const nextDescription =
+          input.menuDescription !== undefined
+            ? sanitizeGuestText(input.menuDescription, 160)
+            : (prevMeta.description ?? '');
+        const nextBadges =
+          input.menuBadges !== undefined
+            ? normalizeGuestMenuBadges(input.menuBadges)
+            : (prevMeta.badges ?? []);
+        if (!nextDescription && nextBadges.length === 0) {
+          delete editorialMetaMap[variantId];
+        } else {
+          editorialMetaMap[variantId] = {
+            ...(nextDescription ? { description: nextDescription } : {}),
+            ...(nextBadges.length > 0 ? { badges: nextBadges } : {}),
+          };
+        }
+        this.writeItemEditorialMetaMapOnDb(
+          db,
+          editorialMetaMap,
           input.performedByUserId ?? 'USR-OWNER-01'
         );
       }
@@ -9221,6 +9294,8 @@ export interface UpsertCatalogVariantInput {
   isWeightedScale?: boolean | undefined;
   active?: boolean | undefined;
   modifierGroupIds?: string[] | undefined;
+  menuDescription?: string | undefined;
+  menuBadges?: GuestMenuBadgeId[] | undefined;
   performedByUserId?: string | undefined;
 }
 

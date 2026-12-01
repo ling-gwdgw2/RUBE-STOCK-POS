@@ -18,7 +18,11 @@ import { fileURLToPath } from 'node:url';
 import type { LocaleCode } from '../../../shared-contracts/src/currency.ts';
 import type { LocalIpcBridge } from '../../../cluster-gateway/src/local-ipc-bridge.ts';
 import {
+  normalizeGuestBrandThemeConfig,
   normalizeGuestEntryChannel,
+  normalizeGuestMenuBadges,
+  resolveGuestThemePalette,
+  type GuestBrandThemeConfigDto,
   type GuestEntryChannel,
   type GuestMenuPayloadDto,
   type GuestOrderLineInputDto,
@@ -30,6 +34,7 @@ import {
 } from '../../../shared-contracts/src/qr-ordering.ts';
 import { renderGuestMenuHtml } from './guest-menu-html.ts';
 import { extractHttpStatusCodeFromErrorMessage } from './http-error-status.ts';
+import { tryServeOfflineFontAsset } from './offline-font-assets.ts';
 import { localizeServerMessage, resolveRequestLocale } from './server-error-i18n.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -155,7 +160,6 @@ export class GuestQrOrderingServer {
   private server: http.Server | null = null;
   private boundPort = 0;
   private lastError: string | undefined = undefined;
-  private cachedFontPaths = new Map<'400' | '700', string | null>();
 
   constructor(deps: GuestQrOrderingServerDeps) {
     this.deps = deps;
@@ -271,45 +275,6 @@ export class GuestQrOrderingServer {
     });
   }
 
-  private resolveOfflineNotoLaoFont(weight: '400' | '700'): string | null {
-    if (this.cachedFontPaths.has(weight)) {
-      return this.cachedFontPaths.get(weight) ?? null;
-    }
-    const candidates: string[] = [];
-
-    // 1. Check built Vite assets in packages/ui-presentation/dist/assets
-    const distAssetsDir = path.resolve(__dirname, '../../dist/assets');
-    if (fs.existsSync(distAssetsDir)) {
-      try {
-        const files = fs.readdirSync(distAssetsDir);
-        const matched = files.find(
-          (f) => f.startsWith(`noto-sans-lao-lao-${weight}-normal`) && f.endsWith('.woff2')
-        );
-        if (matched) {
-          candidates.push(path.join(distAssetsDir, matched));
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    // 2. Check node_modules/@fontsource/noto-sans-lao/files
-    const rootFontPath = path.resolve(
-      __dirname,
-      `../../../../node_modules/@fontsource/noto-sans-lao/files/noto-sans-lao-lao-${weight}-normal.woff2`
-    );
-    candidates.push(rootFontPath);
-
-    for (const p of candidates) {
-      if (fs.existsSync(p) && fs.statSync(p).isFile()) {
-        this.cachedFontPaths.set(weight, p);
-        return p;
-      }
-    }
-    this.cachedFontPaths.set(weight, null);
-    return null;
-  }
-
   private checkBucketLimit(
     bucketMap: Map<string, number[]>,
     clientIp: string,
@@ -381,7 +346,12 @@ export class GuestQrOrderingServer {
     outletId: string,
     tableParam: string,
     tokenParam: string,
-    entryChannel: GuestEntryChannel = 'DIRECT'
+    entryChannel: GuestEntryChannel = 'DIRECT',
+    options?: {
+      overrideBrandTheme?: Partial<GuestBrandThemeConfigDto> | undefined;
+      imageRoutePrefix?: '/api/guest/image' | '/api/catalog/image' | undefined;
+      previewMode?: boolean | undefined;
+    }
   ): GuestMenuPayloadDto {
     const qrCfg = this.deps.ipc.getQrOrderingConfig();
     const fiscal = this.deps.ipc.getFiscalConfig();
@@ -390,6 +360,10 @@ export class GuestQrOrderingServer {
     const variantsRaw = this.deps.ipc.listCatalogVariantsDetailed(outletId);
     const modGroupsRaw = this.deps.ipc.listModifierGroupsWithModifiers();
     const imgMap = this.deps.getProductImagesMap();
+    const imgPrefix = options?.imageRoutePrefix ?? '/api/guest/image';
+    const effectiveTheme = normalizeGuestBrandThemeConfig(
+      options?.overrideBrandTheme ?? qrCfg.brandTheme
+    );
 
     const visibleCategories = categoriesRaw
       .filter(
@@ -420,6 +394,14 @@ export class GuestQrOrderingServer {
       })
       .map((v) => {
         const fname = imgMap[v.id];
+        const cleanDesc =
+          typeof v.menuDescription === 'string' && v.menuDescription.trim()
+            ? v.menuDescription.trim()
+            : undefined;
+        const cleanBadges =
+          Array.isArray(v.menuBadges) && v.menuBadges.length > 0
+            ? normalizeGuestMenuBadges(v.menuBadges)
+            : undefined;
         return {
           variantId: v.id,
           itemName: v.itemName,
@@ -428,11 +410,13 @@ export class GuestQrOrderingServer {
           categoryName: v.categoryName,
           unitName: v.unitName,
           priceSatang: v.priceSatang,
-          imageUrl: fname ? `/api/guest/image/${encodeURIComponent(fname)}` : null,
+          imageUrl: fname ? `${imgPrefix}/${encodeURIComponent(fname)}` : null,
           isAvailable: availMap[v.id] ?? (v.isComposite || v.inStockMilli >= 1_000),
           isComposite: v.isComposite,
           kitchenStation: v.kitchenStation,
           ...(v.modifierGroupIds !== undefined ? { modifierGroupIds: v.modifierGroupIds } : {}),
+          ...(cleanDesc !== undefined ? { description: cleanDesc } : {}),
+          ...(cleanBadges !== undefined && cleanBadges.length > 0 ? { badges: cleanBadges } : {}),
         };
       });
 
@@ -452,7 +436,10 @@ export class GuestQrOrderingServer {
     let lockedTableLabel: string | null = null;
     let signedTableValid = false;
     let signedTableExpired = false;
-    if (tableParam && tokenParam) {
+    if (options?.previewMode) {
+      lockedTableLabel = tableParam || 'T01';
+      signedTableValid = true;
+    } else if (tableParam && tokenParam) {
       const verified = this.deps.ipc.verifyTableQrToken(outletId, tableParam, tokenParam);
       if (verified.valid) {
         lockedTableLabel = tableParam;
@@ -463,7 +450,7 @@ export class GuestQrOrderingServer {
     }
 
     const tableBillSummary =
-      signedTableValid && lockedTableLabel
+      !options?.previewMode && signedTableValid && lockedTableLabel
         ? this.deps.ipc.getGuestTableBillSummary(outletId, lockedTableLabel, tokenParam)
         : null;
 
@@ -491,7 +478,47 @@ export class GuestQrOrderingServer {
       items: visibleItems,
       modifierGroups: sanitizedModGroups,
       tableBillSummary,
+      brandTheme: {
+        ...effectiveTheme,
+        logoUrl: effectiveTheme.logoImageFile
+          ? `${imgPrefix}/${encodeURIComponent(effectiveTheme.logoImageFile)}`
+          : null,
+        heroImageUrl: effectiveTheme.heroImageFile
+          ? `${imgPrefix}/${encodeURIComponent(effectiveTheme.heroImageFile)}`
+          : null,
+        resolvedPalette: resolveGuestThemePalette(effectiveTheme),
+      },
     };
+  }
+
+  public buildBrandPreviewHtml(params: {
+    outletId: string;
+    locale: LocaleCode;
+    brandTheme?: Partial<GuestBrandThemeConfigDto> | undefined;
+  }): string {
+    const cleanTheme = normalizeGuestBrandThemeConfig(params.brandTheme);
+    const previewPayload = this.buildSanitizedMenuPayload(
+      params.outletId,
+      'T01',
+      '',
+      'QR',
+      {
+        overrideBrandTheme: cleanTheme,
+        imageRoutePrefix: '/api/catalog/image',
+        previewMode: true,
+      }
+    );
+    return renderGuestMenuHtml({
+      storeName: previewPayload.storeName,
+      initialOutletId: params.outletId,
+      initialTableLabel: 'T01',
+      initialSignedToken: '',
+      isCaptiveMode: false,
+      entryChannel: 'QR',
+      defaultLocale: params.locale,
+      brandTheme: cleanTheme,
+      previewMenuPayload: previewPayload,
+    });
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -522,24 +549,8 @@ export class GuestQrOrderingServer {
         return;
       }
 
-      // 3. Offline Bundled Noto Sans Lao Fonts (Zero CDN)
-      if (
-        method === 'GET' &&
-        (pathname === '/fonts/noto-sans-lao-400.woff2' ||
-          pathname === '/fonts/noto-sans-lao-700.woff2')
-      ) {
-        const weight: '400' | '700' = pathname.includes('700') ? '700' : '400';
-        const fontFile = this.resolveOfflineNotoLaoFont(weight);
-        if (!fontFile) {
-          res.writeHead(404);
-          res.end();
-          return;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'font/woff2',
-          'Cache-Control': 'public, max-age=86400',
-        });
-        res.end(fs.readFileSync(fontFile));
+      // 3. Offline Bundled Fonts (Zero CDN)
+      if (method === 'GET' && tryServeOfflineFontAsset(pathname, res, __dirname)) {
         return;
       }
 
@@ -548,6 +559,7 @@ export class GuestQrOrderingServer {
         const outletId = this.resolveEffectiveOutletId(url.searchParams.get('o'));
         const store = this.deps.ipc.getStoreIdentitySettings(outletId);
         const fiscal = this.deps.ipc.getFiscalConfig();
+        const qrCfg = this.deps.ipc.getQrOrderingConfig();
         const reqLang = url.searchParams.get('lang');
         const initialLocale =
           reqLang === 'th' || reqLang === 'lo' || reqLang === 'en' ? reqLang : fiscal.uiLocale;
@@ -567,6 +579,7 @@ export class GuestQrOrderingServer {
           isCaptiveMode,
           entryChannel,
           defaultLocale: initialLocale,
+          brandTheme: qrCfg.brandTheme,
         });
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -612,7 +625,7 @@ export class GuestQrOrderingServer {
         return;
       }
 
-      // 7. Read-Only Active Product Photo Endpoint (strictly mapped active non-raw items only)
+      // 7. Read-Only Active Product Photo & Store Brand Asset Endpoint
       if (method === 'GET' && pathname.startsWith('/api/guest/image/')) {
         const rawName = decodeURIComponent(pathname.slice('/api/guest/image/'.length));
         const safeBase = path.basename(rawName);
@@ -621,22 +634,29 @@ export class GuestQrOrderingServer {
           return;
         }
         const outletId = this.getActiveOutletId();
-        const imgMap = this.deps.getProductImagesMap();
-        const activeNonRawIds = new Set(
-          this.deps.ipc
-            .listCatalogVariantsDetailed(outletId)
-            .filter(
-              (v) =>
-                v.active &&
-                v.categoryId !== 'CAT-RAW' &&
-                v.kitchenStation.toUpperCase() !== 'PREP'
-            )
-            .map((v) => v.id)
-        );
-        const isAllowedFile = Object.entries(imgMap).some(
-          ([variantId, fname]) => fname === safeBase && activeNonRawIds.has(variantId)
-        );
-        if (!isAllowedFile) {
+        const qrCfg = this.deps.ipc.getQrOrderingConfig();
+        const brandTheme = normalizeGuestBrandThemeConfig(qrCfg.brandTheme);
+        const isAllowedBrandAsset =
+          safeBase === brandTheme.logoImageFile || safeBase === brandTheme.heroImageFile;
+        let isAllowedProductAsset = false;
+        if (!isAllowedBrandAsset) {
+          const imgMap = this.deps.getProductImagesMap();
+          const activeNonRawIds = new Set(
+            this.deps.ipc
+              .listCatalogVariantsDetailed(outletId)
+              .filter(
+                (v) =>
+                  v.active &&
+                  v.categoryId !== 'CAT-RAW' &&
+                  v.kitchenStation.toUpperCase() !== 'PREP'
+              )
+              .map((v) => v.id)
+          );
+          isAllowedProductAsset = Object.entries(imgMap).some(
+            ([variantId, fname]) => fname === safeBase && activeNonRawIds.has(variantId)
+          );
+        }
+        if (!isAllowedBrandAsset && !isAllowedProductAsset) {
           this.sendJson(res, 404, { error: 'Image not found' });
           return;
         }

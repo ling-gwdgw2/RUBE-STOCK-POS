@@ -16,7 +16,9 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { extractHttpStatusCodeFromErrorMessage } from './http-error-status.ts';
+import { tryServeOfflineFontAsset } from './offline-font-assets.ts';
 import { localizeServerMessage, resolveRequestLocale } from './server-error-i18n.ts';
+import type { GuestBrandThemeConfigDto } from '../../../shared-contracts/src/qr-ordering.ts';
 import { KeystoreEnvelopeManager } from '../../../core-engine/src/runtime/keystore-envelope.ts';
 import {
   DEV_SQLCIPHER_RAW_HEX_KEY_64,
@@ -814,6 +816,39 @@ export class RubePosInteractiveAppServer {
     });
   }
 
+  private decodeAndWriteImageAsset(prefix: string, dataUrl: string): string {
+    const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
+      dataUrl.trim()
+    );
+    if (!match) {
+      throw new Error('รองรับเฉพาะไฟล์รูปภาพ JPEG, PNG หรือ WebP เท่านั้น');
+    }
+    const mime = match[1]!;
+    const b64 = match[2]!;
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.byteLength > 2 * 1024 * 1024) {
+      throw new Error('ขนาดรูปภาพใหญ่เกิน 2 MB กรุณาเลือกรูปที่เล็กลง');
+    }
+    const safePrefix = prefix.replace(/[^A-Za-z0-9_-]/g, '') || 'asset';
+    const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+    const filename = `${safePrefix}-${Date.now()}-${randomBytes(3).toString('hex')}.${ext}`;
+    fs.mkdirSync(this.productImagesDir, { recursive: true });
+    fs.writeFileSync(path.join(this.productImagesDir, filename), buf);
+    return filename;
+  }
+
+  private deleteStoredImageFileIfExists(filename: string | null | undefined): void {
+    if (!filename) return;
+    try {
+      const fullPath = path.join(this.productImagesDir, path.basename(filename));
+      if (fullPath.startsWith(this.productImagesDir) && fs.existsSync(fullPath)) {
+        fs.unlinkSync(fullPath);
+      }
+    } catch {
+      // ignore cleanup failure
+    }
+  }
+
   private async saveOrRemoveProductImage(
     variantId: string,
     dataUrl: string | null,
@@ -822,26 +857,8 @@ export class RubePosInteractiveAppServer {
     const safeVariantId = variantId.replace(/[^A-Za-z0-9_-]/g, '');
     if (!safeVariantId) throw new Error('Invalid variantId');
 
-    let nextFilename: string | null = null;
-
-    if (dataUrl && dataUrl.trim()) {
-      const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
-        dataUrl.trim()
-      );
-      if (!match) {
-        throw new Error('รองรับเฉพาะไฟล์รูปภาพ JPEG, PNG หรือ WebP เท่านั้น');
-      }
-      const mime = match[1]!;
-      const b64 = match[2]!;
-      const buf = Buffer.from(b64, 'base64');
-      if (buf.byteLength > 2 * 1024 * 1024) {
-        throw new Error('ขนาดรูปภาพใหญ่เกิน 2 MB กรุณาเลือกรูปที่เล็กลง');
-      }
-      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
-      nextFilename = `${safeVariantId}-${Date.now()}-${randomBytes(3).toString('hex')}.${ext}`;
-      fs.mkdirSync(this.productImagesDir, { recursive: true });
-      fs.writeFileSync(path.join(this.productImagesDir, nextFilename), buf);
-    }
+    const nextFilename =
+      dataUrl && dataUrl.trim() ? this.decodeAndWriteImageAsset(safeVariantId, dataUrl) : null;
 
     let prevFilename: string | undefined;
     try {
@@ -874,31 +891,60 @@ export class RubePosInteractiveAppServer {
         return existing;
       });
     } catch (err) {
-      if (nextFilename) {
-        try {
-          const orphanPath = path.join(this.productImagesDir, path.basename(nextFilename));
-          if (fs.existsSync(orphanPath)) {
-            fs.unlinkSync(orphanPath);
-          }
-        } catch {
-          // ignore orphan cleanup failure
-        }
-      }
+      this.deleteStoredImageFileIfExists(nextFilename);
       throw err;
     }
 
     if (prevFilename && prevFilename !== nextFilename) {
-      try {
-        const oldFull = path.join(this.productImagesDir, path.basename(prevFilename));
-        if (fs.existsSync(oldFull)) {
-          fs.unlinkSync(oldFull);
-        }
-      } catch {
-        // ignore cleanup failure
-      }
+      this.deleteStoredImageFileIfExists(prevFilename);
     }
 
     return nextFilename ? `/api/catalog/image/${encodeURIComponent(nextFilename)}` : null;
+  }
+
+  private async saveOrRemoveBrandAssetImage(
+    kind: 'LOGO' | 'HERO',
+    dataUrl: string | null,
+    actorUserId = 'USR-OWNER-01'
+  ): Promise<{ filename: string | null; imageUrl: string | null; config: ReturnType<LocalIpcBridge['getQrOrderingConfig']> }> {
+    const prefix = kind === 'LOGO' ? 'brand-logo' : 'brand-hero';
+    const nextFilename =
+      dataUrl && dataUrl.trim() ? this.decodeAndWriteImageAsset(prefix, dataUrl) : null;
+    const currentCfg = this.ipc.getQrOrderingConfig();
+    const prevTheme = currentCfg.brandTheme;
+    const prevFilename = kind === 'LOGO' ? prevTheme?.logoImageFile : prevTheme?.heroImageFile;
+
+    let updatedCfg: ReturnType<LocalIpcBridge['getQrOrderingConfig']>;
+    try {
+      updatedCfg = await this.ipc.updateQrOrderingConfig({
+        brandTheme: {
+          themePreset: prevTheme?.themePreset ?? 'EMERALD_BISTRO',
+          layoutPreset: prevTheme?.layoutPreset ?? 'QUICK_GRID',
+          fontPairing: prevTheme?.fontPairing ?? 'MODERN_CLEAN',
+          cornerRadius: prevTheme?.cornerRadius ?? 'SOFT',
+          customAccentHex: prevTheme?.customAccentHex ?? null,
+          heroTagline: prevTheme?.heroTagline ?? '',
+          logoImageFile: kind === 'LOGO' ? nextFilename : (prevTheme?.logoImageFile ?? null),
+          heroImageFile: kind === 'HERO' ? nextFilename : (prevTheme?.heroImageFile ?? null),
+          showDishNumbers: prevTheme?.showDishNumbers ?? true,
+          methodHighlights: prevTheme?.methodHighlights ?? [],
+        },
+        updatedByUserId: actorUserId,
+      });
+    } catch (err) {
+      this.deleteStoredImageFileIfExists(nextFilename);
+      throw err;
+    }
+
+    if (prevFilename && prevFilename !== nextFilename) {
+      this.deleteStoredImageFileIfExists(prevFilename);
+    }
+
+    return {
+      filename: nextFilename,
+      imageUrl: nextFilename ? `/api/catalog/image/${encodeURIComponent(nextFilename)}` : null,
+      config: updatedCfg,
+    };
   }
 
   private async ensureSeededIfAppropriate(): Promise<void> {
@@ -1577,9 +1623,25 @@ export class RubePosInteractiveAppServer {
         return;
       }
 
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const method = req.method ?? 'GET';
+
+      // Allow sandboxed Brand Studio srcDoc preview iframe (Origin: null / Sec-Fetch-Site: cross-site)
+      // to load read-only allowlisted offline WOFF2 fonts cleanly after Host DNS-rebinding validation.
+      if (method === 'GET' && tryServeOfflineFontAsset(url.pathname, res, __dirname)) {
+        return;
+      }
+
       const originHeader = req.headers.origin;
       const requestOrigin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
-      if (requestOrigin && !this.isAllowedLocalOrigin(requestOrigin)) {
+      const fetchSite = req.headers['sec-fetch-site'];
+      const isPublicPreviewImageRead =
+        method === 'GET' &&
+        url.pathname.startsWith('/api/catalog/image/') &&
+        (!requestOrigin || requestOrigin === 'null') &&
+        (!fetchSite || fetchSite === 'cross-site' || fetchSite === 'same-origin');
+
+      if (!isPublicPreviewImageRead && requestOrigin && !this.isAllowedLocalOrigin(requestOrigin)) {
         res.writeHead(403, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -1590,8 +1652,11 @@ export class RubePosInteractiveAppServer {
         return;
       }
 
-      const fetchSite = req.headers['sec-fetch-site'];
-      if (fetchSite === 'cross-site' && (!requestOrigin || !this.isAllowedLocalOrigin(requestOrigin))) {
+      if (
+        !isPublicPreviewImageRead &&
+        fetchSite === 'cross-site' &&
+        (!requestOrigin || !this.isAllowedLocalOrigin(requestOrigin))
+      ) {
         res.writeHead(403, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -1599,9 +1664,6 @@ export class RubePosInteractiveAppServer {
         res.end(JSON.stringify({ error: 'HTTP 403 Forbidden: Cross-site request blocked' }));
         return;
       }
-
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      const method = req.method ?? 'GET';
 
       if (method === 'OPTIONS') {
         this.setCorsHeaders(res, req);
@@ -4116,6 +4178,61 @@ export class RubePosInteractiveAppServer {
         const status = await this.guestQrServer.syncWithConfig(config);
         const tableSessions = this.ipc.listTableQrSessions(outletId, status.baseUrl);
         this.sendJson(res, 200, { ok: true, config, status, tableSessions });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/qr-ordering/brand-image') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER', 'MANAGER']);
+        const body = await this.readJsonBody<{
+          kind: 'LOGO' | 'HERO';
+          dataUrl: string | null;
+          outletId?: string;
+        }>(req);
+        if (body.kind !== 'LOGO' && body.kind !== 'HERO') {
+          throw new Error('HTTP 400 Invalid brand image kind');
+        }
+        const actorId = sessionUser?.id ?? 'USR-OWNER-01';
+        const saved = await this.saveOrRemoveBrandAssetImage(
+          body.kind,
+          body.dataUrl ?? null,
+          actorId
+        );
+        const outletId = body.outletId ?? 'OUTLET-HQ';
+        const status = this.guestQrServer.getRuntimeStatus(saved.config);
+        const tableSessions = this.ipc.listTableQrSessions(outletId, status.baseUrl);
+        this.sendJson(res, 200, {
+          ok: true,
+          kind: body.kind,
+          filename: saved.filename,
+          imageUrl: saved.imageUrl,
+          config: saved.config,
+          status,
+          tableSessions,
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/qr-ordering/brand-preview') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
+        const body = await this.readJsonBody<{
+          outletId?: string;
+          locale?: 'th' | 'lo' | 'en';
+          brandTheme?: Partial<GuestBrandThemeConfigDto>;
+        }>(req);
+        const outletId = body.outletId ?? 'OUTLET-HQ';
+        const fiscal = this.ipc.getFiscalConfig();
+        const previewLocale =
+          body.locale === 'th' || body.locale === 'lo' || body.locale === 'en'
+            ? body.locale
+            : fiscal.uiLocale;
+        const html = this.guestQrServer.buildBrandPreviewHtml({
+          outletId,
+          locale: previewLocale,
+          brandTheme: body.brandTheme,
+        });
+        this.sendJson(res, 200, { html });
         return;
       }
 

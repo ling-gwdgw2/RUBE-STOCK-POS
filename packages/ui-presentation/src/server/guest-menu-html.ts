@@ -2,13 +2,20 @@
  * RUBE-STOCK-POS v3.1.1 Offline-First Mobile Customer Self-Ordering Web App (Port 4174)
  *
  * Zero external CDN dependencies, zero build step required, instant LAN Wi-Fi load.
- * Hospitality Emerald/Teal UI crafted with `ui-ux-pro-max` + `modern-web-guidance`:
- * - Clean light canvas (`#ffffff` / `#f7fbfa`), hairline `#d4e3e0` borders, crisp >=4.5:1 WCAG contrast
- * - Hospitality Teal `#0d9488` / `#0f766e` CTAs, inline 24x24 SVGs, >=44x44px mobile touch targets
- * - Offline bundled Noto Sans Lao (`/fonts/noto-sans-lao-*.woff2`) + 3 languages (`lo` / `th` / `en`)
+ * Token-Based Brand Studio + Curated Hospitality Layouts crafted with `ui-ux-pro-max` + `modern-web-guidance`:
+ * - Supports 4 WCAG-AA-verified Brand Palettes (`EMERALD_BISTRO`, `EDITORIAL_TRATTORIA`, `MIDNIGHT_OMAKASE`, `NORDIC_MATCHA`) + Custom Accent Override
+ * - Supports 3 Container-Reactive Layout Presets (`QUICK_GRID`, `EDITORIAL_SHOWCASE`, `TASTING_LIST`)
+ * - Bundled offline `@fontsource/*` WOFF2 typography served locally at `/fonts/*.woff2` + `lo` / `th` / `en` localization
  * - Pure integer minor-unit (satang / att) math — zero `parseFloat`, zero `box-shadow`, zero `window.alert`
- * - Native `<dialog>` top-layer sheets, localStorage cart persistence, per-item modifiers & table bill tracker
+ * - Native `<dialog>` top-layer sheets with receipt-style breakdown, localStorage cart persistence & Table Bill Tracker
  */
+
+import {
+  normalizeGuestBrandThemeConfig,
+  resolveGuestThemePalette,
+  type GuestBrandThemeConfigDto,
+  type GuestMenuPayloadDto,
+} from '../../../shared-contracts/src/qr-ordering.ts';
 
 export interface GuestHtmlRenderOptions {
   storeName: string;
@@ -18,6 +25,8 @@ export interface GuestHtmlRenderOptions {
   isCaptiveMode: boolean;
   entryChannel?: 'QR' | 'NFC' | 'CAPTIVE' | 'DIRECT' | undefined;
   defaultLocale: 'th' | 'lo' | 'en';
+  brandTheme?: Partial<GuestBrandThemeConfigDto> | undefined;
+  previewMenuPayload?: GuestMenuPayloadDto | undefined;
 }
 
 function escapeHtmlAttr(str: string): string {
@@ -38,6 +47,17 @@ function safeJsonForInlineScript(obj: unknown): string {
 
 export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
   const safeTitle = escapeHtmlAttr(options.storeName || 'RUBE-STOCK-POS Menu');
+  const normTheme = normalizeGuestBrandThemeConfig(options.brandTheme);
+  const palette = resolveGuestThemePalette(normTheme);
+  const imgRoutePrefix = options.previewMenuPayload ? '/api/catalog/image' : '/api/guest/image';
+
+  const initialBrandPayload = {
+    ...normTheme,
+    logoUrl: normTheme.logoImageFile ? `${imgRoutePrefix}/${encodeURIComponent(normTheme.logoImageFile)}` : null,
+    heroImageUrl: normTheme.heroImageFile ? `${imgRoutePrefix}/${encodeURIComponent(normTheme.heroImageFile)}` : null,
+    resolvedPalette: palette,
+  };
+
   const bootJson = safeJsonForInlineScript({
     outletId: options.initialOutletId || 'OUTLET-HQ',
     initialTable: options.initialTableLabel,
@@ -45,6 +65,9 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     isCaptiveMode: options.isCaptiveMode,
     entryChannel: options.entryChannel || (options.isCaptiveMode ? 'CAPTIVE' : 'QR'),
     defaultLocale: options.defaultLocale,
+    brandTheme: initialBrandPayload,
+    previewMode: Boolean(options.previewMenuPayload),
+    previewMenu: options.previewMenuPayload ?? null,
   });
 
   return `<!DOCTYPE html>
@@ -52,7 +75,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f766e" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" id="themeColorMeta" content="${escapeHtmlAttr(palette.themeColor)}" />
   <link rel="icon" href="data:," />
   <title>${safeTitle}</title>
   <style>
@@ -70,6 +94,83 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       font-style: normal;
       font-display: swap;
     }
+    @font-face {
+      font-family: 'Noto Sans Thai Local';
+      src: url('/fonts/noto-sans-thai-400.woff2') format('woff2');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Noto Sans Thai Local';
+      src: url('/fonts/noto-sans-thai-700.woff2') format('woff2');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Noto Serif Thai Local';
+      src: url('/fonts/noto-serif-thai-400.woff2') format('woff2');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Noto Serif Thai Local';
+      src: url('/fonts/noto-serif-thai-700.woff2') format('woff2');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Archivo Black Local';
+      src: url('/fonts/archivo-black-400.woff2') format('woff2');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Space Grotesk Local';
+      src: url('/fonts/space-grotesk-400.woff2') format('woff2');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Space Grotesk Local';
+      src: url('/fonts/space-grotesk-700.woff2') format('woff2');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Courier Prime Local';
+      src: url('/fonts/courier-prime-400.woff2') format('woff2');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Courier Prime Local';
+      src: url('/fonts/courier-prime-700.woff2') format('woff2');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Playfair Display Local';
+      src: url('/fonts/playfair-display-400.woff2') format('woff2');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Playfair Display Local';
+      src: url('/fonts/playfair-display-700.woff2') format('woff2');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
     @property --fade-start {
       syntax: "<length>";
       inherits: false;
@@ -81,26 +182,54 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       initial-value: 0px;
     }
     :root {
-      --canvas: #ffffff;
-      --surface-1: #f7fbfa;
-      --surface-2: #e9f5f3;
-      --hairline: #d4e3e0;
-      --ink: #0f2926;
-      --ink-soft: #284743;
-      --ink-muted: #476662;
-      --primary: #0d9488;
-      --primary-hover: #0f766e;
-      --primary-soft: #e6f7f5;
-      --danger: #b91c1c;
-      --danger-soft: #fee2e2;
-      --danger-border: #fca5a5;
-      --ok: #15803d;
-      --ok-soft: #dcfce7;
-      --ok-border: #86efac;
-      --warn: #b45309;
-      --warn-soft: #fef3c7;
-      --warn-border: #fcd34d;
+      color-scheme: ${palette.colorScheme};
+      --canvas: ${palette.canvas};
+      --surface-1: ${palette.surface1};
+      --surface-2: ${palette.surface2};
+      --hairline: ${palette.hairline};
+      --ink: ${palette.ink};
+      --ink-soft: ${palette.inkSoft};
+      --ink-muted: ${palette.inkMuted};
+      --primary: ${palette.accent};
+      --primary-hover: ${palette.accentHover};
+      --primary-ink: ${palette.accentInk};
+      --primary-text: ${palette.accentText};
+      --primary-soft: ${palette.accentSoft};
+      --badge-bg: ${palette.badgeBg};
+      --badge-ink: ${palette.badgeInk};
+      --ok: ${palette.ok};
+      --ok-soft: ${palette.okSoft};
+      --ok-border: ${palette.okBorder};
+      --warn: ${palette.warn};
+      --warn-soft: ${palette.warnSoft};
+      --warn-border: ${palette.warnBorder};
+      --danger: ${palette.danger};
+      --danger-soft: ${palette.dangerSoft};
+      --danger-border: ${palette.dangerBorder};
+      --border-w: ${palette.borderWidthPx}px;
+      --radius-card: ${palette.cardRadiusPx}px;
+      --radius-btn: ${palette.buttonRadiusPx}px;
+      --font-display: 'Space Grotesk Local', 'Noto Sans Lao Local', 'Noto Sans Thai Local', -apple-system, sans-serif;
+      --font-body: 'Noto Sans Lao Local', 'Noto Sans Thai Local', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'Courier Prime Local', ui-monospace, Consolas, monospace;
       --target-size: 40px;
+      accent-color: var(--primary);
+      scrollbar-color: var(--hairline) var(--surface-1);
+    }
+    :where([data-fonts="MODERN_CLEAN"]) {
+      --font-display: 'Space Grotesk Local', 'Noto Sans Lao Local', 'Noto Sans Thai Local', -apple-system, sans-serif;
+      --font-body: 'Noto Sans Lao Local', 'Noto Sans Thai Local', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'Courier Prime Local', ui-monospace, Consolas, monospace;
+    }
+    :where([data-fonts="EDITORIAL_DISPLAY"]) {
+      --font-display: 'Archivo Black Local', 'Noto Sans Thai Local', 'Noto Sans Lao Local', sans-serif;
+      --font-body: 'Space Grotesk Local', 'Noto Sans Thai Local', 'Noto Sans Lao Local', sans-serif;
+      --font-mono: 'Courier Prime Local', ui-monospace, Consolas, monospace;
+    }
+    :where([data-fonts="LUXURY_SERIF"]) {
+      --font-display: 'Playfair Display Local', 'Noto Serif Thai Local', 'Noto Sans Lao Local', serif;
+      --font-body: 'Space Grotesk Local', 'Noto Sans Thai Local', 'Noto Sans Lao Local', sans-serif;
+      --font-mono: 'Courier Prime Local', ui-monospace, Consolas, monospace;
     }
     @media (pointer: coarse) {
       :root { --target-size: 44px; }
@@ -115,16 +244,16 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       padding: 0;
       background: var(--canvas);
       color: var(--ink);
-      font-family: 'Noto Sans Lao Local', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans Thai', sans-serif;
+      font-family: var(--font-body);
       font-size: 15px;
-      line-height: 1.45;
+      line-height: 1.48;
       min-height: 100%;
       overflow-wrap: break-word;
     }
     img { max-inline-size: 100%; block-size: auto; }
     button, input, select { font-family: inherit; touch-action: manipulation; }
     :where(a:any-link, button, input, select):focus-visible {
-      outline: 3px solid var(--primary-hover);
+      outline: 3px solid var(--primary);
       outline-offset: 2px;
     }
     .visually-hidden:where(:not(:focus-within, :active)) {
@@ -138,28 +267,53 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       border: 0 !important;
       white-space: nowrap !important;
     }
-    .tnum { font-variant-numeric: tabular-nums; }
+    .tnum {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
     .icon-svg { width: 18px; height: 18px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
     .icon-sm { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+
+    /* Header & Monogram */
     .topbar {
       background: var(--surface-1);
-      border-bottom: 1px solid var(--hairline);
+      border-bottom: var(--border-w) solid var(--hairline);
       padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
     }
     .topbar-row {
-      max-width: 720px;
+      max-width: 760px;
       margin: 0 auto;
       display: flex;
       align-items: flex-start;
       justify-content: space-between;
       gap: 10px;
     }
+    .topbar-row > div:first-child { min-width: 0; flex: 1; display: flex; align-items: flex-start; gap: 10px; }
+    .brand-mark {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: var(--border-w) solid var(--hairline);
+      background: var(--ink);
+      color: var(--canvas);
+      font-family: var(--font-display);
+      font-size: 14px;
+      letter-spacing: 0.04em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .brand-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .store-title {
+      font-family: var(--font-display);
       font-size: 18px;
       font-weight: 700;
       color: var(--ink);
       margin: 0;
-      line-height: 1.25;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
       text-wrap: balance;
     }
     .store-sub {
@@ -175,7 +329,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      border-radius: 48px;
+      border-radius: var(--radius-btn);
       padding: 3px 10px;
       font-size: 12px;
       font-weight: 600;
@@ -185,8 +339,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .badge-primary {
       border-color: var(--primary);
-      background: var(--primary-soft);
-      color: var(--primary-hover);
+      background: var(--badge-bg);
+      color: var(--badge-ink);
     }
     .badge-ok {
       border-color: var(--ok-border);
@@ -203,10 +357,34 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       background: var(--danger-soft);
       color: var(--danger);
     }
+    .topbar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .topbar-service-btn {
+      min-width: 36px;
+      min-height: 36px;
+      padding: 0 10px;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-btn);
+      background: var(--canvas);
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+    .topbar-service-btn:hover { border-color: var(--primary); color: var(--primary-text); background: var(--surface-1); }
     .lang-bar {
       display: inline-flex;
-      border: 1px solid var(--hairline);
-      border-radius: 48px;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-btn);
       overflow: hidden;
       background: var(--canvas);
       flex-shrink: 0;
@@ -225,18 +403,59 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .lang-btn:hover { background: var(--surface-2); color: var(--ink); }
     .lang-btn.active {
-      background: var(--primary-hover);
-      color: #ffffff;
+      background: var(--primary);
+      color: var(--primary-ink);
     }
+
+    /* Main Container */
     .wrap {
-      max-width: 720px;
+      max-width: 760px;
       margin: 0 auto;
-      padding: 10px 16px calc(112px + env(safe-area-inset-bottom, 0px));
+      padding: 12px 16px calc(116px + env(safe-area-inset-bottom, 0px));
     }
-    .banner {
-      border: 1px solid var(--hairline);
+
+    /* Editorial Brand Hero */
+    .brand-hero {
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-card);
       background: var(--surface-1);
-      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+    .brand-hero-media {
+      width: 100%;
+      aspect-ratio: 16 / 7;
+      max-height: 210px;
+      object-fit: cover;
+      display: block;
+      border-bottom: var(--border-w) solid var(--hairline);
+      background: var(--surface-2);
+    }
+    .brand-hero-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .brand-hero-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--primary-text);
+    }
+    .brand-hero-tagline {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--ink-soft);
+    }
+
+    .banner {
+      border: var(--border-w) solid var(--hairline);
+      background: var(--surface-1);
+      border-radius: var(--radius-card);
       padding: 10px 12px;
       margin-bottom: 10px;
       font-size: 13px;
@@ -260,8 +479,9 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     .banner-info {
       border-color: var(--primary);
       background: var(--primary-soft);
-      color: var(--primary-hover);
+      color: var(--primary-text);
     }
+
     .btn {
       display: inline-flex;
       align-items: center;
@@ -270,8 +490,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       min-height: var(--target-size);
       min-width: var(--target-size);
       padding: 0 16px;
-      border-radius: 48px;
-      border: 1px solid var(--hairline);
+      border-radius: var(--radius-btn);
+      border: var(--border-w) solid var(--hairline);
       background: var(--canvas);
       color: var(--ink);
       font-size: 13px;
@@ -282,13 +502,13 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .btn:hover:not(:disabled) { border-color: var(--primary); background: var(--surface-1); }
     .btn-primary {
-      border-color: var(--primary-hover);
-      background: var(--primary-hover);
-      color: #ffffff;
+      border-color: var(--primary);
+      background: var(--primary);
+      color: var(--primary-ink);
     }
     .btn-primary:hover:not(:disabled) {
-      border-color: var(--ink);
-      background: var(--primary);
+      border-color: var(--primary-hover);
+      background: var(--primary-hover);
     }
     .btn-primary:disabled, .btn:disabled {
       opacity: 0.45;
@@ -305,58 +525,96 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       color: var(--danger);
     }
     .btn-sm { min-height: 36px; min-width: 36px; padding: 0 12px; font-size: 12px; }
-    .sticky-nav {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background: var(--canvas);
-      border-bottom: 1px solid var(--hairline);
-      margin: 0 -16px 12px;
-      padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 6px;
-    }
+
+    /* Clean Non-Sticky Underline Tabs */
     .tabs {
       display: flex;
-      gap: 8px;
-      margin-bottom: 8px;
+      gap: 4px;
+      border-bottom: var(--border-w) solid var(--hairline);
+      margin-bottom: 10px;
     }
     .tab-btn {
       position: relative;
       flex: 1;
-      min-height: var(--target-size);
-      border-radius: 48px;
-      border: 1px solid var(--hairline);
-      background: var(--canvas);
+      min-height: 42px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
       color: var(--ink-muted);
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 700;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+      padding: 8px 6px 10px;
+      transition: color 0.16s ease;
     }
+    .tab-btn:hover { color: var(--ink); }
     .tab-btn[aria-selected="true"], .tab-btn.active {
-      border-color: var(--primary-hover);
-      background: var(--primary-soft);
-      color: var(--primary-hover);
+      color: var(--primary-text);
     }
     .tab-btn[aria-selected="true"]::after {
       content: "";
       position: absolute;
-      inset: auto 18px 2px;
-      border-block-end: 3px solid var(--primary-hover);
-      border-radius: 3px;
+      inset: auto 12px -1px;
+      border-block-end: 3px solid var(--primary);
+      border-radius: 2px;
+    }
+
+    /* Ultra-Slim 1-Row Sticky Category & Expandable Search Bar */
+    .sticky-nav {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--canvas);
+      border-bottom: var(--border-w) solid var(--hairline);
+      margin: 0 -16px 14px;
+      padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+    }
+    .sticky-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .search-toggle-btn {
+      flex: none;
+      width: 38px;
+      height: 38px;
+      border-radius: var(--radius-btn);
+      border: var(--border-w) solid var(--hairline);
+      background: var(--surface-1);
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+    .search-toggle-btn:hover,
+    .search-toggle-btn[aria-expanded="true"],
+    .search-toggle-btn.has-query {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary-text);
     }
     .service-bar {
       display: flex;
-      gap: 8px;
-      margin-bottom: 10px;
-      flex-wrap: wrap;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .service-bar .btn {
+      width: 100%;
+      min-height: 48px;
+      justify-content: flex-start;
+      padding: 0 16px;
+      font-size: 14px;
     }
     .search-wrap {
       position: relative;
-      margin-bottom: 8px;
+      margin-top: 8px;
+      margin-bottom: 2px;
     }
     .search-icon {
       position: absolute;
@@ -369,8 +627,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     .search-box {
       width: 100%;
       min-height: var(--target-size);
-      border-radius: 48px;
-      border: 1px solid var(--hairline);
+      border-radius: var(--radius-btn);
+      border: var(--border-w) solid var(--hairline);
       background: var(--surface-1);
       padding: 0 44px 0 40px;
       font-size: 14px;
@@ -379,7 +637,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       transition: border-color 0.16s ease, background-color 0.16s ease;
     }
     .search-box:focus {
-      border-color: var(--primary-hover);
+      border-color: var(--primary);
       background: var(--canvas);
     }
     .search-clear {
@@ -400,12 +658,14 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .search-clear:hover { background: var(--surface-2); color: var(--ink); }
     .cat-strip {
+      flex: 1;
+      min-width: 0;
       display: flex;
       gap: 8px;
       overflow-x: auto;
       scroll-snap-type: inline proximity;
       scroll-padding-inline: 24px;
-      padding: 2px 2px 6px;
+      padding: 2px 2px;
       scrollbar-width: none;
       --fade-size: 24px;
       mask:
@@ -429,10 +689,10 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       flex: none;
       scroll-snap-align: start;
       white-space: nowrap;
-      border: 1px solid var(--hairline);
+      border: var(--border-w) solid var(--hairline);
       background: var(--canvas);
       color: var(--ink-soft);
-      border-radius: 48px;
+      border-radius: var(--radius-btn);
       min-height: 36px;
       padding: 0 14px;
       font-size: 13px;
@@ -445,14 +705,17 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .cat-pill:hover { border-color: var(--primary); background: var(--surface-1); }
     .cat-pill.active {
-      border-color: var(--primary-hover);
-      background: var(--primary-hover);
-      color: #ffffff;
+      border-color: var(--primary);
+      background: var(--primary);
+      color: var(--primary-ink);
     }
     .cat-count {
+      font-family: var(--font-mono);
       font-size: 11px;
       opacity: 0.85;
     }
+
+    /* Container-Reactive Cards & 3 Layout Presets */
     .grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -461,9 +724,25 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     @media (min-width: 600px) {
       .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+    }
+    @media (min-width: 640px) {
+      :where([data-layout="EDITORIAL_SHOWCASE"]) .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+    }
+    :where([data-layout="TASTING_LIST"]) .grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+
     .menu-card {
-      border: 1px solid var(--hairline);
-      border-radius: 10px;
+      container-type: inline-size;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-card);
       background: var(--canvas);
       overflow: hidden;
       display: flex;
@@ -471,7 +750,11 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       transition: border-color 0.16s ease, background-color 0.16s ease;
     }
     .menu-card:hover { border-color: var(--primary); }
-    .menu-card.in-cart { border-color: var(--primary-hover); border-width: 1.5px; }
+    .menu-card.in-cart {
+      border-color: var(--primary);
+      outline: 1.5px solid var(--primary);
+      outline-offset: -1.5px;
+    }
     .menu-card.soldout { opacity: 0.6; }
     .card {
       border: 0;
@@ -490,7 +773,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       height: 116px;
       width: 100%;
       background: var(--surface-1);
-      border-bottom: 1px solid var(--hairline);
+      border-bottom: var(--border-w) solid var(--hairline);
       position: relative;
       display: flex;
       align-items: center;
@@ -502,12 +785,32 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       height: 100%;
       object-fit: cover;
       display: block;
+      transition: transform 0.25s ease;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .menu-card:hover .card-img-wrap img { transform: scale(1.025); }
     }
     .card-placeholder {
+      font-family: var(--font-display);
       font-size: 24px;
       font-weight: 700;
       color: var(--ink-muted);
-      letter-spacing: 0.5px;
+      letter-spacing: 0.04em;
+    }
+    .card-dish-index {
+      position: absolute;
+      top: 0;
+      left: 0;
+      min-width: 36px;
+      padding: 4px 8px;
+      background: var(--canvas);
+      color: var(--ink);
+      border-right: var(--border-w) solid var(--hairline);
+      border-bottom: var(--border-w) solid var(--hairline);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
     }
     .card-qty-pill {
       position: absolute;
@@ -517,35 +820,78 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       height: 26px;
       padding: 0 8px;
       border-radius: 48px;
-      background: var(--primary-hover);
-      color: #ffffff;
+      background: var(--primary);
+      color: var(--primary-ink);
+      font-family: var(--font-mono);
       font-size: 12px;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border: 1px solid #ffffff;
+      border: 1px solid var(--canvas);
     }
     .card-body {
-      padding: 10px 10px 6px;
+      padding: 10px 12px 6px;
       display: flex;
       flex-direction: column;
       flex: 1;
       gap: 4px;
+      min-width: 0;
     }
     .card-cat {
+      font-family: var(--font-mono);
       font-size: 11px;
       color: var(--ink-muted);
-      font-weight: 600;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
     .card-name {
-      font-size: 14px;
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 15px;
       font-weight: 700;
       color: var(--ink);
-      line-height: 1.3;
+      line-height: 1.28;
+    }
+    .card-desc {
+      margin: 2px 0 0;
+      font-size: 13px;
+      line-height: 1.48;
+      color: var(--ink-soft);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .card-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .dish-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-btn);
+      background: var(--surface-1);
+      color: var(--ink-soft);
+    }
+    .dish-tag.featured {
+      border-color: var(--badge-ink);
+      background: var(--badge-bg);
+      color: var(--badge-ink);
     }
     .card-footer {
-      padding: 4px 10px 10px;
+      padding: 6px 12px 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -553,30 +899,112 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       margin-top: auto;
     }
     .card-price {
-      font-size: 14px;
+      font-family: var(--font-mono);
+      font-size: 15px;
       font-weight: 700;
-      color: var(--primary-hover);
+      color: var(--primary-text);
     }
+
+    /* EDITORIAL_SHOWCASE & @container Enhancements */
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .card-img-wrap {
+      height: auto;
+      aspect-ratio: 4 / 3;
+      max-height: 260px;
+    }
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .card-placeholder {
+      font-size: 38px;
+    }
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .card-body {
+      padding: 14px 16px 8px;
+      gap: 6px;
+    }
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .card-name {
+      font-size: 20px;
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+    }
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .card-desc {
+      -webkit-line-clamp: 3;
+      font-size: 14px;
+    }
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .card-footer {
+      border-top: 1px solid var(--hairline);
+      padding: 10px 16px 14px;
+    }
+    :where([data-layout="EDITORIAL_SHOWCASE"]) .card-price {
+      font-size: 17px;
+    }
+    @container (min-width: 300px) {
+      :where([data-layout="EDITORIAL_SHOWCASE"]) .card-name { font-size: 22px; }
+    }
+
+    /* TASTING_LIST Layout */
+    :where([data-layout="TASTING_LIST"]) .menu-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+    }
+    :where([data-layout="TASTING_LIST"]) .card {
+      display: grid;
+      grid-template-columns: 84px minmax(0, 1fr);
+      gap: 12px;
+      align-items: center;
+    }
+    :where([data-layout="TASTING_LIST"]) .card-img-wrap {
+      width: 84px;
+      height: 84px;
+      border-bottom: 0;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: calc(max(2px, var(--radius-card) - 2px));
+    }
+    :where([data-layout="TASTING_LIST"]) .card-dish-index {
+      min-width: 26px;
+      padding: 2px 5px;
+      font-size: 10px;
+      letter-spacing: 0.04em;
+    }
+    :where([data-layout="TASTING_LIST"]) .card-placeholder {
+      font-size: 19px;
+      padding-top: 12px;
+    }
+    :where([data-layout="TASTING_LIST"]) .card-body { padding: 0; }
+    :where([data-layout="TASTING_LIST"]) .card-footer {
+      flex-direction: column;
+      align-items: flex-end;
+      padding: 0;
+      margin-top: 0;
+      border-top: 0;
+    }
+    @media (max-width: 310px) {
+      :where([data-layout="TASTING_LIST"]) .menu-card { grid-template-columns: minmax(0, 1fr); }
+      :where([data-layout="TASTING_LIST"]) .card-footer { flex-direction: row; width: 100%; border-top: 1px solid var(--hairline); padding-top: 8px; }
+    }
+
     .plus-chip {
       min-width: 38px;
       min-height: 38px;
-      border-radius: 48px;
-      border: 1px solid var(--primary);
+      border-radius: var(--radius-btn);
+      border: var(--border-w) solid var(--primary);
       background: var(--primary-soft);
-      color: var(--primary-hover);
+      color: var(--primary-text);
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
       cursor: pointer;
-      padding: 0 8px;
+      padding: 0 10px;
       transition: background-color 0.16s ease, color 0.16s ease;
     }
-    .plus-chip:hover { background: var(--primary-hover); color: #ffffff; }
+    .plus-chip:hover { background: var(--primary); color: var(--primary-ink); }
     .card-stepper {
       display: inline-flex;
       align-items: center;
-      border: 1px solid var(--primary-hover);
-      border-radius: 48px;
+      border: var(--border-w) solid var(--primary);
+      border-radius: var(--radius-btn);
       background: var(--primary-soft);
       overflow: hidden;
     }
@@ -585,21 +1013,66 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       min-height: 34px;
       border: 0;
       background: transparent;
-      color: var(--primary-hover);
+      color: var(--primary-text);
       font-weight: 700;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
     }
-    .card-stepper button:hover { background: var(--primary-hover); color: #ffffff; }
+    .card-stepper button:hover { background: var(--primary); color: var(--primary-ink); }
     .card-stepper span {
-      min-width: 22px;
+      min-width: 24px;
       text-align: center;
-      font-size: 12px;
+      font-family: var(--font-mono);
+      font-size: 13px;
       font-weight: 700;
       color: var(--ink);
     }
+
+    /* Craft Highlights Band */
+    .craft-band {
+      margin-top: 22px;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-card);
+      background: var(--badge-bg);
+      color: var(--badge-ink);
+      padding: 16px;
+    }
+    .craft-title {
+      margin: 0 0 12px;
+      font-family: var(--font-display);
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .craft-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 440px) {
+      .craft-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    .craft-item {
+      border: 1px solid currentColor;
+      border-radius: var(--radius-card);
+      padding: 10px 12px;
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .craft-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      opacity: 0.85;
+      flex-shrink: 0;
+      padding-top: 2px;
+    }
+
+    /* Persistent Bottom Cart Dock */
     .cart-dock {
       position: fixed;
       left: 0;
@@ -607,17 +1080,17 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       bottom: 0;
       z-index: 25;
       background: var(--canvas);
-      border-top: 1px solid var(--hairline);
+      border-top: var(--border-w) solid var(--hairline);
       padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px));
     }
-    .cart-dock-inner { max-width: 720px; margin: 0 auto; }
+    .cart-dock-inner { max-width: 760px; margin: 0 auto; }
     .cart-dock-btn {
       width: 100%;
       min-height: 50px;
-      border-radius: 48px;
-      border: 0;
-      background: var(--primary-hover);
-      color: #ffffff;
+      border-radius: var(--radius-btn);
+      border: var(--border-w) solid var(--primary);
+      background: var(--primary);
+      color: var(--primary-ink);
       font-size: 15px;
       font-weight: 700;
       padding: 0 20px;
@@ -628,7 +1101,14 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       cursor: pointer;
       transition: background-color 0.16s ease;
     }
-    .cart-dock-btn:hover { background: var(--primary); }
+    .cart-dock-btn:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+    @supports (color: contrast-color(red)) {
+      .btn-primary, .cart-dock-btn, .card-qty-pill, .cat-pill.active, .lang-btn.active {
+        color: contrast-color(var(--primary));
+      }
+    }
+
     .toast-pill {
       position: fixed;
       left: 50%;
@@ -636,9 +1116,10 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       transform: translateX(-50%);
       z-index: 35;
       background: var(--ink);
-      color: #ffffff;
+      color: var(--canvas);
+      border: var(--border-w) solid var(--hairline);
       padding: 8px 16px;
-      border-radius: 48px;
+      border-radius: var(--radius-btn);
       font-size: 13px;
       font-weight: 600;
       display: none;
@@ -648,6 +1129,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       text-align: center;
     }
     .toast-pill.show { display: inline-flex; }
+
+    /* Native <dialog> Bottom Sheets */
     dialog.sheet-dialog {
       position: fixed;
       inset-block-start: auto;
@@ -659,8 +1142,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       max-height: 88dvh;
       max-height: 88vh;
       border: 0;
-      border-top: 1px solid var(--hairline);
-      border-radius: 18px 18px 0 0;
+      border-top: var(--border-w) solid var(--hairline);
+      border-radius: calc(max(8px, var(--radius-card))) calc(max(8px, var(--radius-card))) 0 0;
       background: var(--canvas);
       color: var(--ink);
       padding: 0;
@@ -690,15 +1173,15 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     dialog.sheet-dialog::backdrop {
       overflow: hidden;
       overscroll-behavior: contain;
-      background-color: rgba(15, 41, 38, 0);
+      background-color: rgba(12, 14, 13, 0);
       transition-property: background-color, display, overlay;
       transition-duration: 0.22s;
       transition-timing-function: ease-out;
       transition-behavior: allow-discrete;
     }
     dialog.sheet-dialog:where([open], .open):where(:not([data-closing]))::backdrop {
-      background-color: rgba(15, 41, 38, 0.5);
-      @starting-style { background-color: rgba(15, 41, 38, 0); }
+      background-color: rgba(12, 14, 13, 0.65);
+      @starting-style { background-color: rgba(12, 14, 13, 0); }
     }
     .sheet {
       padding: 16px 16px max(18px, env(safe-area-inset-bottom, 0px));
@@ -709,11 +1192,20 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       justify-content: space-between;
       gap: 12px;
       padding-bottom: 12px;
-      border-bottom: 1px solid var(--hairline);
+      border-bottom: var(--border-w) solid var(--hairline);
       margin-bottom: 14px;
     }
+    .sheet-item-thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: calc(max(2px, var(--radius-card) - 4px));
+      border: 1px solid var(--hairline);
+      object-fit: cover;
+      flex-shrink: 0;
+    }
     .sheet-title {
-      font-size: 18px;
+      font-family: var(--font-display);
+      font-size: 19px;
       font-weight: 700;
       margin: 0;
       color: var(--ink);
@@ -723,7 +1215,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       width: 40px;
       height: 40px;
       border-radius: 50%;
-      border: 1px solid var(--hairline);
+      border: var(--border-w) solid var(--hairline);
       background: var(--canvas);
       color: var(--ink-muted);
       cursor: pointer;
@@ -736,8 +1228,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     .mod-group {
       margin-bottom: 14px;
       padding: 10px 12px 6px;
-      border-radius: 8px;
-      border: 1px solid var(--hairline);
+      border-radius: var(--radius-card);
+      border: var(--border-w) solid var(--hairline);
       background: var(--surface-1);
     }
     .mod-group.invalid {
@@ -764,7 +1256,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       min-height: var(--target-size);
       padding: 8px 12px;
       border: 1px solid var(--hairline);
-      border-radius: 8px;
+      border-radius: var(--radius-card);
       margin-bottom: 8px;
       cursor: pointer;
       background: var(--canvas);
@@ -775,7 +1267,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .mod-option:hover { border-color: var(--primary); }
     .mod-option.selected {
-      border-color: var(--primary-hover);
+      border-color: var(--primary);
       background: var(--primary-soft);
       font-weight: 700;
     }
@@ -801,15 +1293,15 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     .input, .select {
       width: 100%;
       min-height: var(--target-size);
-      border: 1px solid var(--hairline);
-      border-radius: 8px;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-card);
       padding: 8px 12px;
-      font-size: 14px;
+      font-size: 16px;
       color: var(--ink);
       background: var(--canvas);
       margin-bottom: 12px;
     }
-    .input:focus, .select:focus { border-color: var(--primary-hover); outline: none; }
+    .input:focus, .select:focus { border-color: var(--primary); outline: none; }
     .qty-row {
       display: flex;
       align-items: center;
@@ -820,8 +1312,8 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     .stepper {
       display: inline-flex;
       align-items: center;
-      border: 1px solid var(--hairline);
-      border-radius: 48px;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-btn);
       overflow: hidden;
       background: var(--surface-1);
     }
@@ -842,19 +1334,36 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     .stepper span {
       min-width: 38px;
       text-align: center;
+      font-family: var(--font-mono);
       font-weight: 700;
+    }
+    .receipt-breakdown {
+      border: 1px dashed var(--hairline);
+      border-radius: var(--radius-card);
+      background: var(--surface-1);
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      display: grid;
+      gap: 3px;
+    }
+    .receipt-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--ink-soft);
     }
     .sheet-sticky-cta {
       position: sticky;
       bottom: 0;
       background: var(--canvas);
       padding-top: 10px;
-      border-top: 1px solid var(--hairline);
+      border-top: var(--border-w) solid var(--hairline);
       margin-top: 6px;
     }
     .cart-line {
-      border: 1px solid var(--hairline);
-      border-radius: 8px;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-card);
       padding: 10px 12px;
       margin-bottom: 8px;
       display: flex;
@@ -868,16 +1377,16 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       background: var(--danger-soft);
     }
     .tracker-card {
-      border: 1px solid var(--hairline);
-      border-radius: 10px;
+      border: var(--border-w) solid var(--hairline);
+      border-radius: var(--radius-card);
       padding: 14px;
       margin-bottom: 12px;
       background: var(--canvas);
     }
     .bill-summary-card {
-      border: 1.5px solid var(--primary-hover);
+      border: 2px solid var(--primary);
       background: var(--surface-1);
-      border-radius: 10px;
+      border-radius: var(--radius-card);
       padding: 14px;
       margin-bottom: 12px;
     }
@@ -889,7 +1398,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .step {
       border: 1px solid var(--hairline);
-      border-radius: 6px;
+      border-radius: var(--radius-card);
       padding: 8px 4px;
       text-align: center;
       font-size: 11px;
@@ -899,7 +1408,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     .step.done {
       border-color: var(--primary);
       background: var(--primary-soft);
-      color: var(--primary-hover);
+      color: var(--primary-text);
       font-weight: 700;
     }
     .step.ready {
@@ -910,71 +1419,98 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
     }
     .empty-state {
       border: 1px dashed var(--hairline);
-      border-radius: 10px;
+      border-radius: var(--radius-card);
       padding: 32px 16px;
       text-align: center;
       color: var(--ink-muted);
       font-size: 14px;
       background: var(--surface-1);
     }
-    .topbar-row > div:first-child { min-width: 0; flex: 1; }
     @media (pointer: coarse) {
-      .lang-btn, .btn-sm, .cat-pill {
+      .lang-btn, .btn-sm, .cat-pill, .topbar-service-btn, .search-toggle-btn {
         min-height: 44px;
         min-width: 44px;
       }
       .lang-btn { padding: 0 8px; }
+      .search-toggle-btn { width: 44px; height: 44px; }
       .search-box { padding-inline-end: 52px; }
       .search-clear { width: 44px; height: 44px; }
       .plus-chip, .card-stepper button, .stepper button {
         min-width: 44px;
         min-height: 44px;
       }
+      .close-btn { width: 44px; height: 44px; }
       .menu-card.in-cart .card-footer { flex-wrap: wrap; }
       .card-stepper { width: 100%; justify-content: space-between; }
     }
+    @media (forced-colors: active) {
+      .menu-card, .btn, .tab-btn, .cat-pill, .mod-option, .banner, .tracker-card, .bill-summary-card, .craft-band {
+        border: 1px solid CanvasText;
+      }
+      .btn-primary, .cart-dock-btn, .cat-pill.active, .lang-btn.active {
+        background: Highlight;
+        color: HighlightText;
+        border-color: HighlightText;
+      }
+      .menu-card.in-cart { outline: 2px solid Highlight; }
+    }
   </style>
 </head>
-<body>
+<body data-theme="${escapeHtmlAttr(normTheme.themePreset)}" data-scheme="${escapeHtmlAttr(palette.colorScheme)}" data-fonts="${escapeHtmlAttr(normTheme.fontPairing)}">
   <header class="topbar">
     <div class="topbar-row">
       <div>
-        <h1 class="store-title" id="storeNameEl">${safeTitle}</h1>
-        <div class="store-sub" id="storeSubEl"></div>
+        <span class="brand-mark" id="brandMarkEl">R</span>
+        <div style="min-width:0;">
+          <h1 class="store-title" id="storeNameEl">${safeTitle}</h1>
+          <div class="store-sub" id="storeSubEl"></div>
+        </div>
       </div>
-      <div class="lang-bar" role="group" aria-label="Language">
-        <button type="button" class="lang-btn" data-lang="lo">ລາວ</button>
-        <button type="button" class="lang-btn" data-lang="th">ไทย</button>
-        <button type="button" class="lang-btn" data-lang="en">EN</button>
+      <div class="topbar-actions">
+        <button type="button" id="openServiceBtn" class="topbar-service-btn" style="display:none;" aria-label="Service">
+          <svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        </button>
+        <div class="lang-bar" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="lo">ລາວ</button>
+          <button type="button" class="lang-btn" data-lang="th">ไทย</button>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+        </div>
       </div>
     </div>
   </header>
 
-  <main class="wrap" id="mainContent">
+  <main class="wrap" id="mainContent" data-layout="${escapeHtmlAttr(normTheme.layoutPreset)}" data-theme="${escapeHtmlAttr(normTheme.themePreset)}" data-fonts="${escapeHtmlAttr(normTheme.fontPairing)}">
     <div id="captiveBanner" class="banner" style="display:none;"></div>
     <div id="alertBanner" class="banner" role="alert" style="display:none;"></div>
+    <section id="brandHero" class="brand-hero" style="display:none;"></section>
+
+    <div class="tabs" role="tablist" aria-label="Navigation">
+      <button type="button" id="tabMenuBtn" class="tab-btn active" role="tab" aria-selected="true"></button>
+      <button type="button" id="tabOrdersBtn" class="tab-btn" role="tab" aria-selected="false"></button>
+    </div>
 
     <div class="sticky-nav" id="stickyNavBand">
-      <div class="tabs" role="tablist" aria-label="Navigation">
-        <button type="button" id="tabMenuBtn" class="tab-btn active" role="tab" aria-selected="true"></button>
-        <button type="button" id="tabOrdersBtn" class="tab-btn" role="tab" aria-selected="false"></button>
-      </div>
-      <div id="serviceBar" class="service-bar" style="display:none;"></div>
       <div id="menuControls">
-        <div class="search-wrap">
+        <div class="sticky-row">
+          <button type="button" id="searchToggleBtn" class="search-toggle-btn" aria-expanded="false" aria-controls="searchWrap" aria-label="Search">
+            <svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+          <div id="catStrip" class="cat-strip"></div>
+        </div>
+        <div class="search-wrap" id="searchWrap" style="display:none;">
           <svg class="icon-svg search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <label for="searchInput" id="searchInputLabel" class="visually-hidden">Search</label>
           <input type="search" id="searchInput" class="search-box" autocomplete="off" />
-          <button type="button" id="searchClearBtn" class="search-clear" style="display:none;" aria-label="Clear">
+          <button type="button" id="searchClearBtn" class="search-clear" aria-label="Clear">
             <svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
           </button>
         </div>
-        <div id="catStrip" class="cat-strip"></div>
       </div>
     </div>
 
     <section id="menuSection" role="tabpanel" aria-labelledby="tabMenuBtn">
       <div id="menuGrid" class="grid"></div>
+      <section id="brandStory" class="craft-band" style="display:none;"></section>
     </section>
 
     <section id="ordersSection" role="tabpanel" aria-labelledby="tabOrdersBtn" style="display:none;" hidden></section>
@@ -1000,6 +1536,19 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
   <!-- Cart & Submit Order Native Dialog Bottom Sheet -->
   <dialog id="cartSheetBackdrop" class="sheet-dialog" closedby="any" aria-labelledby="cartSheetTitle">
     <div class="sheet" id="cartSheetContent"></div>
+  </dialog>
+
+  <!-- Table Service (Call Staff / Request Bill) Native Dialog Bottom Sheet -->
+  <dialog id="serviceSheetBackdrop" class="sheet-dialog" closedby="any" aria-labelledby="serviceSheetTitle">
+    <div class="sheet">
+      <div class="sheet-header" style="align-items:center;">
+        <h2 class="sheet-title" id="serviceSheetTitle"></h2>
+        <button type="button" id="closeServiceSheetBtn" class="close-btn" aria-label="Close">
+          <svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="serviceBar" class="service-bar" style="display:none;"></div>
+    </div>
   </dialog>
 
   <script>
@@ -1084,6 +1633,18 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           qrOrderTag: 'สั่งผ่าน QR',
           lastUpdated: 'อัปเดตล่าสุด',
           clearFinished: 'ล้างประวัติที่จบแล้ว',
+          receiptBreakdownBase: 'ราคาจานหลัก',
+          craftHighlightsTitle: 'เอกลักษณ์และมาตรฐานของร้าน',
+          previewModeNotice: 'โหมดตัวอย่างการออกแบบ — บันทึกและเปิดเซิร์ฟเวอร์ QR เพื่อรับออเดอร์จริง',
+          badgeSIGNATURE: 'ซิกเนเจอร์',
+          badgeCHEF_PICK: 'เชฟแนะนำ',
+          badgeSPICY: 'รสเผ็ด',
+          badgeVEGETARIAN: 'มังสวิรัติ',
+          badgeVEGAN: 'วีแกน',
+          badgeGLUTEN_FREE: 'ปลอดกลูเตน',
+          serviceMenuTitle: 'บริการประจำโต๊ะ',
+          serviceBtnLabel: 'เรียกพนักงาน / ขอเช็คบิล',
+          searchToggleLabel: 'ค้นหาเมนู',
         },
         lo: {
           tabMenu: 'ເລືອກເມນູອາຫານ',
@@ -1159,6 +1720,18 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           qrOrderTag: 'ສັ່ງຜ່ານ QR',
           lastUpdated: 'ອັບເດດລ່າສຸດ',
           clearFinished: 'ລ້າງປະຫວັດທີ່ຈົບແລ້ວ',
+          receiptBreakdownBase: 'ລາຄາຫຼັກ',
+          craftHighlightsTitle: 'ເອກະລັກ ແລະ ມາດຕະຖານຂອງຮ້ານ',
+          previewModeNotice: 'ໂໝດຕົວຢ່າງການອອກແບບ — ບັນທຶກ ແລະ ເປີດເຊີບເວີ QR ເພື່ອຮັບອໍເດີຈິງ',
+          badgeSIGNATURE: 'ເມນູເດັດປະຈຳຮ້ານ',
+          badgeCHEF_PICK: 'ແນະນຳໂດຍເຊັບ',
+          badgeSPICY: 'ລົດເຜັດ',
+          badgeVEGETARIAN: 'ມັງສະວິລັດ',
+          badgeVEGAN: 'ວີແກນ',
+          badgeGLUTEN_FREE: 'ບໍ່ມີກລູເຕັນ',
+          serviceMenuTitle: 'ບໍລິການປະຈຳໂຕະ',
+          serviceBtnLabel: 'ເອີ້ນພະນັກງານ / ຂໍເຊັກບິນ',
+          searchToggleLabel: 'ຄົ້ນຫາເມນູ',
         },
         en: {
           tabMenu: 'Menu',
@@ -1234,6 +1807,18 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           qrOrderTag: 'QR Order',
           lastUpdated: 'Updated',
           clearFinished: 'Clear Finished',
+          receiptBreakdownBase: 'Base item',
+          craftHighlightsTitle: 'Our Craft & Standards',
+          previewModeNotice: 'Design Preview — Save & enable Guest QR Server for live orders',
+          badgeSIGNATURE: 'Signature',
+          badgeCHEF_PICK: "Chef's Pick",
+          badgeSPICY: 'Spicy',
+          badgeVEGETARIAN: 'Vegetarian',
+          badgeVEGAN: 'Vegan',
+          badgeGLUTEN_FREE: 'Gluten-Free',
+          serviceMenuTitle: 'Table Service',
+          serviceBtnLabel: 'Call Staff / Request Bill',
+          searchToggleLabel: 'Search menu',
         },
       };
 
@@ -1251,6 +1836,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         boxOn: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4" fill="currentColor" fill-opacity="0.15"/><path d="m8 12 3 3 5-6"/></svg>',
         boxOff: '<svg class="icon-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/></svg>',
         trash: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>',
+        spark: '<svg class="icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.8L20 10.5l-5 3.6L16.5 20 12 16.5 7.5 20 9 14.1l-5-3.6 6.1-1.7Z"/></svg>',
       };
 
       function readInitialLangFromUrl() {
@@ -1279,15 +1865,20 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         serviceBar: '',
         catStrip: '',
         menuGrid: '',
+        brandHero: '',
+        brandStory: '',
         ordersData: '',
+        themeSig: '',
       };
 
       const state = {
         lang: readInitialLangFromUrl() || BOOT.defaultLocale || 'th',
         tab: 'menu',
-        menu: null,
+        menu: BOOT.previewMenu || null,
+        brandTheme: BOOT.brandTheme || null,
         selectedCategoryId: 'ALL',
         search: '',
+        searchOpen: false,
         cart: [],
         selectedTable: BOOT.initialTable || '',
         customerName: '',
@@ -1314,38 +1905,41 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         lastOrdersSyncIso: '',
       };
 
-      try {
-        const savedIds = JSON.parse(window.localStorage.getItem(STORAGE_ORDERS_KEY) || '[]');
-        if (Array.isArray(savedIds)) {
-          state.trackedOrderIds = savedIds.slice(0, 15);
-        }
-        const savedTokens = JSON.parse(window.localStorage.getItem(STORAGE_TOKENS_KEY) || '{}');
-        if (savedTokens && typeof savedTokens === 'object') {
-          state.trackedOrderTokens = savedTokens;
-        }
-        const savedDraftRaw = window.localStorage.getItem(STORAGE_CART_KEY);
-        if (savedDraftRaw) {
-          const parsedDraft = JSON.parse(savedDraftRaw);
-          if (parsedDraft && typeof parsedDraft === 'object') {
-            if (Array.isArray(parsedDraft.cart)) {
-              state.cart = parsedDraft.cart.filter(function (l) {
-                return l && typeof l.variantId === 'string' && Number(l.quantityCount) >= 1;
-              });
-            }
-            if (!BOOT.initialTable && typeof parsedDraft.selectedTable === 'string' && parsedDraft.selectedTable) {
-              state.selectedTable = parsedDraft.selectedTable;
-            }
-            if (typeof parsedDraft.customerName === 'string') {
-              state.customerName = parsedDraft.customerName;
-            }
-            if (typeof parsedDraft.customerNote === 'string') {
-              state.customerNote = parsedDraft.customerNote;
+      if (!BOOT.previewMode) {
+        try {
+          const savedIds = JSON.parse(window.localStorage.getItem(STORAGE_ORDERS_KEY) || '[]');
+          if (Array.isArray(savedIds)) {
+            state.trackedOrderIds = savedIds.slice(0, 15);
+          }
+          const savedTokens = JSON.parse(window.localStorage.getItem(STORAGE_TOKENS_KEY) || '{}');
+          if (savedTokens && typeof savedTokens === 'object') {
+            state.trackedOrderTokens = savedTokens;
+          }
+          const savedDraftRaw = window.localStorage.getItem(STORAGE_CART_KEY);
+          if (savedDraftRaw) {
+            const parsedDraft = JSON.parse(savedDraftRaw);
+            if (parsedDraft && typeof parsedDraft === 'object') {
+              if (Array.isArray(parsedDraft.cart)) {
+                state.cart = parsedDraft.cart.filter(function (l) {
+                  return l && typeof l.variantId === 'string' && Number(l.quantityCount) >= 1;
+                });
+              }
+              if (!BOOT.initialTable && typeof parsedDraft.selectedTable === 'string' && parsedDraft.selectedTable) {
+                state.selectedTable = parsedDraft.selectedTable;
+              }
+              if (typeof parsedDraft.customerName === 'string') {
+                state.customerName = parsedDraft.customerName;
+              }
+              if (typeof parsedDraft.customerNote === 'string') {
+                state.customerNote = parsedDraft.customerNote;
+              }
             }
           }
-        }
-      } catch (_e) {}
+        } catch (_e) {}
+      }
 
       function persistCartDraft() {
+        if (BOOT.previewMode) return;
         try {
           window.localStorage.setItem(
             STORAGE_CART_KEY,
@@ -1366,6 +1960,68 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       function L() {
         return TEXT[state.lang] || TEXT.th;
+      }
+
+      function badgeLabel(badgeId) {
+        const key = 'badge' + String(badgeId || '').toUpperCase();
+        return L()[key] || String(badgeId || '');
+      }
+
+      function applyBrandThemeTokens(bt) {
+        if (!bt) return;
+        state.brandTheme = bt;
+        const themeSig = JSON.stringify(bt);
+        if (lastRenderSigs.themeSig === themeSig) return;
+        lastRenderSigs.themeSig = themeSig;
+        try {
+          const root = document.documentElement;
+          const bodyEl = document.body;
+          const mainEl = document.getElementById('mainContent');
+          const pal = bt.resolvedPalette;
+          if (bodyEl && typeof bodyEl.setAttribute === 'function') {
+            if (bt.themePreset) bodyEl.setAttribute('data-theme', bt.themePreset);
+            if (bt.fontPairing) bodyEl.setAttribute('data-fonts', bt.fontPairing);
+            if (pal && pal.colorScheme) bodyEl.setAttribute('data-scheme', pal.colorScheme);
+          }
+          if (mainEl && typeof mainEl.setAttribute === 'function') {
+            if (bt.layoutPreset) mainEl.setAttribute('data-layout', bt.layoutPreset);
+            if (bt.themePreset) mainEl.setAttribute('data-theme', bt.themePreset);
+            if (bt.fontPairing) mainEl.setAttribute('data-fonts', bt.fontPairing);
+          }
+          if (pal && root && root.style && typeof root.style.setProperty === 'function') {
+            root.style.setProperty('color-scheme', pal.colorScheme);
+            root.style.setProperty('--canvas', pal.canvas);
+            root.style.setProperty('--surface-1', pal.surface1);
+            root.style.setProperty('--surface-2', pal.surface2);
+            root.style.setProperty('--hairline', pal.hairline);
+            root.style.setProperty('--ink', pal.ink);
+            root.style.setProperty('--ink-soft', pal.inkSoft);
+            root.style.setProperty('--ink-muted', pal.inkMuted);
+            root.style.setProperty('--primary', pal.accent);
+            root.style.setProperty('--primary-hover', pal.accentHover);
+            root.style.setProperty('--primary-ink', pal.accentInk);
+            root.style.setProperty('--primary-text', pal.accentText);
+            root.style.setProperty('--primary-soft', pal.accentSoft);
+            root.style.setProperty('--badge-bg', pal.badgeBg);
+            root.style.setProperty('--badge-ink', pal.badgeInk);
+            root.style.setProperty('--ok', pal.ok);
+            root.style.setProperty('--ok-soft', pal.okSoft);
+            root.style.setProperty('--ok-border', pal.okBorder);
+            root.style.setProperty('--warn', pal.warn);
+            root.style.setProperty('--warn-soft', pal.warnSoft);
+            root.style.setProperty('--warn-border', pal.warnBorder);
+            root.style.setProperty('--danger', pal.danger);
+            root.style.setProperty('--danger-soft', pal.dangerSoft);
+            root.style.setProperty('--danger-border', pal.dangerBorder);
+            root.style.setProperty('--border-w', pal.borderWidthPx + 'px');
+            root.style.setProperty('--radius-card', pal.cardRadiusPx + 'px');
+            root.style.setProperty('--radius-btn', pal.buttonRadiusPx + 'px');
+            const metaTheme = document.getElementById('themeColorMeta');
+            if (metaTheme && typeof metaTheme.setAttribute === 'function') {
+              metaTheme.setAttribute('content', pal.themeColor);
+            }
+          }
+        } catch (_e) {}
       }
 
       function announcePolite(msg) {
@@ -1486,38 +2142,31 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           '<button type="button" id="copyUrlBtn" class="btn btn-sm">' + esc(L().copyLink) + '</button>';
         const btn = document.getElementById('copyUrlBtn');
         if (btn) {
-          const fallbackCopy = function (targetUrl) {
-            if (document.execCommand) {
-              try {
-                const ta = document.createElement('textarea');
-                ta.value = targetUrl;
-                ta.style.position = 'fixed';
-                ta.style.opacity = '0';
-                document.body.appendChild(ta);
-                ta.select();
-                const ok = document.execCommand('copy');
-                document.body.removeChild(ta);
-                if (ok !== false) {
-                  btn.textContent = L().copied;
-                  showToast(L().copied);
-                  return;
-                }
-              } catch (_err) {}
-            }
-            setBanner(targetUrl, 'info', '');
-          };
-          btn.onclick = function () {
-            const targetUrl = stripCaptiveParamFromUrl(window.location.href);
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(targetUrl).then(function () {
+          btn.onclick = async function () {
+            const targetHref = stripCaptiveParamFromUrl(window.location.href);
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(targetHref);
                 btn.textContent = L().copied;
-                showToast(L().copied);
-              }).catch(function () {
-                fallbackCopy(targetUrl);
-              });
-            } else {
-              fallbackCopy(targetUrl);
-            }
+                return;
+              }
+            } catch (_e) {}
+            try {
+              const ta = document.createElement('textarea');
+              ta.value = targetHref;
+              if (typeof ta.setAttribute === 'function') ta.setAttribute('readonly', '');
+              ta.style.position = 'fixed';
+              ta.style.left = '-9999px';
+              document.body.appendChild(ta);
+              if (typeof ta.select === 'function') ta.select();
+              const ok = document.execCommand && document.execCommand('copy');
+              document.body.removeChild(ta);
+              if (ok) {
+                btn.textContent = L().copied;
+                return;
+              }
+            } catch (_e2) {}
+            setBanner(targetHref, 'info');
           };
         }
       }
@@ -1537,6 +2186,17 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           const searchLabelEl = document.getElementById('searchInputLabel');
           if (searchLabelEl) searchLabelEl.textContent = L().searchPlaceholder;
         } catch (_e) {}
+
+        const storeNameText = state.menu ? state.menu.storeName : (document.getElementById('storeNameEl') ? document.getElementById('storeNameEl').textContent : 'R');
+        const markEl = document.getElementById('brandMarkEl');
+        if (markEl) {
+          const logoUrl = state.brandTheme && state.brandTheme.logoUrl;
+          const nextMark = logoUrl
+            ? '<img src="' + esc(logoUrl) + '" alt="' + esc(storeNameText) + '" />'
+            : esc(firstGraphemes(storeNameText || 'R', 2));
+          if (markEl.innerHTML !== nextMark) markEl.innerHTML = nextMark;
+        }
+
         const titleEl = document.getElementById('storeNameEl');
         const subEl = document.getElementById('storeSubEl');
         if (state.menu && titleEl && subEl) {
@@ -1554,6 +2214,79 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
             badges.push('<span class="badge badge-primary">' + esc(L().nfcTagBadge) + '</span>');
           }
           subEl.innerHTML = badges.join('');
+        }
+      }
+
+      function renderBrandHeroAndStory() {
+        const bt = state.brandTheme;
+        const heroEl = document.getElementById('brandHero');
+        const storyEl = document.getElementById('brandStory');
+        if (heroEl) {
+          const showHero = Boolean(
+            state.tab === 'menu' &&
+            bt &&
+            (bt.heroImageUrl || bt.heroTagline || bt.themePreset !== 'EMERALD_BISTRO' || bt.layoutPreset === 'EDITORIAL_SHOWCASE')
+          );
+          if (!showHero) {
+            if (lastRenderSigs.brandHero !== 'HIDDEN') {
+              heroEl.style.display = 'none';
+              heroEl.innerHTML = '';
+              lastRenderSigs.brandHero = 'HIDDEN';
+            }
+          } else {
+            const addr = state.menu && state.menu.storeAddress ? state.menu.storeAddress : '';
+            const storeN = state.menu ? state.menu.storeName : '';
+            const nextHeroHtml =
+              (bt.heroImageUrl
+                ? '<img class="brand-hero-media" src="' + esc(bt.heroImageUrl) + '" alt="' + esc(storeN || 'Restaurant cover') + '" />'
+                : '') +
+              ((bt.heroTagline || addr)
+                ? '<div class="brand-hero-body">' +
+                    (storeN ? '<span class="brand-hero-kicker">' + esc(storeN) + '</span>' : '') +
+                    (bt.heroTagline ? '<p class="brand-hero-tagline">' + esc(bt.heroTagline) + '</p>' : '') +
+                    (addr ? '<div style="font-size:12px;color:var(--ink-muted);">' + esc(addr) + '</div>' : '') +
+                  '</div>'
+                : '');
+            if (!nextHeroHtml) {
+              heroEl.style.display = 'none';
+              lastRenderSigs.brandHero = 'HIDDEN';
+            } else {
+              heroEl.style.display = 'block';
+              if (lastRenderSigs.brandHero !== nextHeroHtml) {
+                heroEl.innerHTML = nextHeroHtml;
+                lastRenderSigs.brandHero = nextHeroHtml;
+              }
+            }
+          }
+        }
+
+        if (storyEl) {
+          const items = (bt && Array.isArray(bt.methodHighlights)) ? bt.methodHighlights : [];
+          if (state.tab !== 'menu' || items.length === 0) {
+            if (lastRenderSigs.brandStory !== 'HIDDEN') {
+              storyEl.style.display = 'none';
+              storyEl.innerHTML = '';
+              lastRenderSigs.brandStory = 'HIDDEN';
+            }
+          } else {
+            const nextStoryHtml =
+              '<h2 class="craft-title">' + esc(L().craftHighlightsTitle) + '</h2>' +
+              '<div class="craft-grid">' +
+                items.map(function (txt, i) {
+                  return (
+                    '<div class="craft-item">' +
+                      '<span class="craft-num">0' + (i + 1) + '</span>' +
+                      '<span>' + esc(txt) + '</span>' +
+                    '</div>'
+                  );
+                }).join('') +
+              '</div>';
+            storyEl.style.display = 'block';
+            if (lastRenderSigs.brandStory !== nextStoryHtml) {
+              storyEl.innerHTML = nextStoryHtml;
+              lastRenderSigs.brandStory = nextStoryHtml;
+            }
+          }
         }
       }
 
@@ -1584,6 +2317,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         const menuSec = document.getElementById('menuSection');
         const ordSec = document.getElementById('ordersSection');
         const menuCtrl = document.getElementById('menuControls');
+        const stickyNav = document.getElementById('stickyNavBand');
         if (menuSec) {
           menuSec.style.display = isMenu ? 'block' : 'none';
           menuSec.hidden = !isMenu;
@@ -1595,6 +2329,10 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         if (menuCtrl) {
           menuCtrl.style.display = isMenu ? 'block' : 'none';
         }
+        if (stickyNav) {
+          stickyNav.style.display = isMenu ? 'block' : 'none';
+        }
+        renderBrandHeroAndStory();
         renderServiceBar();
       }
 
@@ -1617,10 +2355,32 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         }
       }
 
+      function openServiceSheet() {
+        if (!state.menu || isOrderingLocked()) return;
+        renderServiceBar();
+        openDialogSheet(document.getElementById('serviceSheetBackdrop'));
+      }
+
+      function closeServiceSheet() {
+        void closeDialogSheet(document.getElementById('serviceSheetBackdrop'));
+      }
+
       function renderServiceBar() {
         const bar = document.getElementById('serviceBar');
-        if (!bar) return;
+        const openBtn = document.getElementById('openServiceBtn');
+        const titleEl = document.getElementById('serviceSheetTitle');
         const canCall = Boolean(state.menu && !isOrderingLocked());
+        if (openBtn) {
+          openBtn.style.display = canCall ? 'inline-flex' : 'none';
+          if (typeof openBtn.setAttribute === 'function') {
+            openBtn.setAttribute('aria-label', L().serviceBtnLabel);
+            openBtn.setAttribute('title', L().serviceBtnLabel);
+          }
+        }
+        if (titleEl) {
+          titleEl.textContent = L().serviceMenuTitle;
+        }
+        if (!bar) return;
         if (!canCall) {
           if (lastRenderSigs.serviceBar !== 'HIDDEN') {
             bar.style.display = 'none';
@@ -1636,14 +2396,14 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         const billConfirm = state.servicePendingConfirm === 'REQUEST_BILL';
 
         const nextHtml =
-          '<button type="button" id="callStaffBtn" class="btn btn-sm' + (staffConfirm ? ' btn-warn' : '') + '" style="flex:1;"' + (staffLeft > 0 ? ' disabled' : '') + '>' +
+          '<button type="button" id="callStaffBtn" class="btn' + (staffConfirm ? ' btn-warn' : '') + '"' + (staffLeft > 0 ? ' disabled' : '') + '>' +
             ICONS.bell + '<span>' + esc(
               staffLeft > 0
                 ? L().callStaff + ' (' + L().cooldownPrefix + ' ' + staffLeft + L().secUnit + ')'
                 : staffConfirm ? L().confirmCallStaff : L().callStaff
             ) + '</span>' +
           '</button>' +
-          '<button type="button" id="requestBillBtn" class="btn btn-sm' + (billConfirm ? ' btn-warn' : '') + '" style="flex:1;"' + (billLeft > 0 ? ' disabled' : '') + '>' +
+          '<button type="button" id="requestBillBtn" class="btn' + (billConfirm ? ' btn-warn' : '') + '"' + (billLeft > 0 ? ' disabled' : '') + '>' +
             ICONS.receipt + '<span>' + esc(
               billLeft > 0
                 ? L().requestBill + ' (' + L().cooldownPrefix + ' ' + billLeft + L().secUnit + ')'
@@ -1687,6 +2447,12 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       async function sendServiceCall(callType) {
         if (!state.menu || isOrderingLocked()) return;
+        if (BOOT.previewMode) {
+          renderServiceBar();
+          closeServiceSheet();
+          showToast(L().previewModeNotice);
+          return;
+        }
         const tableToSend = (state.menu.lockedTableLabel && state.menu.signedTableValid)
           ? state.menu.lockedTableLabel
           : (state.selectedTable || (state.menu.tableLabels && state.menu.tableLabels[0]) || 'T01');
@@ -1706,6 +2472,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
           state.serviceCooldownUntil[callType] = Date.now() + 15000;
           renderServiceBar();
+          closeServiceSheet();
           showToast(L().serviceCallSent + ' (' + tableToSend + ')');
           setBanner(L().serviceCallSent + ' (' + tableToSend + ')', 'ok', '');
         } catch (err) {
@@ -1790,14 +2557,34 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         } catch (_e) {}
       }
 
+      function syncSearchVisibility() {
+        const isOpen = Boolean(state.searchOpen || state.search.trim().length > 0);
+        const wrap = document.getElementById('searchWrap');
+        const toggleBtn = document.getElementById('searchToggleBtn');
+        if (wrap) {
+          wrap.style.display = isOpen ? 'block' : 'none';
+        }
+        if (toggleBtn) {
+          if (typeof toggleBtn.setAttribute === 'function') {
+            toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            toggleBtn.setAttribute('aria-label', L().searchToggleLabel);
+            toggleBtn.setAttribute('title', L().searchToggleLabel);
+          }
+          if (toggleBtn.classList) {
+            toggleBtn.classList.toggle('has-query', state.search.trim().length > 0);
+          }
+        }
+      }
+
       function renderCategoriesAndMenu() {
+        syncSearchVisibility();
         const searchEl = document.getElementById('searchInput');
         if (searchEl) searchEl.placeholder = L().searchPlaceholder;
         const searchLabelEl = document.getElementById('searchInputLabel');
         if (searchLabelEl) searchLabelEl.textContent = L().searchPlaceholder;
         const clearBtn = document.getElementById('searchClearBtn');
         if (clearBtn) {
-          clearBtn.style.display = state.search.trim().length > 0 ? 'inline-flex' : 'none';
+          clearBtn.style.display = 'inline-flex';
           if (typeof clearBtn.setAttribute === 'function') {
             clearBtn.setAttribute('aria-label', L().clearSearch);
           }
@@ -1854,8 +2641,11 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           if (state.selectedCategoryId !== 'ALL' && it.categoryId !== state.selectedCategoryId) {
             return false;
           }
-          if (q && it.itemName.toLowerCase().indexOf(q) === -1 && it.categoryName.toLowerCase().indexOf(q) === -1) {
-            return false;
+          if (q) {
+            const nameHit = it.itemName.toLowerCase().indexOf(q) !== -1;
+            const catHit = it.categoryName.toLowerCase().indexOf(q) !== -1;
+            const descHit = it.description ? it.description.toLowerCase().indexOf(q) !== -1 : false;
+            if (!nameHit && !catHit && !descHit) return false;
           }
           return true;
         });
@@ -1870,17 +2660,38 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         }
 
         const orderingLocked = isOrderingLocked();
-        const nextGridHtml = filtered.map(function (it) {
+        const bt = state.brandTheme || {};
+        const showNumbers = bt.showDishNumbers !== false && bt.layoutPreset !== 'QUICK_GRID';
+        const showTagsAndDesc = bt.layoutPreset !== 'QUICK_GRID';
+
+        const nextGridHtml = filtered.map(function (it, idx) {
           const initials = firstGraphemes(it.itemName || 'M', 2);
           const inCartQty = getVariantCartQty(it.variantId);
           const itemModGroups = resolveModifierGroupsForItem(it);
+          const indexText = String(idx + 1).padStart(2, '0');
           const imgHtml = it.imageUrl
             ? '<img src="' + esc(it.imageUrl) + '" alt="' + esc(it.itemName) + '" loading="lazy" />'
             : '<div class="card-placeholder">' + esc(initials) + '</div>';
+          const indexBadgeHtml = showNumbers
+            ? '<span class="card-dish-index">' + indexText + '</span>'
+            : '';
           const qtyOverlayHtml = inCartQty > 0
             ? '<span class="card-qty-pill tnum">' + inCartQty + '</span>'
             : '';
           const canOrderItem = it.isAvailable && !orderingLocked;
+          const badgesArr = Array.isArray(it.badges) ? it.badges : [];
+          const tagsHtml = badgesArr.length > 0
+            ? '<div class="card-tags">' +
+                (showTagsAndDesc ? badgesArr : badgesArr.slice(0, 1)).map(function (b) {
+                  const isFeat = b === 'SIGNATURE' || b === 'CHEF_PICK';
+                  return '<span class="dish-tag' + (isFeat ? ' featured' : '') + '">' +
+                    (isFeat ? ICONS.spark : '') + '<span>' + esc(badgeLabel(b)) + '</span></span>';
+                }).join('') +
+              '</div>'
+            : '';
+          const descHtml = showTagsAndDesc && it.description
+            ? '<p class="card-desc">' + esc(it.description) + '</p>'
+            : '';
 
           let actionHtml = '';
           if (!it.isAvailable) {
@@ -1911,19 +2722,23 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           const cardClass = !it.isAvailable ? ' soldout' : (orderingLocked ? ' locked' : '');
           const wrapClass = 'menu-card' + (!it.isAvailable ? ' soldout' : '') + (inCartQty > 0 ? ' in-cart' : '');
           return (
-            '<div class="' + wrapClass + '">' +
+            '<article class="' + wrapClass + '">' +
               '<button type="button" class="card' + cardClass + '" data-vid="' + esc(it.variantId) + '"' + (canOrderItem ? '' : ' disabled') + '>' +
-                '<div class="card-img-wrap">' + imgHtml + qtyOverlayHtml + '</div>' +
+                '<div class="card-img-wrap">' + imgHtml + indexBadgeHtml + qtyOverlayHtml + '</div>' +
                 '<div class="card-body">' +
-                  '<div class="card-cat">' + esc(it.categoryName) + '</div>' +
-                  '<div class="card-name">' + esc(it.itemName) + '</div>' +
+                  '<header>' +
+                    '<span class="card-cat">' + esc(it.categoryName) + '</span>' +
+                    '<h2 class="card-name">' + esc(it.itemName) + '</h2>' +
+                  '</header>' +
+                  descHtml +
+                  tagsHtml +
                 '</div>' +
               '</button>' +
-              '<div class="card-footer">' +
+              '<footer class="card-footer">' +
                 '<span class="card-price tnum">' + esc(formatSatang(it.priceSatang)) + '</span>' +
                 actionHtml +
-              '</div>' +
-            '</div>'
+              '</footer>' +
+            '</article>'
           );
         }).join('');
 
@@ -1988,7 +2803,6 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         document.getElementById('cartDockTotal').textContent = formatSatang(totalSatang);
       }
 
-      // Native <dialog> open/close helpers compatible with modern browsers + Safari + Phase 8K mock DOM
       let cachedDisplayTransition = null;
       function canTransitionDisplay() {
         if (cachedDisplayTransition !== null) return cachedDisplayTransition;
@@ -2152,12 +2966,22 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         const missingGroups = state.itemValidationAttempted ? findMissingRequiredGroups(groups) : [];
         const missingSet = {};
         missingGroups.forEach(function (g) { missingSet[g.id] = true; });
+        const itemBadges = Array.isArray(item.badges) ? item.badges : [];
 
         let html =
           '<div class="sheet-header">' +
-            '<div>' +
-              '<h1 class="sheet-title" id="itemSheetTitle">' + esc(item.itemName) + '</h1>' +
-              '<div class="store-sub tnum">' + esc(formatSatang(item.priceSatang)) + (item.unitName ? ' / ' + esc(item.unitName) : '') + ' · ' + esc(item.categoryName) + '</div>' +
+            '<div style="display:flex;align-items:flex-start;gap:12px;min-width:0;">' +
+              (item.imageUrl ? '<img class="sheet-item-thumb" src="' + esc(item.imageUrl) + '" alt="' + esc(item.itemName) + '" />' : '') +
+              '<div style="min-width:0;">' +
+                '<h1 class="sheet-title" id="itemSheetTitle">' + esc(item.itemName) + '</h1>' +
+                '<div class="store-sub tnum">' + esc(formatSatang(item.priceSatang)) + (item.unitName ? ' / ' + esc(item.unitName) : '') + ' · ' + esc(item.categoryName) + '</div>' +
+                (item.description ? '<p style="margin:6px 0 0;font-size:13px;color:var(--ink-soft);">' + esc(item.description) + '</p>' : '') +
+                (itemBadges.length > 0
+                  ? '<div class="card-tags" style="margin-top:6px;">' +
+                      itemBadges.map(function (b) { return '<span class="dish-tag">' + esc(badgeLabel(b)) + '</span>'; }).join('') +
+                    '</div>'
+                  : '') +
+              '</div>' +
             '</div>' +
             '<button type="button" class="close-btn" id="closeItemSheetBtn" aria-label="Close">' + ICONS.close + '</button>' +
           '</div>';
@@ -2194,6 +3018,18 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           html += '</div>';
         });
 
+        const receiptRowsHtml =
+          '<div class="receipt-breakdown">' +
+            '<div class="receipt-row"><span>' + esc(L().receiptBreakdownBase) + '</span><span class="tnum">' + esc(formatSatang(item.priceSatang)) + '</span></div>' +
+            selectedModObjs.map(function (m) {
+              const d = m.priceDeltaSatang > 0 ? '+' + formatSatang(m.priceDeltaSatang) : (m.priceDeltaSatang < 0 ? formatSatang(m.priceDeltaSatang) : L().free);
+              return '<div class="receipt-row"><span>+ ' + esc(m.name) + '</span><span class="tnum">' + esc(d) + '</span></div>';
+            }).join('') +
+            (state.itemQty > 1
+              ? '<div class="receipt-row" style="border-top:1px solid var(--hairline);padding-top:3px;font-weight:700;color:var(--ink);"><span>' + esc(L().qtyLabel) + ' × ' + state.itemQty + '</span><span class="tnum">' + esc(formatSatang(lineTotal)) + '</span></div>'
+              : '') +
+          '</div>';
+
         html +=
           '<label class="field-label" for="itemNoteInput"><span>' + esc(L().noteLabel) + '</span><span class="tnum" id="itemNoteLen">' + state.itemNote.length + '/120</span></label>' +
           '<input type="text" id="itemNoteInput" class="input" maxlength="120" value="' + esc(state.itemNote) + '" placeholder="' + esc(L().notePlaceholder) + '" />' +
@@ -2206,6 +3042,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
             '</div>' +
           '</div>' +
           '<div class="sheet-sticky-cta">' +
+            (selectedModObjs.length > 0 || state.itemQty > 1 ? receiptRowsHtml : '') +
             (state.itemError
               ? '<div id="itemSheetAlert" class="banner banner-warn" role="alert" style="margin-bottom:8px;"><span>' + esc(state.itemError) + '</span></div>'
               : '') +
@@ -2332,7 +3169,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         reconcileCartWithMenu();
         renderCartSheet();
         openDialogSheet(document.getElementById('cartSheetBackdrop'));
-        void loadMenu({ silent: true });
+        if (!BOOT.previewMode) void loadMenu({ silent: true });
       }
 
       function closeCartSheet() {
@@ -2389,7 +3226,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
                   (line.unavailable ? '<span class="badge badge-danger">' + esc(L().soldOut) + '</span>' : '') +
                 '</div>' +
                 (modsStr ? '<div style="font-size:12px;color:var(--ink-muted);">+ ' + esc(modsStr) + '</div>' : '') +
-                (line.note ? '<div style="font-size:12px;color:var(--primary-hover);">Note: ' + esc(line.note) + '</div>' : '') +
+                (line.note ? '<div style="font-size:12px;color:var(--primary-text);">Note: ' + esc(line.note) + '</div>' : '') +
                 '<div class="tnum" style="font-size:13px;font-weight:700;margin-top:4px;">' + esc(formatSatang(lineTotal)) + '</div>' +
               '</div>' +
               '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">' +
@@ -2497,6 +3334,11 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
 
       async function submitGuestOrder() {
         if (state.submitting || state.cart.length === 0 || !state.menu) return;
+        if (BOOT.previewMode) {
+          closeCartSheet();
+          showToast(L().previewModeNotice);
+          return;
+        }
         if (isOrderingLocked()) {
           state.cartError = getLockReasonText();
           setBanner(state.cartError, 'error', state.menu.signedTableExpired ? 'expired' : 'required');
@@ -2631,7 +3473,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
                 '<span class="badge badge-primary">' + esc(L().tablePrefix) + ' ' + esc(ord.tableLabel) + '</span>' +
                 (ord.customerName ? '<span class="badge">' + esc(ord.customerName) + '</span>' : '') +
               '</div>' +
-              '<strong class="tnum" style="color:var(--primary-hover);">' + esc(formatSatang(ord.estimatedTotalSatang)) + '</strong>' +
+              '<strong class="tnum" style="color:var(--primary-text);">' + esc(formatSatang(ord.estimatedTotalSatang)) + '</strong>' +
             '</div>' +
             statusHtml +
             '<div style="border-top:1px solid var(--surface-2);padding-top:8px;">' + linesHtml + '</div>' +
@@ -2694,7 +3536,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
                 (summary.pendingConfirmTotalSatang > 0
                   ? '<div style="display:flex;justify-content:space-between;color:var(--warn);"><span>' + esc(L().pendingBillLabel) + '</span><strong class="tnum">' + esc(formatSatang(summary.pendingConfirmTotalSatang)) + '</strong></div>'
                   : '') +
-                '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;margin-top:4px;border-top:1px solid var(--hairline);font-size:16px;"><strong>' + esc(L().combinedBillLabel) + '</strong><strong class="tnum" style="color:var(--primary-hover);">' + esc(formatSatang(summary.combinedEstimatedTotalSatang)) + '</strong></div>' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;margin-top:4px;border-top:1px solid var(--hairline);font-size:16px;"><strong>' + esc(L().combinedBillLabel) + '</strong><strong class="tnum" style="color:var(--primary-text);">' + esc(formatSatang(summary.combinedEstimatedTotalSatang)) + '</strong></div>' +
               '</div>' +
               (staffLines.length > 0
                 ? '<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--hairline);font-size:12px;">' +
@@ -2724,7 +3566,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
                   '<strong style="font-size:15px;">' + esc(L().deviceSummaryTitle) + '</strong>' +
                   '<div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">' + esc(L().deviceSummaryHint) + '</div>' +
                 '</div>' +
-                '<strong class="tnum" style="font-size:18px;color:var(--primary-hover);">' + esc(formatSatang(activeSum)) + '</strong>' +
+                '<strong class="tnum" style="font-size:18px;color:var(--primary-text);">' + esc(formatSatang(activeSum)) + '</strong>' +
               '</div>' +
             '</div>';
         }
@@ -2778,6 +3620,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
       }
 
       async function pollTrackedOrders() {
+        if (BOOT.previewMode) return;
         let changed = false;
         if (state.menu && state.menu.signedTableValid && state.menu.lockedTableLabel && BOOT.initialToken) {
           try {
@@ -2833,7 +3676,65 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         }
       }
 
+      function applyLoadedMenuData(data) {
+        state.menu = data;
+        if (data.brandTheme) {
+          applyBrandThemeTokens(data.brandTheme);
+        }
+        if (data.tableBillSummary !== undefined) {
+          state.tableBillSummary = data.tableBillSummary;
+          if (data.tableBillSummary) {
+            state.lastOrdersSyncIso = new Date().toTimeString().slice(0, 8);
+          }
+        }
+        const candidateTable = data.lockedTableLabel || state.selectedTable || '';
+        if (data.lockedTableLabel && data.signedTableValid) {
+          state.selectedTable = data.lockedTableLabel;
+        } else if (Array.isArray(data.tableLabels) && data.tableLabels.length > 0) {
+          const matchedTable = candidateTable
+            ? data.tableLabels.find(function (tbl) {
+                return String(tbl).toUpperCase() === String(candidateTable).toUpperCase();
+              })
+            : null;
+          state.selectedTable = matchedTable || data.tableLabels[0];
+        } else if (!state.selectedTable) {
+          state.selectedTable = data.lockedTableLabel || 'T01';
+        }
+        reconcileCartWithMenu();
+        if (data.signedTableExpired) {
+          state.cart = [];
+          state.tableBillSummary = null;
+          persistCartDraft();
+          closeItemSheet();
+          closeCartSheet();
+          setBanner(L().signedExpired, 'error', 'expired');
+        } else if (!data.signedTableValid && !data.allowOpenTableSelection) {
+          state.cart = [];
+          state.tableBillSummary = null;
+          persistCartDraft();
+          closeItemSheet();
+          closeCartSheet();
+          setBanner(L().signedRequiredOnly, 'error', 'required');
+        } else if (state.lockBannerMode) {
+          setBanner('', 'info', '');
+        }
+        renderTopbar();
+        renderCaptiveBanner();
+        renderTabs();
+        renderCategoriesAndMenu();
+        renderCartDock();
+        if (state.tab === 'orders') renderOrdersTracker();
+        const cartDlg = document.getElementById('cartSheetBackdrop');
+        if (cartDlg && (cartDlg.open || (cartDlg.classList && cartDlg.classList.contains('open')))) {
+          renderCartSheet();
+        }
+      }
+
       async function loadMenu(opts) {
+        if (BOOT.previewMode && BOOT.previewMenu) {
+          applyLoadedMenuData(BOOT.previewMenu);
+          return;
+        }
         const silent = Boolean(opts && opts.silent);
         try {
           const qs = new URLSearchParams();
@@ -2846,54 +3747,7 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
           const res = await fetch('/api/guest/menu' + (qs.toString() ? '?' + qs.toString() : ''));
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || L().loadError);
-          state.menu = data;
-          if (data.tableBillSummary !== undefined) {
-            state.tableBillSummary = data.tableBillSummary;
-            if (data.tableBillSummary) {
-              state.lastOrdersSyncIso = new Date().toTimeString().slice(0, 8);
-            }
-          }
-          const candidateTable = data.lockedTableLabel || state.selectedTable || '';
-          if (data.lockedTableLabel && data.signedTableValid) {
-            state.selectedTable = data.lockedTableLabel;
-          } else if (Array.isArray(data.tableLabels) && data.tableLabels.length > 0) {
-            const matchedTable = candidateTable
-              ? data.tableLabels.find(function (tbl) {
-                  return String(tbl).toUpperCase() === String(candidateTable).toUpperCase();
-                })
-              : null;
-            state.selectedTable = matchedTable || data.tableLabels[0];
-          } else if (!state.selectedTable) {
-            state.selectedTable = data.lockedTableLabel || 'T01';
-          }
-          reconcileCartWithMenu();
-          if (data.signedTableExpired) {
-            state.cart = [];
-            state.tableBillSummary = null;
-            persistCartDraft();
-            closeItemSheet();
-            closeCartSheet();
-            setBanner(L().signedExpired, 'error', 'expired');
-          } else if (!data.signedTableValid && !data.allowOpenTableSelection) {
-            state.cart = [];
-            state.tableBillSummary = null;
-            persistCartDraft();
-            closeItemSheet();
-            closeCartSheet();
-            setBanner(L().signedRequiredOnly, 'error', 'required');
-          } else if (state.lockBannerMode) {
-            setBanner('', 'info', '');
-          }
-          renderTopbar();
-          renderCaptiveBanner();
-          renderTabs();
-          renderCategoriesAndMenu();
-          renderCartDock();
-          if (state.tab === 'orders') renderOrdersTracker();
-          const cartDlg = document.getElementById('cartSheetBackdrop');
-          if (cartDlg && (cartDlg.open || (cartDlg.classList && cartDlg.classList.contains('open')))) {
-            renderCartSheet();
-          }
+          applyLoadedMenuData(data);
         } catch (err) {
           if (!silent) {
             setBanner(err && err.message ? err.message : L().loadError, 'error', '');
@@ -2938,21 +3792,58 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         renderOrdersTracker();
         void pollTrackedOrders();
       };
+      const searchToggle = document.getElementById('searchToggleBtn');
+      if (searchToggle) {
+        searchToggle.onclick = function () {
+          state.searchOpen = !state.searchOpen;
+          if (!state.searchOpen && state.search) {
+            state.search = '';
+            const si = document.getElementById('searchInput');
+            if (si) si.value = '';
+            renderCategoriesAndMenu();
+          } else {
+            syncSearchVisibility();
+            if (state.searchOpen) {
+              const si = document.getElementById('searchInput');
+              if (si && typeof si.focus === 'function') si.focus();
+            }
+          }
+        };
+      }
       document.getElementById('searchInput').oninput = function (e) {
         state.search = e.target.value;
+        if (state.search.length > 0) state.searchOpen = true;
         renderCategoriesAndMenu();
       };
       const searchClr = document.getElementById('searchClearBtn');
       if (searchClr) {
         searchClr.onclick = function () {
+          const hadQuery = state.search.trim().length > 0;
           state.search = '';
           const si = document.getElementById('searchInput');
           if (si) {
             si.value = '';
-            if (typeof si.focus === 'function') si.focus();
+          }
+          if (!hadQuery) {
+            state.searchOpen = false;
+          } else if (si && typeof si.focus === 'function') {
+            si.focus();
           }
           renderCategoriesAndMenu();
         };
+      }
+      const openSvcBtn = document.getElementById('openServiceBtn');
+      if (openSvcBtn) openSvcBtn.onclick = openServiceSheet;
+      const closeSvcBtn = document.getElementById('closeServiceSheetBtn');
+      if (closeSvcBtn) closeSvcBtn.onclick = closeServiceSheet;
+      const svcDlgEl = document.getElementById('serviceSheetBackdrop');
+      if (svcDlgEl) {
+        svcDlgEl.onclick = function (e) {
+          if (e.target === e.currentTarget) closeServiceSheet();
+        };
+        wireDialogBehaviors(svcDlgEl, function () {
+          state.servicePendingConfirm = '';
+        });
       }
       document.getElementById('openCartBtn').onclick = openCartSheet;
 
@@ -2976,13 +3867,18 @@ export function renderGuestMenuHtml(options: GuestHtmlRenderOptions): string {
         });
       }
 
+      if (BOOT.brandTheme) {
+        applyBrandThemeTokens(BOOT.brandTheme);
+      }
       renderTopbar();
       renderCaptiveBanner();
       renderTabs();
       void loadMenu({ silent: false });
-      void pollTrackedOrders();
-      window.setInterval(function () { void pollTrackedOrders(); }, 4000);
-      window.setInterval(function () { void loadMenu({ silent: true }); }, 25000);
+      if (!BOOT.previewMode) {
+        void pollTrackedOrders();
+        window.setInterval(function () { void pollTrackedOrders(); }, 4000);
+        window.setInterval(function () { void loadMenu({ silent: true }); }, 25000);
+      }
     })();
   </script>
 </body>

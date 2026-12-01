@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import test from 'node:test';
 import * as vm from 'node:vm';
 import {
+  autoAdjustAccentForContrast,
   buildNfcTableTagPackage,
   buildTableMenuUrl,
   buildTableNfcUrl,
@@ -15,11 +16,14 @@ import {
   DEFAULT_QR_ORDERING_CONFIG,
   encodeNdefMessageBytes,
   encodeNdefUriRecordSpec,
+  GUEST_THEME_PRESET_TOKENS,
   NFC_CHIP_USABLE_NDEF_BYTES,
   normalizeQrOrderingConfig,
+  resolveGuestThemePalette,
   sanitizeHostOverride,
   wrapNdefInType2TlvBytes,
 } from '../../packages/shared-contracts/src/qr-ordering.ts';
+import { OFFLINE_FONT_ASSETS } from '../../packages/ui-presentation/src/server/offline-font-assets.ts';
 import {
   openA4TableQrPrintWindow,
   renderA4TableQrCardsHtml,
@@ -5270,6 +5274,321 @@ test('Phase 8R: Per-item modifier bindings (item_modifier_groups), Zero-Trust cr
       `${guestBase}/api/guest/table-orders?t=T04&s=${encodeURIComponent(signedToken)}`
     );
     assert.equal(phoneBAfterSettle.status, 403);
+  } finally {
+    await server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 8S: Brand Studio WCAG contrast math, presets, editorial copy/badges, brand images, 375px preview isolation & 13 offline WOFF2 fonts', async () => {
+  // 1. Verify all 4 preset palettes meet WCAG AA >= 4.50:1 button + text contrast
+  for (const presetId of Object.keys(GUEST_THEME_PRESET_TOKENS) as Array<
+    keyof typeof GUEST_THEME_PRESET_TOKENS
+  >) {
+    const resolved = resolveGuestThemePalette({ themePreset: presetId });
+    assert.ok(
+      resolved.buttonContrastRatioX100 >= 450,
+      `${presetId} button contrast must be >= 4.50:1 (got ${resolved.buttonContrastRatioX100})`
+    );
+    assert.ok(
+      resolved.textContrastRatioX100 >= 450,
+      `${presetId} text contrast on canvas must be >= 4.50:1 (got ${resolved.textContrastRatioX100})`
+    );
+  }
+
+  // 2. Verify Auto-Fix WCAG Guard adjusts unreadable accents (pale yellow on cream, near-black on obsidian)
+  const lightFix = autoAdjustAccentForContrast('#FBF5EE', 'light', '#FEF08A', 450);
+  assert.ok(lightFix.buttonContrastRatioX100 >= 450);
+  assert.ok(lightFix.textContrastRatioX100 >= 450);
+  const darkFix = autoAdjustAccentForContrast('#0C0C0E', 'dark', '#262626', 450);
+  assert.ok(darkFix.buttonContrastRatioX100 >= 450);
+  assert.ok(darkFix.textContrastRatioX100 >= 450);
+
+  // 3. E2E POS + Guest Server + Offline Font Assets + Editorial Copy/Badges + Brand Preview
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-pos-phase8s-brand-'));
+  const dbPath = path.join(tmpDir, 'rube_phase8s.db');
+  const guestPort = await getFreeTcpPort();
+  const server = new RubePosInteractiveAppServer({
+    dbPath,
+    requireFirstRunWizard: false,
+    enforceApiSessionAuth: true,
+  });
+
+  try {
+    const { url: posBase } = await server.start(0, '127.0.0.1');
+    const pinLogin = async (pin: string, userId?: string) => {
+      const r = await fetch(`${posBase}/api/auth/pin-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, ...(userId ? { userId } : {}) }),
+      });
+      assert.equal(r.status, 200);
+      const data = (await r.json()) as { sessionToken: string };
+      return {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${data.sessionToken}`,
+      };
+    };
+    const ownerHeaders = await pinLogin('999999', 'USR-OWNER-01');
+
+    // Create cashier user to verify RBAC on brand-image (403) vs brand-preview (200)
+    await fetch(`${posBase}/api/auth/users`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        username: 'cashier8s',
+        displayName: 'Cashier 8S',
+        role: 'CASHIER',
+        pin: '246810',
+        active: true,
+      }),
+    });
+    const cashierHeaders = await pinLogin('246810');
+
+    // 1x1 transparent PNG data URL
+    const tinyPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    const cashierUploadRes = await fetch(`${posBase}/api/qr-ordering/brand-image`, {
+      method: 'POST',
+      headers: cashierHeaders,
+      body: JSON.stringify({ kind: 'LOGO', dataUrl: tinyPngDataUrl }),
+    });
+    assert.equal(cashierUploadRes.status, 403, 'Cashier must not upload brand images');
+
+    const logoRes = await fetch(`${posBase}/api/qr-ordering/brand-image`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ kind: 'LOGO', dataUrl: tinyPngDataUrl }),
+    });
+    assert.equal(logoRes.status, 200);
+    const logoJson = (await logoRes.json()) as {
+      ok: boolean;
+      filename: string | null;
+      config: { brandTheme?: { logoImageFile: string | null } };
+    };
+    assert.ok(logoJson.ok && logoJson.filename?.startsWith('brand-logo-'));
+
+    const heroRes = await fetch(`${posBase}/api/qr-ordering/brand-image`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ kind: 'HERO', dataUrl: tinyPngDataUrl }),
+    });
+    assert.equal(heroRes.status, 200);
+    const heroJson = (await heroRes.json()) as {
+      ok: boolean;
+      filename: string | null;
+    };
+    assert.ok(heroJson.ok && heroJson.filename?.startsWith('brand-hero-'));
+
+    // Configure Brand Studio preset + enable Guest QR server
+    const cfgSaveRes = await fetch(`${posBase}/api/qr-ordering/config`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        enabled: true,
+        port: guestPort,
+        allowOpenTableSelection: true,
+        tableLabels: ['T01', 'T02'],
+        brandTheme: {
+          themePreset: 'EDITORIAL_TRATTORIA',
+          layoutPreset: 'EDITORIAL_SHOWCASE',
+          fontPairing: 'LUXURY_SERIF',
+          cornerRadius: 'SHARP',
+          customAccentHex: '#FEF08A',
+          heroTagline: 'Crafted live every evening',
+          logoImageFile: logoJson.filename,
+          heroImageFile: heroJson.filename,
+          showDishNumbers: true,
+          methodHighlights: ['Organic Beans', 'Slow Fermented', 'Wood Fired'],
+        },
+      }),
+    });
+    assert.equal(cfgSaveRes.status, 200);
+    const guestBase = `http://127.0.0.1:${guestPort}`;
+
+    // Upsert menu item with editorial description & badges
+    const dishRes = await fetch(`${posBase}/api/catalog/variant`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        variantId: 'VAR-P8S-TRUFFLE',
+        itemId: 'ITM-P8S-TRUFFLE',
+        itemName: 'Truffle Tagliatelle',
+        sku: 'SKU-P8S-TRUFFLE',
+        categoryId: 'CAT-CAFE',
+        unitName: 'plate',
+        priceSatang: 32000,
+        defaultPurchaseCostMicroBaht: 100000000,
+        isComposite: true,
+        initialStockMilli: 20000,
+        lowStockThresholdMilli: 2000,
+        active: true,
+        menuDescription: 'Hand-rolled ribbon pasta tossed with black truffle butter.',
+        menuBadges: ['SIGNATURE', 'CHEF_PICK', 'SPICY'],
+      }),
+    });
+    assert.equal(dishRes.status, 200);
+
+    // Fetch live Guest Menu payload (Port 4174) and verify brandTheme + item editorial fields
+    const menuRes = await fetch(`${guestBase}/api/guest/menu?t=T01`);
+    assert.equal(menuRes.status, 200);
+    const menuJson = (await menuRes.json()) as {
+      brandTheme?: {
+        themePreset: string;
+        layoutPreset: string;
+        fontPairing: string;
+        cornerRadius: string;
+        logoUrl: string | null;
+        heroImageUrl?: string | null;
+        resolvedPalette?: { buttonContrastRatioX100: number; textContrastRatioX100: number };
+      };
+      items: Array<{ variantId: string; description?: string; badges?: string[] }>;
+    };
+    assert.equal(menuJson.brandTheme?.themePreset, 'EDITORIAL_TRATTORIA');
+    assert.equal(menuJson.brandTheme?.layoutPreset, 'EDITORIAL_SHOWCASE');
+    assert.equal(menuJson.brandTheme?.fontPairing, 'LUXURY_SERIF');
+    assert.equal(menuJson.brandTheme?.cornerRadius, 'SHARP');
+    assert.ok(menuJson.brandTheme?.logoUrl?.startsWith('/api/guest/image/brand-logo-'));
+    assert.ok(menuJson.brandTheme?.heroImageUrl?.startsWith('/api/guest/image/brand-hero-'));
+    assert.ok((menuJson.brandTheme?.resolvedPalette?.buttonContrastRatioX100 ?? 0) >= 450);
+
+    const truffleItem = menuJson.items.find((it) => it.variantId === 'VAR-P8S-TRUFFLE');
+    assert.equal(
+      truffleItem?.description,
+      'Hand-rolled ribbon pasta tossed with black truffle butter.'
+    );
+    assert.deepEqual(truffleItem?.badges, ['SIGNATURE', 'CHEF_PICK', 'SPICY']);
+
+    // Verify Guest server serves brand images (200) and blocks traversal/unknown files (404)
+    const guestLogoRes = await fetch(`${guestBase}${menuJson.brandTheme!.logoUrl!}`);
+    assert.equal(guestLogoRes.status, 200);
+    assert.equal(guestLogoRes.headers.get('content-type'), 'image/png');
+    const badGuestImg = await fetch(`${guestBase}/api/guest/image/not-allowed-file.png`);
+    assert.equal(badGuestImg.status, 404);
+
+    // Verify all 13 bundled offline fonts return 200 font/woff2 from BOTH POS (4173) & Guest (4174)
+    for (const fontRoute of Object.keys(OFFLINE_FONT_ASSETS)) {
+      const guestFontRes = await fetch(`${guestBase}${fontRoute}`);
+      assert.equal(guestFontRes.status, 200, `Guest server must serve ${fontRoute}`);
+      assert.equal(guestFontRes.headers.get('content-type'), 'font/woff2');
+      const posFontRes = await fetch(`${posBase}${fontRoute}`);
+      assert.equal(posFontRes.status, 200, `POS server must serve ${fontRoute}`);
+      assert.equal(posFontRes.headers.get('content-type'), 'font/woff2');
+    }
+
+    // Verify sandboxed Brand Studio srcDoc preview iframe (Origin: null, Sec-Fetch-Site: cross-site)
+    // can load offline WOFF2 fonts & local brand images while untrusted origins remain blocked (403)
+    const sandboxFontRes = await fetch(`${posBase}/fonts/archivo-black-400.woff2`, {
+      headers: { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(sandboxFontRes.status, 200);
+    assert.equal(sandboxFontRes.headers.get('access-control-allow-origin'), '*');
+    const sandboxImgRes = await fetch(
+      `${posBase}/api/catalog/image/${encodeURIComponent(logoJson.filename!)}`,
+      { headers: { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' } }
+    );
+    assert.equal(sandboxImgRes.status, 200);
+    const evilImgRes = await fetch(
+      `${posBase}/api/catalog/image/${encodeURIComponent(logoJson.filename!)}`,
+      { headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' } }
+    );
+    assert.equal(evilImgRes.status, 403);
+
+    // Verify POS Brand Preview endpoint works for Cashier (200) & embeds previewMode:true + theme tokens
+    const previewRes = await fetch(`${posBase}/api/qr-ordering/brand-preview`, {
+      method: 'POST',
+      headers: cashierHeaders,
+      body: JSON.stringify({
+        outletId: 'OUTLET-HQ',
+        locale: 'en',
+        brandTheme: {
+          themePreset: 'MIDNIGHT_OMAKASE',
+          layoutPreset: 'TASTING_LIST',
+          fontPairing: 'EDITORIAL_DISPLAY',
+        },
+      }),
+    });
+    assert.equal(previewRes.status, 200);
+    const previewJson = (await previewRes.json()) as { html: string };
+    assert.ok(previewJson.html.includes('"previewMode":true'));
+    assert.ok(previewJson.html.includes('data-layout="TASTING_LIST"'));
+    assert.ok(previewJson.html.includes('data-theme="MIDNIGHT_OMAKASE"'));
+    assert.ok(previewJson.html.includes('data-fonts="EDITORIAL_DISPLAY"'));
+
+    // Verify Preview VM runs standalone without issuing network fetches when previewMode:true
+    const previewScriptMatch = /<script>([\s\S]*?)<\/script>/.exec(previewJson.html);
+    assert.ok(previewScriptMatch?.[1]);
+    let previewFetchCount = 0;
+    const elementsMap = new Map<string, Record<string, unknown>>();
+    const makePreviewEl = (id: string) => ({
+      id,
+      style: {},
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      disabled: false,
+      setAttribute: () => {},
+      getAttribute: () => null,
+      classList: { toggle: () => {}, add: () => {}, remove: () => {}, contains: () => false },
+      querySelectorAll: () => [],
+    });
+    const previewCtx = vm.createContext({
+      window: {
+        location: { href: `${posBase}/preview` },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        setInterval: () => 0,
+        clearInterval: () => {},
+      },
+      document: {
+        documentElement: { lang: 'en', style: { setProperty: () => {} }, setAttribute: () => {} },
+        body: { setAttribute: () => {}, appendChild: () => {}, removeChild: () => {} },
+        getElementById: (id: string) => {
+          if (!elementsMap.has(id)) elementsMap.set(id, makePreviewEl(id));
+          return elementsMap.get(id)!;
+        },
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makePreviewEl(`tmp-${tag}`),
+      },
+      navigator: { clipboard: { writeText: async () => {} } },
+      fetch: async () => {
+        previewFetchCount += 1;
+        throw new Error('Preview mode must not call fetch()');
+      },
+      URLSearchParams,
+      URL,
+      Intl,
+      JSON,
+      Date,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      Map,
+      Set,
+      Error,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      clearInterval: () => {},
+    });
+    vm.runInContext(previewScriptMatch[1]!, previewCtx);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(previewFetchCount, 0, 'Preview mode must render embedded menu with zero fetch() calls');
+
+    // Remove uploaded logo image and confirm 404 cleanup on Guest server
+    const removeLogoRes = await fetch(`${posBase}/api/qr-ordering/brand-image`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ kind: 'LOGO', dataUrl: null }),
+    });
+    assert.equal(removeLogoRes.status, 200);
+    const removedGuestLogo = await fetch(`${guestBase}${menuJson.brandTheme!.logoUrl!}`);
+    assert.equal(removedGuestLogo.status, 404);
   } finally {
     await server.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });

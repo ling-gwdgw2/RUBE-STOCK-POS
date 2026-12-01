@@ -30,6 +30,7 @@ import {
   parseDecimalStringToScaledInt,
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import { formatMicroUnitCostForInput } from '../../../../shared-contracts/src/currency.ts';
+import { GUEST_MENU_BADGE_IDS } from '../../../../shared-contracts/src/qr-ordering.ts';
 import { PhysicalScannerStreamBuffer } from '../../hooks/usePhysicalScanner.ts';
 import { generateValidInternalEan13 } from '../../../../hal-drivers/src/barcode/mod.ts';
 import { posTransport, resolveBackendAssetUrl } from '../api/pos-transport.ts';
@@ -39,6 +40,7 @@ import type {
   CatalogVariantDetailDto,
   CategoryDto,
   ComponentRole,
+  GuestMenuBadgeId,
   StaffUserDto,
 } from '../types.ts';
 import { compressImageFileToDataUrl } from '../utils/image-helper.ts';
@@ -60,6 +62,15 @@ import {
   type BarcodeQueueEntry,
 } from './BarcodeLabelPrintWorkspace.tsx';
 import { ConfirmDialog, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+
+const MENU_BADGE_LABELS: Record<GuestMenuBadgeId, { th: string; lo: string; en: string }> = {
+  SIGNATURE: { th: 'ซิกเนเจอร์', lo: 'ຊິກເນເຈີ', en: 'Signature' },
+  CHEF_PICK: { th: 'เชฟแนะนำ', lo: 'ເຊຟແນະນຳ', en: "Chef's Pick" },
+  SPICY: { th: 'รสเผ็ด', lo: 'ລົດເຜັດ', en: 'Spicy' },
+  VEGETARIAN: { th: 'มังสวิรัติ', lo: 'ມັງສະວິລັດ', en: 'Vegetarian' },
+  VEGAN: { th: 'วีแกน', lo: 'ວີແກນ', en: 'Vegan' },
+  GLUTEN_FREE: { th: 'ปลอดกลูเตน', lo: 'ປອດກລູເຕັນ', en: 'Gluten-Free' },
+};
 
 interface WarehouseWorkspaceProps {
   outletId?: string;
@@ -156,6 +167,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   const [prodActive, setProdActive] = useState(true);
   const [prodModBindingMode, setProdModBindingMode] = useState<'AUTO' | 'CUSTOM'>('AUTO');
   const [prodModifierGroupIds, setProdModifierGroupIds] = useState<string[]>([]);
+  const [prodMenuDesc, setProdMenuDesc] = useState('');
+  const [prodMenuBadges, setProdMenuBadges] = useState<GuestMenuBadgeId[]>([]);
   const [prodImagePreviewUrl, setProdImagePreviewUrl] = useState<string | null>(null);
   const [prodImagePendingDataUrl, setProdImagePendingDataUrl] = useState<
     string | null | undefined
@@ -461,6 +474,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       setProdActive(true);
       setProdModBindingMode('AUTO');
       setProdModifierGroupIds([]);
+      setProdMenuDesc('');
+      setProdMenuBadges([]);
       setProdImagePreviewUrl(null);
       setProdImagePendingDataUrl(undefined);
       setInlineCatOpen(false);
@@ -494,6 +509,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         setProdModBindingMode('AUTO');
         setProdModifierGroupIds([]);
       }
+      setProdMenuDesc(v.menuDescription ?? '');
+      setProdMenuBadges(Array.isArray(v.menuBadges) ? [...v.menuBadges] : []);
       setProdImagePreviewUrl(resolveBackendAssetUrl(v.imageUrl));
       setProdImagePendingDataUrl(undefined);
       setInlineCatOpen(false);
@@ -588,13 +605,17 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       const isAnyCatalogScanTarget =
         scanAttr === 'true' || scanAttr === 'catalog-search';
 
+      // Never intercept typing inside <textarea> or <select> (both catalog tab & product modal)
+      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+
       // Inside catalog tab (not modal): ignore typing in normal inputs unless it's the scan bar or catalog search
       if (
         listenInCatalog &&
         target &&
-        (target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          (target.tagName === 'INPUT' && !isAnyCatalogScanTarget))
+        target.tagName === 'INPUT' &&
+        !isAnyCatalogScanTarget
       ) {
         return;
       }
@@ -716,6 +737,12 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         isWeightedScale: bootstrap.profile === 'HOSPITALITY' ? false : prodIsScale,
         active: prodActive,
         ...(prodModBindingMode === 'CUSTOM' ? { modifierGroupIds: prodModifierGroupIds } : {}),
+        ...(bootstrap.profile !== 'RETAIL'
+          ? {
+              menuDescription: prodMenuDesc.trim(),
+              menuBadges: prodMenuBadges,
+            }
+          : {}),
         performedByUserId: currentUser.id,
       });
 
@@ -3281,6 +3308,84 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
                   </p>
                 </div>
               )}
+            </div>
+          )}
+
+          {bootstrap.profile !== 'RETAIL' && (
+            <div className="sm:col-span-2 rounded-[4px] border border-hairline bg-surface-1 p-3.5 space-y-3">
+              <div>
+                <label
+                  htmlFor={`${uid}-prod-menu-desc`}
+                  className="block text-xs font-medium text-ink mb-1"
+                >
+                  {pick(
+                    'คำอธิบายเมนูสำหรับหน้า Guest QR (ไม่บังคับ · สูงสุด 160 ตัวอักษร)',
+                    'ຄຳອະທິບາຍເມນູສຳລັບໜ້າ Guest QR (ສູງສຸດ 160 ຕົວອັກສອນ)',
+                    'Guest QR Dish Description (Optional · max 160 chars)'
+                  )}
+                </label>
+                <textarea
+                  id={`${uid}-prod-menu-desc`}
+                  rows={2}
+                  maxLength={160}
+                  value={prodMenuDesc}
+                  onChange={(e) => setProdMenuDesc(e.target.value)}
+                  placeholder={pick(
+                    'เช่น ซุปเคี่ยว 12 ชั่วโมง เสิร์ฟพร้อมเนื้อวากิวย่างเตาถ่าน...',
+                    'ເຊັ່ນ ນ້ຳຊຸບຕົ້ມ 12 ຊົ່ວໂມງ ເສີບພ້ອມຊີ້ນຍ່າງ...',
+                    'e.g. 12-hour slow simmered broth with charcoal-seared toppings...'
+                  )}
+                  className={`w-full rounded-[4px] border border-hairline bg-canvas p-2.5 text-xs text-ink ${UI_INTERACTION.focusControl}`}
+                />
+                <div className="mt-1 flex justify-between text-[10px] text-ink-muted">
+                  <span>
+                    {pick(
+                      'แสดงในโหมด Editorial Showcase และ Tasting List บนมือถือลูกค้า',
+                      'ສະແດງໃນໂໝດ Editorial Showcase ແລະ Tasting List ເທິງມືຖືລູກຄ້າ',
+                      'Shown in Editorial Showcase & Tasting List guest layouts'
+                    )}
+                  </span>
+                  <span className="font-mono-num">{prodMenuDesc.length}/160</span>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-medium text-ink mb-1.5">
+                  {pick('แท็กจุดเด่นเมนู (Guest Menu Badges)', 'ແທັກຈຸດເດັ່ນເມນູ (Badges)', 'Guest Menu Badges')}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {GUEST_MENU_BADGE_IDS.map((badgeId) => {
+                    const checked = prodMenuBadges.includes(badgeId);
+                    const lbl = MENU_BADGE_LABELS[badgeId] ?? { th: badgeId, lo: badgeId, en: badgeId };
+                    return (
+                      <label
+                        key={badgeId}
+                        className={`inline-flex items-center gap-1.5 rounded-[48px] border px-3 py-1.5 text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'border-primary bg-primary-soft text-primary-dark font-medium'
+                            : 'border-hairline bg-canvas text-ink-soft hover:border-primary'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setProdMenuBadges((prev) =>
+                                prev.includes(badgeId) ? prev : [...prev, badgeId]
+                              );
+                            } else {
+                              setProdMenuBadges((prev) => prev.filter((id) => id !== badgeId));
+                            }
+                          }}
+                          className="accent-primary"
+                        />
+                        <span>{pick(lbl.th, lbl.lo, lbl.en)}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
         </div>

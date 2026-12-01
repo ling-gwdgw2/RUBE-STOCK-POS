@@ -37,7 +37,13 @@
     "verify:pr-gatekeeping": "node scripts/verify-pr-gatekeeping.mjs"
   },
   "devDependencies": {
+    "@fontsource/archivo-black": "^5.3.0",
+    "@fontsource/courier-prime": "^5.3.0",
     "@fontsource/noto-sans-lao": "^5.3.0",
+    "@fontsource/noto-sans-thai": "^5.3.0",
+    "@fontsource/noto-serif-thai": "^5.3.0",
+    "@fontsource/playfair-display": "^5.3.0",
+    "@fontsource/space-grotesk": "^5.3.0",
     "@tailwindcss/vite": "^4.0.14",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.0.10",
