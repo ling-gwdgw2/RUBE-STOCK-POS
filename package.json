@@ -37,7 +37,11 @@
     "verify:schema": "node scripts/verify-schema-checksum.mjs",
     "verify:pr-gatekeeping": "node scripts/verify-pr-gatekeeping.mjs",
     "release:keygen": "node scripts/sign-release-manifest.ts keygen",
-    "release:sign": "node scripts/sign-release-manifest.ts sign"
+    "release:sign": "node scripts/sign-release-manifest.ts sign",
+    "firebase:build": "npm --prefix firebase/functions run build",
+    "firebase:emulators": "npx -y firebase-tools@latest emulators:start --only auth,firestore,functions,hosting",
+    "test:firebase:unit": "npm --prefix firebase/functions run build && npm --prefix firebase/functions run test:unit",
+    "test:firebase:emulator": "npm --prefix firebase/functions run build && npx -y firebase-tools@latest emulators:exec --only firestore \"npm --prefix firebase/functions run test:emulator\""
   },
   "devDependencies": {
     "@fontsource/archivo-black": "^5.3.0",

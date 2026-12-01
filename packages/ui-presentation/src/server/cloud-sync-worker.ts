@@ -134,6 +134,16 @@ export class CloudSyncWorker {
     if (this.isWriteLockedByLowBattery()) {
       return { attempted: 0, delivered: 0, failed: 0, skippedReason: 'UPS_LOW_BATTERY_LOCK' };
     }
+
+    // Serialize flush calls cleanly: wait for any in-flight HTTP batch before checking for newly
+    // enqueued outbox events so events added mid-flight never wait for the next 30s timer tick.
+    if (this.inFlightFlushPromise) {
+      await this.inFlightFlushPromise.catch(() => undefined);
+    }
+
+    if (this.isWriteLockedByLowBattery()) {
+      return { attempted: 0, delivered: 0, failed: 0, skippedReason: 'UPS_LOW_BATTERY_LOCK' };
+    }
     if (this.inFlightFlushPromise) {
       return this.inFlightFlushPromise;
     }

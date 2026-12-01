@@ -21,6 +21,15 @@ keystore.manifest.json
 *.ed25519.key
 release-keys/
 
+# Firebase Emulator & Functions Build Output
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+ui-debug.log
+firestore-debug.log
+firebase/functions/lib/
+firebase/functions/node_modules/
+
 # OS & Editor
 .DS_Store
 Thumbs.db

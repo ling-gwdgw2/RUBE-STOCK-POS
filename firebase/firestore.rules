@@ -1,0 +1,287 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — RUBE-STOCK-POS Owner Companion PWA (v3.1)
+// ===============================================================
+//
+// Security Architecture:
+//   - Strict multi-tenant isolation per Firebase Auth `request.auth.uid`.
+//   - Read-Only Cloud Companion: store sales summaries, terminals, and
+//     audit/alert events are written EXCLUSIVELY by Cloud Functions via
+//     the Firebase Admin SDK. Client SDKs can NEVER mutate POS store data.
+//   - Sensitive credentials (`tokenHashSha256`, `pollSecretHashSha256`,
+//     rate-limit counters) live in server-only collections locked to `false`.
+//   - Fail-closed default deny at root for every unmatched path.
+//
+// Collection: owners/{ownerUid}
+//   Document ID: Firebase Auth UID (`ownerUid`)
+//   Client Access: get, create, update by owner only; list and delete DENIED.
+//   Fields (exact allowlist via hasOnly + hasAll on create & update):
+//     - ownerUid: string (1..128 chars, == ownerUid == request.auth.uid, IMMUTABLE)
+//     - displayName: string (0..100 chars)
+//     - email: string (0..200 chars)
+//     - preferredLocale: string (enum: 'lo' | 'th' | 'en')
+//     - privacyHideAmountsOnLockScreen: bool
+//     - createdAt: timestamp (IMMUTABLE)
+//     - updatedAt: timestamp
+//
+// Collection: owners/{ownerUid}/devices/{deviceId}
+//   Document ID: client-generated device identifier (`deviceId`)
+//   Client Access: get, list, create, update, delete by owner only.
+//   Fields (exact allowlist via hasOnly + hasAll on create & update):
+//     - deviceId: string (1..128 chars, == deviceId, IMMUTABLE)
+//     - fcmToken: string (16..512 chars)
+//     - platform: string (enum: 'ios_pwa' | 'android_pwa' | 'desktop_web')
+//     - deviceLabel: string (1..80 chars)
+//     - alertPrefs: map (exact keys: voidOrder, shiftClosed, lowStock, upsPowerAlert; all bool)
+//     - createdAt: timestamp (IMMUTABLE)
+//     - updatedAt: timestamp
+//
+// Collection: stores/{storeId}
+//   Document ID: store identifier (`storeId`)
+//   Client Access: read ONLY by authenticated owner (`resource.data.ownerUid == request.auth.uid`);
+//                  list requires `where('ownerUid', '==', request.auth.uid)`.
+//                  create, update, delete DENIED (Admin SDK / Cloud Functions only).
+//   Fields (written by Admin SDK):
+//     - ownerUid: string (required, tenant isolation key)
+//     - store metadata & timestamps (updatedAt, etc.)
+//
+// Subcollection: stores/{storeId}/terminals/{terminalId}
+//   Safe terminal metadata ONLY (`tokenHashSha256` is stored in `terminalSecrets/{terminalId}`).
+//   Client Access: get & list ONLY by authenticated owner of parent `stores/{storeId}`;
+//                  create, update, delete DENIED (Admin SDK / Cloud Functions only).
+//   Fields (written by Admin SDK):
+//     - ownerUid: string (verified on get)
+//     - storeId: string (verified on get if present)
+//     - terminal metadata & heartbeat timestamps (lastSeenAtIso, etc.)
+//
+// Subcollection: stores/{storeId}/dailySummaries/{summaryDate}
+//   Client Access: get & list ONLY by authenticated owner of parent `stores/{storeId}`;
+//                  create, update, delete DENIED (Admin SDK / Cloud Functions only).
+//
+// Subcollection: stores/{storeId}/events/{eventId}
+//   Client Access: get & list ONLY by authenticated owner of parent `stores/{storeId}`;
+//                  create, update, delete DENIED (Admin SDK / Cloud Functions only).
+//
+// Server-Only Internal Collections (100% DENIED to all clients):
+//   - terminalSecrets/{terminalId}  (stores `tokenHashSha256`)
+//   - pairingSessions/{code6}       (temporary 5-min QR pairing + `pollSecretHashSha256`)
+//   - rateLimits/{bucketKey}        (rate-limit counters)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(ownerUid) {
+      return isAuthenticated() && request.auth.uid == ownerUid;
+    }
+
+    // Strict schema check: document or map contains ALL required keys and NO extra keys
+    function hasExactFields(data, fields) {
+      return data.keys().hasOnly(fields) && data.keys().hasAll(fields);
+    }
+
+    // Strict string type and min/max length bounds (prevents type juggling & 1MB DoS)
+    function validString(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    // Ensures none of the specified immutable fields are modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Verifies the parent store exists and belongs to the authenticated owner.
+    // Checking parent store ownership allows clean subcollection queries
+    // (e.g., orderBy('lastSeenAtIso', 'desc')) without requiring redundant
+    // client-side `where('ownerUid', ...)` clauses, while strictly preventing
+    // cross-tenant reads and orphaned subcollection access.
+    function isStoreOwner(storeId) {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/stores/$(storeId)) &&
+             get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid is string &&
+             get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Domain Validators (Invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidOwnerProfile(data, ownerUid) {
+      let allowedFields = [
+        'ownerUid',
+        'displayName',
+        'email',
+        'preferredLocale',
+        'privacyHideAmountsOnLockScreen',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasExactFields(data, allowedFields) &&
+             validString(data.ownerUid, 1, 128) &&
+             data.ownerUid == ownerUid &&
+             data.ownerUid == request.auth.uid &&
+             validString(data.displayName, 0, 100) &&
+             validString(data.email, 0, 200) &&
+             data.preferredLocale is string &&
+             data.preferredLocale in ['lo', 'th', 'en'] &&
+             data.privacyHideAmountsOnLockScreen is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidAlertPrefs(prefs) {
+      let allowedKeys = [
+        'voidOrder',
+        'shiftClosed',
+        'lowStock',
+        'upsPowerAlert'
+      ];
+      return prefs is map &&
+             hasExactFields(prefs, allowedKeys) &&
+             prefs.voidOrder is bool &&
+             prefs.shiftClosed is bool &&
+             prefs.lowStock is bool &&
+             prefs.upsPowerAlert is bool;
+    }
+
+    function isValidOwnerDevice(data, deviceId) {
+      let allowedFields = [
+        'deviceId',
+        'fcmToken',
+        'platform',
+        'deviceLabel',
+        'alertPrefs',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasExactFields(data, allowedFields) &&
+             validString(data.deviceId, 1, 128) &&
+             data.deviceId == deviceId &&
+             validString(data.fcmToken, 16, 512) &&
+             data.platform is string &&
+             data.platform in ['ios_pwa', 'android_pwa', 'desktop_web'] &&
+             validString(data.deviceLabel, 1, 80) &&
+             isValidAlertPrefs(data.alertPrefs) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // 1. Owner Profiles & Privacy Preferences
+    // ===============================================================
+    match /owners/{ownerUid} {
+      // Strictly owner-only single-document read; never allow listing/enumerating owners
+      allow get: if isOwner(ownerUid);
+      allow list: if false;
+
+      // Full schema validation on both create and update; ownerUid & createdAt immutable
+      allow create: if isOwner(ownerUid) &&
+                       isValidOwnerProfile(request.resource.data, ownerUid);
+      allow update: if isOwner(ownerUid) &&
+                       isValidOwnerProfile(request.resource.data, ownerUid) &&
+                       areImmutableFieldsUnchanged(['ownerUid', 'createdAt']) &&
+                       request.resource.data.ownerUid == resource.data.ownerUid &&
+                       request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+
+      // ===============================================================
+      // 2. Registered Owner PWA FCM Web Push Device Tokens
+      // ===============================================================
+      match /devices/{deviceId} {
+        allow get, list: if isOwner(ownerUid);
+
+        allow create: if isOwner(ownerUid) &&
+                         isValidOwnerDevice(request.resource.data, deviceId);
+        allow update: if isOwner(ownerUid) &&
+                         isValidOwnerDevice(request.resource.data, deviceId) &&
+                         areImmutableFieldsUnchanged(['deviceId', 'createdAt']) &&
+                         request.resource.data.deviceId == resource.data.deviceId &&
+                         request.resource.data.createdAt == resource.data.createdAt;
+        // Owner can cleanly unlink a phone or browser device
+        allow delete: if isOwner(ownerUid);
+      }
+    }
+
+    // ===============================================================
+    // 3. Stores (READ-ONLY for Owner; written ONLY by Cloud Functions)
+    // ===============================================================
+    match /stores/{storeId} {
+      // Allows `get` for owned store and `list` ONLY when filtered by
+      // `where('ownerUid', '==', request.auth.uid)`
+      allow read: if isAuthenticated() &&
+                     resource.data.ownerUid == request.auth.uid;
+      allow create, update, delete: if false;
+
+      // ===============================================================
+      // 4. Safe Terminal Metadata (READ-ONLY for Owner)
+      // ===============================================================
+      match /terminals/{terminalId} {
+        allow get: if isStoreOwner(storeId) &&
+                      (resource == null ||
+                       ('ownerUid' in resource.data &&
+                        resource.data.ownerUid == request.auth.uid &&
+                        (!('storeId' in resource.data) || resource.data.storeId == storeId)));
+        allow list: if isStoreOwner(storeId);
+        allow create, update, delete: if false;
+      }
+
+      // ===============================================================
+      // 5. Daily Sales Summaries (READ-ONLY for Owner)
+      // ===============================================================
+      match /dailySummaries/{summaryDate} {
+        allow get: if isStoreOwner(storeId) &&
+                      (resource == null ||
+                       !('ownerUid' in resource.data) ||
+                       resource.data.ownerUid == request.auth.uid);
+        allow list: if isStoreOwner(storeId);
+        allow create, update, delete: if false;
+      }
+
+      // ===============================================================
+      // 6. Store Audit & Alert Events (READ-ONLY for Owner)
+      // ===============================================================
+      match /events/{eventId} {
+        allow get: if isStoreOwner(storeId) &&
+                      (resource == null ||
+                       !('ownerUid' in resource.data) ||
+                       resource.data.ownerUid == request.auth.uid);
+        allow list: if isStoreOwner(storeId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // 7. Server-Only Internal Collections (Admin SDK ONLY)
+    // ===============================================================
+    match /terminalSecrets/{terminalId} {
+      allow read, write: if false;
+    }
+
+    match /pairingSessions/{code6} {
+      allow read, write: if false;
+    }
+
+    match /rateLimits/{bucketKey} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // 8. Explicit Fail-Closed Default Catch-All
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
