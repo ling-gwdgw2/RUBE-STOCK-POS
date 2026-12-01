@@ -39,6 +39,7 @@
     /* Canonical Two-Typeface Split with Bundled Offline Noto Sans Lao + Windows Thai/Lao/Latin Fallbacks */
     --font-google-sans: "Noto Sans Lao", "Leelawadee UI", "Phetsarath OT", "Saysettha OT", "Segoe UI", "Google Sans", "Product Sans", "Manrope", "Noto Sans Thai", "Tahoma", Arial, Helvetica, sans-serif;
     --font-google-text: "Noto Sans Lao", "Leelawadee UI", "Phetsarath OT", "Saysettha OT", "Segoe UI", "Google Sans Text", "Inter", "Noto Sans Thai", "Tahoma", Arial, Helvetica, sans-serif;
+    --rube-sticky-top: 20px;
 
     font-family: var(--font-google-text);
     color-scheme: light;
@@ -49,6 +50,27 @@
     background-color: var(--color-canvas);
     color: var(--color-ink);
     overflow-x: hidden;
+  }
+}
+
+/* Visually hidden utility (Modern Web Guidance accessibility pattern for skip links & SR context) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Preserve active navigation indicator in Windows High Contrast / Forced Colors mode */
+@media (forced-colors: active) {
+  [data-rube-nav-active='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

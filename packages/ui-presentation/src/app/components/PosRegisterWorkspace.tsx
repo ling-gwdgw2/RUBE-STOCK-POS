@@ -3793,7 +3793,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       {/* ==================================================================== */}
       {/* RIGHT COLUMN (4 COLS): STICKY CUSTOMER DISPLAY HERO + REGISTER BILL  */}
       {/* ==================================================================== */}
-      <aside className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-[76px]">
+      <aside className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-[var(--rube-sticky-top,20px)]">
         <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
           {/* 1. CANONICAL NEAR-BLACK HERO BAND (`#000000` hero-bg, weight-400 -0.5px display!) */}
           <div className="bg-hero px-6 py-6 text-white">

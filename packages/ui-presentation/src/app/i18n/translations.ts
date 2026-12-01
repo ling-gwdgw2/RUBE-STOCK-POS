@@ -228,7 +228,42 @@ export const UI_STRINGS = {
   },
   'nav.mainNavAria': { th: 'เมนูหลัก', lo: 'ເມນູຫຼັກ', en: 'Main navigation' },
   'nav.mobileNavAria': { th: 'เมนูหลักมือถือ', lo: 'ເມນູຫຼັກມືຖື', en: 'Mobile navigation' },
+  'nav.expandSidebar': { th: 'ขยายแถบเมนู', lo: 'ຂະຫຍາຍແຖບເມນູ', en: 'Expand sidebar' },
+  'nav.collapseSidebar': { th: 'ย่อแถบเมนูเป็นไอคอน', lo: 'ຫຍໍ້ແຖບເມນູເປັນໄອຄອນ', en: 'Collapse to icon rail' },
+  'nav.openMobileMenu': { th: 'เปิดเมนูนำทาง', lo: 'ເປີດເມນູນຳທາງ', en: 'Open navigation menu' },
+  'nav.closeMobileMenu': { th: 'ปิดเมนูนำทาง', lo: 'ປິດເມນູນຳທາງ', en: 'Close navigation menu' },
+  'nav.skipToContent': { th: 'ข้ามไปยังเนื้อหาหลัก', lo: 'ຂ້າມໄປຍັງເນື້ອຫາຫຼັກ', en: 'Skip to main content' },
   'nav.languageLabel': { th: 'ภาษาหน้าจอ', lo: 'ພາສາໜ້າຈໍ', en: 'Display language' },
+
+  // Google-Style Settings Categories & Search
+  'set.title': { th: 'ตั้งค่าระบบ', lo: 'ຕັ້ງຄ່າລະບົບ', en: 'Settings' },
+  'set.navAria': { th: 'หมวดหมู่การตั้งค่าระบบ', lo: 'ໝວດໝູ່ການຕັ້ງຄ່າລະບົບ', en: 'Settings categories' },
+  'set.searchPlaceholder': {
+    th: 'ค้นหาการตั้งค่า (เช่น ภาษี, เครื่องพิมพ์, LAOQR, PIN)...',
+    lo: 'ຄົ້ນຫາການຕັ້ງຄ່າ (ເຊັ່ນ ອມພ, ເຄື່ອງພິມ, LAOQR, PIN)...',
+    en: 'Search settings (e.g. VAT, printer, LAOQR, PIN)...',
+  },
+  'set.searchClear': { th: 'ล้างคำค้นหา', lo: 'ລ້າງຄຳຄົ້ນຫາ', en: 'Clear search' },
+  'set.searchResultsTitle': { th: 'ผลการค้นหาการตั้งค่า', lo: 'ຜົນການຄົ້ນຫາການຕັ້ງຄ່າ', en: 'Search results' },
+  'set.searchNoResults': {
+    th: 'ไม่พบการตั้งค่าที่ตรงกับคำค้นหา',
+    lo: 'ບໍ່ພົບການຕັ້ງຄ່າທີ່ຕົງກັບຄຳຄົ້ນຫາ',
+    en: 'No settings match your search',
+  },
+  'set.cat.storeProfile': { th: 'ข้อมูลร้านและโหมดธุรกิจ', lo: 'ຂໍ້ມູນຮ້ານ & ໂໝດທຸລະກິດ', en: 'Store & Business Mode' },
+  'set.cat.regionTax': { th: 'ภาษา ประเทศ และภาษี', lo: 'ພາສາ, ປະເທດ & ອາກອນ', en: 'Region, Language & Tax' },
+  'set.cat.paymentsFx': { th: 'การชำระเงินและอัตราแลกเปลี่ยน', lo: 'ການຊຳລະເງິນ & ອັດຕາແລກປ່ຽນ', en: 'Payments & FX' },
+  'set.cat.printers': { th: 'เครื่องพิมพ์และอุปกรณ์', lo: 'ເຄື່ອງພິມ & ອຸປະກອນ', en: 'Printers & Hardware' },
+  'set.cat.qrNfc': { th: 'สั่งอาหาร QR และ NFC', lo: 'ສັ່ງອາຫານ QR & NFC', en: 'QR Ordering & NFC' },
+  'set.cat.staffSecurity': { th: 'พนักงานและความปลอดภัย', lo: 'ພະນັກງານ & ຄວາມປອດໄພ', en: 'Staff & Security' },
+  'set.cat.networkBackup': { th: 'เครือข่าย LAN และสำรองข้อมูล', lo: 'ເຄືອຂ່າຍ LAN & ສຳຮອງຂໍ້ມູນ', en: 'Network & Backup' },
+  'set.cat.systemAdvanced': { th: 'ระบบและตั้งค่าขั้นสูง', lo: 'ລະບົບ & ຕັ້ງຄ່າຂັ້ນສູງ', en: 'System & Advanced' },
+  'set.unsavedChanges': {
+    th: 'มีการแก้ไขข้อมูลร้าน ภาษี หรือการชำระเงินที่ยังไม่ได้บันทึก',
+    lo: 'ມີການແກ້ໄຂຂໍ້ມູນຮ້ານ, ອາກອນ ຫຼື ການຊຳລະເງິນທີ່ຍັງບໍ່ໄດ້ບັນທຶກ',
+    en: 'You have unsaved store, tax, or payment changes',
+  },
+  'set.discardChanges': { th: 'ยกเลิกการแก้ไข', lo: 'ຍົກເລີກການແກ້ໄຂ', en: 'Discard' },
   'nav.selectOutletAria': { th: 'เลือกสาขาประจำเครื่อง', lo: 'ເລືອກສາຂາປະຈຳເຄື່ອງ', en: 'Select active outlet' },
   'nav.branchPrefix': { th: 'สาขา', lo: 'ສາຂາ', en: 'Branch' },
   'nav.printQueue': { th: 'คิวพิมพ์', lo: 'ຄິວພິມ', en: 'Print Queue' },
@@ -287,4 +322,94 @@ export function pickLocaleText(
   if (locale === 'lo') return loText;
   if (locale === 'en') return enText;
   return thText;
+}
+
+export const SETTINGS_SEARCH_KEYWORDS = {
+  business_profile: {
+    th: 'โหมดธุรกิจ ค้าปลีก คาเฟ่ ร้านอาหาร ซูเปอร์มาร์เก็ต ผสม',
+    lo: 'ໂໝດທຸລະກິດ ຂາຍຍ່ອຍ ຄາເຟ່ ຮ້ານອາຫານ ຊູເປີມາເກັດ ປະສົມ',
+    en: 'business profile mode retail hospitality hybrid cafe supermarket restaurant kds bom',
+  },
+  store_identity: {
+    th: 'ชื่อร้าน ที่อยู่ เลขผู้เสียภาษี สาขา ใบเสร็จ ทะเบียนเครื่อง',
+    lo: 'ຊື່ຮ້ານ ທີ່ຢູ່ ເລກຜູ້ເສຍອາກອນ ທະບຽນ ຫົວໃບບິນ',
+    en: 'store name address tax id tin branch code rd pos taxris receipt header identity',
+  },
+  country_language: {
+    th: 'ประเทศ สกุลเงิน ภาษา ลาว ไทย อังกฤษ ใบเสร็จ',
+    lo: 'ປະເທດ ສະກຸນເງິນ ພາສາ ລາວ ໄທ ອັງກິດ ໃບບິນ',
+    en: 'country currency language locale lao thai english thb lak receipt',
+  },
+  vat_cash_scale: {
+    th: 'ภาษี มูลค่าเพิ่ม ปัดเศษ เงินสด ตราชั่ง บาร์โค้ด',
+    lo: 'ອາກອນ ອມພ ປັດເສດ ເງິນສົດ ຊິງຊັ່ງ ບາໂຄດ',
+    en: 'vat tax inclusive exclusive exempt cash rounding 500 1000 lak scale barcode prefix 25 29 multiplier',
+  },
+  qr_payment: {
+    th: 'ชำระเงิน โอนเงิน สลิป พร้อมเพย์ คิวอาร์',
+    lo: 'ຊຳລະເງິນ ໂອນເງິນ ສະລິບ ຄິວອາ',
+    en: 'qr payment promptpay laoqr bcel onepay lapnet slip verification policy static dynamic',
+  },
+  fx_rates: {
+    th: 'อัตราแลกเปลี่ยน สกุลเงิน บาท ดอลลาร์ กีบ เงินทอน',
+    lo: 'ອັດຕາແລກປ່ຽນ ສະກຸນເງິນ ບາດ ໂດລາ ກີບ ເງິນທອນ',
+    en: 'fx exchange rate multi currency cash tender thb usd lak change',
+  },
+  receipt_printer: {
+    th: 'เครื่องพิมพ์ ใบเสร็จ ลิ้นชัก เก็บเงิน กระดาษความร้อน สายแลน',
+    lo: 'ເຄື່ອງພິມ ໃບບິນ ລິ້ນຊັກ ເກັບເງິນ ກະດາດຄວາມຮ້ອນ ສາຍແລນ',
+    en: 'thermal receipt printer usb lan tcp 9100 windows spooler 80mm 58mm rj11 cash drawer kick esc p',
+  },
+  barcode_printer: {
+    th: 'สติกเกอร์ บาร์โค้ด ป้ายราคา เครื่องพิมพ์บาร์โค้ด',
+    lo: 'ສະຕິກເກີ ບາໂຄດ ປ້າຍລາຄາ ເຄື່ອງພິມບາໂຄດ',
+    en: 'barcode label sticker printer a4 tspl zpl xprinter tsc zebra escpos',
+  },
+  qr_ordering: {
+    th: 'สั่งอาหาร โต๊ะ ป้ายตั้งโต๊ะ ไวไฟ แท็ก สแกน ธีม สีแบรนด์ โลโก้ ภาพปก ฟอนต์ คอนทราสต์ แบรนด์สตูดิโอ',
+    lo: 'ສັ່ງອາຫານ ໂຕະ ປ້າຍຕັ້ງໂຕະ ແທັກ ສະແກນ ທີມ ສີແບຣນ ໂລໂກ້ ພາບປົກ ຟອນຕ໌ ແບຣນສະຕູດິໂອ',
+    en: 'qr table ordering guest wifi ssid captive portal port 4174 nfc ntag213 ntag215 ntag216 ndef router firewall token brand studio curated preset theme palette emerald bistro editorial trattoria midnight omakase nordic matcha layout font pairing wcag contrast logo hero banner tagline',
+  },
+  staff_rbac: {
+    th: 'พนักงาน บัญชี สิทธิ์ บทบาท รหัสผ่าน แคชเชียร์ ผู้จัดการ',
+    lo: 'ພະນັກງານ ບັນຊີ ສິດທິ ບົດບາດ ລະຫັດ ຜູ້ຈັດການ',
+    en: 'staff user account role permission rbac pin cashier manager owner warehouse kitchen',
+  },
+  audit_logs: {
+    th: 'บันทึก เหตุการณ์ ความปลอดภัย ประวัติ ตรวจสอบ',
+    lo: 'ບັນທຶກ ເຫດການ ຄວາມປອດໄພ ປະຫວັດ ກວດສອບ',
+    en: 'security audit log trail immutable history event actor',
+  },
+  usb_backup: {
+    th: 'สำรองข้อมูล แฟลชไดรฟ์ ไดรฟ์ โฟลเดอร์ เข้ารหัส',
+    lo: 'ສຳຮອງຂໍ້ມູນ ແຟລຊໄດຣຟ໌ ໄດຣຟ໌ ໂຟນເດີ ເຂົ້າລະຫັດ',
+    en: 'usb flash drive backup off disk aes 256 encrypted 14 shift folder mirror fallback',
+  },
+  lan_cluster: {
+    th: 'เครือข่าย คลัสเตอร์ จับคู่ เครื่องลูกข่าย เชื่อมต่อ วงแลน',
+    lo: 'ເຄືອຂ່າຍ ຄລັສເຕີ ຈັບຄູ່ ເຄື່ອງລູກຂ່າຍ ວົງແລນ',
+    en: 'lan cluster mdns mtls pairing pin multi terminal follower leader epoch ipc',
+  },
+  wizard_recovery: {
+    th: 'ตั้งค่าเริ่มต้น กู้คืน รีเซ็ต ส่งออก',
+    lo: 'ຕັ້ງຄ່າເລີ່ມຕົ້ນ ກູ້ຄືນ ຣີເຊັດ ສົ່ງອອກ',
+    en: 'first run setup wizard recovery kit export reset',
+  },
+  hil_simulation: {
+    th: 'จำลอง ฮาร์ดแวร์ ทดสอบ นักพัฒนา',
+    lo: 'ຈຳລອງ ຮາດແວ ທົດສອບ ນັກພັດທະນາ',
+    en: 'hil hardware simulation developer demo bench controls',
+  },
+  about_system: {
+    th: 'เกี่ยวกับ เวอร์ชัน ระบบ ข้อมูลระบบ',
+    lo: 'ກ່ຽວກັບ ເວີຊັນ ລະບົບ ຂໍ້ມູນລະບົບ',
+    en: 'about rube pos version sqlite ledger invariant outlet info',
+  },
+} as const satisfies Record<string, LocalizedTriple>;
+
+export type SettingsSearchSectionKey = keyof typeof SETTINGS_SEARCH_KEYWORDS;
+
+export function getSettingsSearchHaystack(key: SettingsSearchSectionKey): string {
+  const entry = SETTINGS_SEARCH_KEYWORDS[key];
+  return `${entry.en} ${entry.lo} ${entry.th}`.toLowerCase();
 }

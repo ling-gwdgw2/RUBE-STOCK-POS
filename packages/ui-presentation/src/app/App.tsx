@@ -1,16 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Building2,
   CheckCircle2,
-  Cpu,
-  Globe,
   Lock,
   Printer,
   RefreshCw,
   ShieldCheck,
-  UserCheck,
-  Wallet,
   XCircle,
 } from 'lucide-react';
 import {
@@ -27,6 +22,7 @@ import {
 import type { CheckoutOrderRequest } from '../../../shared-contracts/src/ipc-commands.ts';
 import { posTransport, setPosRequestLocale, setPosSessionToken } from './api/pos-transport.ts';
 import { I18nProvider, pickLocaleText, translateKey } from './i18n/index.tsx';
+import { AppSidebar } from './components/AppSidebar.tsx';
 import { BomStudioWorkspace } from './components/BomStudioWorkspace.tsx';
 import { FirstRunWizardModal } from './components/FirstRunWizardModal.tsx';
 import { HilSimulatorDrawer } from './components/HilSimulatorDrawer.tsx';
@@ -57,7 +53,6 @@ import {
   getDefaultTabForRole,
   SIMULATION_MODE_STORAGE_KEY,
 } from './utils/rbac.ts';
-import { getProfileMeta } from './utils/profile-domain.ts';
 
 interface ToastNotification {
   id: number;
@@ -67,6 +62,7 @@ interface ToastNotification {
 
 const ACTIVE_OUTLET_STORAGE_KEY = 'rube_pos_v3_active_outlet_id';
 const LAST_UI_LOCALE_STORAGE_KEY = 'rube_pos_v3_last_ui_locale';
+const SIDEBAR_EXPANDED_STORAGE_KEY = 'rube_pos_v3_sidebar_expanded';
 
 const LOCKED_TERMINAL_FALLBACK_USER: StaffUserDto = {
   id: 'LOCKED-TERMINAL',
@@ -131,25 +127,6 @@ function restoreInputSnapshotDom(snap: PreBurstInputSnapshot): void {
   }
 }
 
-/**
- * The SINGLE Four-Color Brand Gesture on the entire page (`google.design.md` lines 12, 247, 390):
- * Canonical Blue (#1a73e8), Red (#ea4335), Yellow (#fbbc04), Green (#34a853) inside a 50% circular mask.
- * Held strictly in reserve here; all remaining page chrome runs on Ink + Hairline + singular Google Blue.
- */
-const ReservedFourColorBrandMark: React.FC = () => (
-  <span
-    aria-hidden="true"
-    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[50%] border border-[#dadce0] bg-white"
-  >
-    <svg viewBox="0 0 24 24" className="h-5 w-5">
-      <path d="M12 2 A10 10 0 0 1 22 12 L17.5 12 A5.5 5.5 0 0 0 12 6.5 Z" fill="#1a73e8" />
-      <path d="M12 2 A10 10 0 0 0 2 12 L6.5 12 A5.5 5.5 0 0 1 12 6.5 Z" fill="#ea4335" />
-      <path d="M2 12 A10 10 0 0 0 12 22 L12 17.5 A5.5 5.5 0 0 1 6.5 12 Z" fill="#fbbc04" />
-      <path d="M22 12 A10 10 0 0 1 12 22 L12 17.5 A5.5 5.5 0 0 0 17.5 12 Z" fill="#34a853" />
-    </svg>
-  </span>
-);
-
 export const App: React.FC = () => {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [activeOutletId, setActiveOutletId] = useState<string>(() => {
@@ -160,6 +137,14 @@ export const App: React.FC = () => {
     }
   });
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('POS');
+  const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_EXPANDED_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<StaffUserDto | null>(null);
   const [isTerminalLocked, setIsTerminalLocked] = useState<boolean>(true);
   const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
@@ -354,6 +339,18 @@ export const App: React.FC = () => {
       pickLocaleText(activeUiLocale, thText, loText, enText),
     [activeUiLocale]
   );
+
+  const handleToggleSidebarExpanded = useCallback(() => {
+    setSidebarExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_EXPANDED_STORAGE_KEY, next ? 'true' : 'false');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   const handleToggleSimulationMode = useCallback((enabled: boolean) => {
     setSimulationModeEnabled(enabled);
@@ -1063,414 +1060,269 @@ export const App: React.FC = () => {
     },
   ];
 
+  const handlePrinterQueueClick = () => {
+    if (allowedTabs.includes('SETTINGS')) {
+      setActiveTab('SETTINGS');
+    } else {
+      pushToast(
+        pickApp(
+          `เครื่องพิมพ์ค้างคิว ${bootstrap.printer.pendingQueueLength} ใบ — กรุณาตรวจสอบกระดาษความร้อนหรือฝาเครื่องพิมพ์`,
+          `ເຄື່ອງພິມຄ້າງຄິວ ${bootstrap.printer.pendingQueueLength} ໃບ — ກະລຸນາກວດສອບເຈ້ຍຄວາມຮ້ອນ ຫຼື ຝາເຄື່ອງພິມ`,
+          `Printer has ${bootstrap.printer.pendingQueueLength} queued receipt(s) — check paper roll or printer cover`
+        ),
+        'warn'
+      );
+    }
+  };
+
   return (
     <I18nProvider
       fiscalConfig={activeFiscalConfig}
       overrideLocale={overrideLocale}
       onChangeLocale={handleChangeUiLocale}
     >
-    <div className="min-h-screen flex flex-col bg-canvas text-ink">
-      {/* Sticky Top Chrome Wrapper (keeps UPS Power-Loss Banner + Top Nav visible without hiding content) */}
-      <div className="sticky top-0 z-30" inert={isBackgroundInert ? true : undefined}>
-        {bootstrap.upsBanner.visible && (
-          <div
-            role="alert"
-            className="bg-hero text-white px-4 lg:px-6 py-2.5 text-xs font-medium flex items-center justify-center gap-2 border-b border-hairline"
-          >
-            <AlertTriangle className="h-4 w-4 text-primary shrink-0" />
-            <span>
-              {bootstrap.upsBanner.severity === 'CRITICAL_LOW_BATTERY_LOCK'
+    <div
+      style={
+        {
+          '--rube-sticky-top': bootstrap.upsBanner.visible ? '54px' : '20px',
+        } as React.CSSProperties
+      }
+      className="min-h-dvh flex flex-col bg-canvas text-ink"
+    >
+      {/* Keyboard Skip Link to Main Workspace */}
+      <a
+        href="#rube-main-content"
+        className="visually-hidden fixed top-3 left-3 z-50 rounded-[48px] bg-primary px-4 py-2 font-google-display text-xs font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+      >
+        {tNav('nav.skipToContent')}
+      </a>
+
+      {/* Optional Full-Width Sticky UPS Power-Loss Alert Banner */}
+      {bootstrap.upsBanner.visible && (
+        <div
+          role="alert"
+          inert={isBackgroundInert ? true : undefined}
+          className="sticky top-0 z-40 bg-hero text-white px-4 lg:px-6 py-2.5 text-xs font-medium flex items-center justify-center gap-2 border-b border-hairline"
+        >
+          <AlertTriangle className="h-4 w-4 text-primary shrink-0" />
+          <span>
+            {bootstrap.upsBanner.severity === 'CRITICAL_LOW_BATTERY_LOCK'
+              ? pickApp(
+                  `วิกฤต: แบตเตอรี่ UPS เหลือ ${bootstrap.upsBanner.batteryChargePercent}% — ล็อกการบันทึกข้อมูลชั่วคราว (Read-Only) เพื่อป้องกันฐานข้อมูลเสียหาย`,
+                  `ວິກິດ: ແບັດເຕີຣີ UPS ເຫຼືອ ${bootstrap.upsBanner.batteryChargePercent}% — ລັອກການບັນທຶກຂໍ້ມູນຊົ່ວຄາວ (Read-Only) ເພື່ອປ້ອງກັນຖານຂໍ້ມູນເສຍຫາຍ`,
+                  `CRITICAL: UPS battery at ${bootstrap.upsBanner.batteryChargePercent}% — writes locked (Read-Only) to protect database integrity.`
+                )
+              : bootstrap.upsBanner.severity === 'WARNING_ON_BATTERY'
                 ? pickApp(
-                    `วิกฤต: แบตเตอรี่ UPS เหลือ ${bootstrap.upsBanner.batteryChargePercent}% — ล็อกการบันทึกข้อมูลชั่วคราว (Read-Only) เพื่อป้องกันฐานข้อมูลเสียหาย`,
-                    `ວິກິດ: ແບັດເຕີຣີ UPS ເຫຼືອ ${bootstrap.upsBanner.batteryChargePercent}% — ລັອກການບັນທຶກຂໍ້ມູນຊົ່ວຄາວ (Read-Only) ເພື່ອປ້ອງກັນຖານຂໍ້ມູນເສຍຫາຍ`,
-                    `CRITICAL: UPS battery at ${bootstrap.upsBanner.batteryChargePercent}% — writes locked (Read-Only) to protect database integrity.`
+                    `แจ้งเตือนไฟดับ: กำลังใช้ไฟสำรองจาก UPS (${bootstrap.upsBanner.batteryChargePercent}%) — บันทึก WAL Checkpoint ลงดิสก์เรียบร้อยแล้ว`,
+                    `ແຈ້ງເຕືອນໄຟດັບ: ກຳລັງໃຊ້ໄຟສຳຮອງຈາກ UPS (${bootstrap.upsBanner.batteryChargePercent}%) — ບັນທຶກ WAL Checkpoint ລົງດິສກ໌ຮຽບຮ້ອຍແລ້ວ`,
+                    `Power Alert: Running on UPS battery (${bootstrap.upsBanner.batteryChargePercent}%) — WAL checkpoint flushed to disk.`
                   )
-                : bootstrap.upsBanner.severity === 'WARNING_ON_BATTERY'
-                  ? pickApp(
-                      `แจ้งเตือนไฟดับ: กำลังใช้ไฟสำรองจาก UPS (${bootstrap.upsBanner.batteryChargePercent}%) — บันทึก WAL Checkpoint ลงดิสก์เรียบร้อยแล้ว`,
-                      `ແຈ້ງເຕືອນໄຟດັບ: ກຳລັງໃຊ້ໄຟສຳຮອງຈາກ UPS (${bootstrap.upsBanner.batteryChargePercent}%) — ບັນທຶກ WAL Checkpoint ລົງດິສກ໌ຮຽບຮ້ອຍແລ້ວ`,
-                      `Power Alert: Running on UPS battery (${bootstrap.upsBanner.batteryChargePercent}%) — WAL checkpoint flushed to disk.`
-                    )
-                  : bootstrap.upsBanner.headlineThai}
-            </span>
-          </div>
-        )}
+                : bootstrap.upsBanner.headlineThai}
+          </span>
+        </div>
+      )}
 
-        {/* Canonical Google `top-nav`: 64px height, pure #ffffff surface, 24px horizontal padding, 1px #dadce0 bottom hairline */}
-        <header className="h-16 border-b border-hairline bg-canvas px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-4 lg:gap-6 h-full min-w-0">
-            {/* Brand Wordmark + Single Reserved Four-Color Mark */}
-            <button
-              type="button"
-              onClick={() =>
-                setActiveTab(getDefaultTabForRole(activeUser.role, bootstrap.featureFlags))
+      {/* Main Horizontal App Shell: Left Vertical Sidebar (Icon Rail / Expanded) + Right Workspace Column */}
+      <div className="flex flex-1 min-w-0 flex-col md:flex-row">
+        <AppSidebar
+          expanded={sidebarExpanded}
+          onToggleExpanded={handleToggleSidebarExpanded}
+          mobileOpen={mobileDrawerOpen}
+          onSetMobileOpen={setMobileDrawerOpen}
+          hasUpsBanner={bootstrap.upsBanner.visible}
+          inert={isBackgroundInert}
+          bootstrap={bootstrap}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onSelectHome={() =>
+            setActiveTab(getDefaultTabForRole(activeUser.role, bootstrap.featureFlags))
+          }
+          navItems={navItems}
+          activeOutletId={activeOutletId}
+          canSwitchOutlet={canSwitchOutlet}
+          onSwitchOutlet={(nextId) => void handleSwitchOutlet(nextId)}
+          activeUiLocale={activeUiLocale}
+          onChangeUiLocale={(nextLoc) => void handleChangeUiLocale(nextLoc)}
+          isTerminalLocked={isTerminalLocked}
+          activeUser={activeUser}
+          showExpectedDrawer={showExpectedDrawerInHeader}
+          canAccessShifts={allowedTabs.includes('SHIFTS_REPORTS')}
+          canAccessSettings={allowedTabs.includes('SETTINGS')}
+          showHilBenchButton={showHilBenchButton}
+          onOpenHilDrawer={() => setHilDrawerOpen(true)}
+          onOpenPinModal={() => setPinModalOpen(true)}
+          onLockTerminal={() => void handleLockTerminal()}
+          onPrinterQueueClick={handlePrinterQueueClick}
+        />
+
+        {/* Right Content Column: Workspace Main Canvas + Compact Status Footer */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Main Content Canvas: Pure #ffffff across the entire application */}
+          <main
+            id="rube-main-content"
+            tabIndex={-1}
+            inert={isBackgroundInert ? true : undefined}
+            className="flex-1 w-full bg-canvas text-ink focus:outline-none flex flex-col"
+          >
+            <div
+              className={
+                !isTerminalLocked && activeTab === 'SETTINGS' && allowedTabs.includes('SETTINGS')
+                  ? 'w-full flex-1 flex flex-col'
+                  : 'max-w-[1440px] w-full mx-auto px-4 lg:px-6 py-5'
               }
-              className={`flex items-center gap-2.5 shrink-0 rounded-[4px] hover:opacity-85 ${UI_INTERACTION.focusButton}`}
             >
-              <ReservedFourColorBrandMark />
-              <div className="text-left">
-                <div className="font-google-display text-[18px] font-medium tracking-[-0.25px] text-ink leading-tight">
-                  RUBE POS
+              {isTerminalLocked ? (
+                <div className="rounded-[8px] border border-hairline bg-surface-1 py-20 px-6 text-center space-y-4">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary-soft text-primary-dark">
+                    <Lock className="h-7 w-7" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h1 className="font-google-display text-[22px] font-normal text-ink">
+                      {tNav('nav.lockedBannerTitle')}
+                    </h1>
+                    <p className="text-sm text-ink-muted">
+                      {tNav('nav.lockedBannerHint')}
+                    </p>
+                  </div>
                 </div>
-                <div className="text-[11px] text-ink-muted leading-none">
-                  {getProfileMeta(bootstrap.profile, activeUiLocale).shortBadge} ·{' '}
-                  {activeFiscalConfig.countryCode} {activeFiscalConfig.currencySymbol}
-                </div>
-              </div>
-            </button>
+              ) : (
+                <>
+                  {activeTab === 'POS' && allowedTabs.includes('POS') && (
+                    <PosRegisterWorkspace
+                      outletId={activeOutletId}
+                      bootstrap={bootstrap}
+                      currentUser={activeUser}
+                      cart={cart}
+                      setCart={setCart}
+                      activeHeldBillMeta={activeHeldBillMeta}
+                      setActiveHeldBillMeta={setActiveHeldBillMeta}
+                      orderType={posOrderType}
+                      setOrderType={setPosOrderType}
+                      queueOrTableLabel={posQueueOrTableLabel}
+                      setQueueOrTableLabel={setPosQueueOrTableLabel}
+                      taxMode={posTaxMode}
+                      setTaxMode={setPosTaxMode}
+                      discountMode={posDiscountMode}
+                      setDiscountMode={setPosDiscountMode}
+                      discountInput={posDiscountInput}
+                      setDiscountInput={setPosDiscountInput}
+                      searchQuery={searchQuery}
+                      setSearchQuery={setSearchQuery}
+                      rollbackCount={rollbackCount}
+                      onScanBarcodeString={handleScanBarcodeIntoCart}
+                      lastPrintedReceipt={lastPrintedReceipt}
+                      setLastPrintedReceipt={setLastPrintedReceipt}
+                      simulationModeEnabled={simulationModeEnabled}
+                      onScannerRoutingModeChange={setPosScannerRoutingMode}
+                      onRegisterSlipScannerHandlers={(onSlipQr, onSlipRollback, onSlipBeforeSnapshot) => {
+                        slipQrScannedHandlerRef.current = onSlipQr;
+                        slipFirstCharRollbackRef.current = onSlipRollback;
+                        slipBeforeSnapshotRef.current = onSlipBeforeSnapshot ?? null;
+                      }}
+                      onRefreshState={() => refreshBootstrap()}
+                      onToast={pushToast}
+                    />
+                  )}
 
-            {/* Canonical `nav-link` Rail: 16px / 500 / 0.25px, 4px #1a73e8 active underline */}
-            <nav
-              className="hidden md:flex items-center gap-1 h-full overflow-x-auto"
-              aria-label={tNav('nav.mainNavAria')}
-            >
-              {navItems
-                .filter((n) => !n.hidden)
-                .map((item) => {
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      className={`relative flex h-full items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                        active ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                      }`}
-                    >
-                      <span>{item.label}</span>
-                      {item.badge !== undefined && (
-                        <span className="rounded-[48px] bg-primary px-2 py-0.5 text-[11px] font-medium text-white tabular-nums-google">
-                          {item.badge}
-                        </span>
-                      )}
-                      {active && (
-                        <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
-                      )}
-                    </button>
-                  );
-                })}
-            </nav>
-          </div>
+                  {activeTab === 'KDS' && allowedTabs.includes('KDS') && (
+                    <KdsWorkspace
+                      outletId={activeOutletId}
+                      initialTickets={bootstrap.kdsTickets}
+                      onRefreshBootstrap={() => refreshBootstrap()}
+                      onToast={pushToast}
+                    />
+                  )}
 
-          {/* Right-Aligned Hairline Pill Controls */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Quick Offline Language Switcher (`ລາວ` / `ไทย` / `EN`) */}
-            <div className="hidden sm:flex h-10 items-center gap-1 rounded-[48px] border border-hairline bg-canvas pl-2.5 pr-2 text-xs text-ink">
-              <Globe className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-              <select
-                aria-label={tNav('nav.languageLabel')}
-                value={activeUiLocale}
-                onChange={(e) => void handleChangeUiLocale(e.target.value as LocaleCode)}
-                className="bg-transparent font-google-display text-xs font-medium text-ink focus:outline-none cursor-pointer"
-              >
-                <option value="lo">ລາວ</option>
-                <option value="th">ไทย</option>
-                <option value="en">EN</option>
-              </select>
+                  {activeTab === 'WAREHOUSE' && allowedTabs.includes('WAREHOUSE') && (
+                    <WarehouseWorkspace
+                      outletId={activeOutletId}
+                      bootstrap={bootstrap}
+                      currentUser={activeUser}
+                      onRefreshState={() => refreshBootstrap()}
+                      onToast={pushToast}
+                    />
+                  )}
+
+                  {activeTab === 'BOM' && allowedTabs.includes('BOM') && (
+                    <BomStudioWorkspace
+                      outletId={activeOutletId}
+                      bootstrap={bootstrap}
+                      currentUser={activeUser}
+                      simulationModeEnabled={simulationModeEnabled}
+                      onRefreshState={() => refreshBootstrap()}
+                      onToast={pushToast}
+                    />
+                  )}
+
+                  {activeTab === 'SHIFTS_REPORTS' && allowedTabs.includes('SHIFTS_REPORTS') && (
+                    <ShiftAndReportsWorkspace
+                      outletId={activeOutletId}
+                      bootstrap={bootstrap}
+                      currentUser={activeUser}
+                      onRefreshState={() => refreshBootstrap()}
+                      onToast={pushToast}
+                    />
+                  )}
+
+                  {activeTab === 'SETTINGS' && allowedTabs.includes('SETTINGS') && (
+                    <SystemSettingsWorkspace
+                      outletId={activeOutletId}
+                      bootstrap={bootstrap}
+                      currentUser={activeUser}
+                      simulationModeEnabled={simulationModeEnabled}
+                      onToggleSimulationMode={handleToggleSimulationMode}
+                      onClearLocaleOverride={() => {
+                        preLoginLocaleDirtyRef.current = false;
+                        setOverrideLocale(undefined);
+                      }}
+                      onRefreshState={() => refreshBootstrap()}
+                      onToast={pushToast}
+                    />
+                  )}
+                </>
+              )}
             </div>
+          </main>
 
-            {/* Multi-Outlet Branch Selector Pill (rendered automatically when >= 2 outlets exist) */}
-            {bootstrap.outlets.length > 1 && (
-              <div className="hidden lg:flex h-10 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas pl-3 pr-2 text-xs text-ink">
-                <Building2 className="h-3.5 w-3.5 text-primary shrink-0" />
-                <select
-                  aria-label={tNav('nav.selectOutletAria')}
-                  disabled={!canSwitchOutlet}
-                  value={activeOutletId}
-                  onChange={(e) => void handleSwitchOutlet(e.target.value)}
-                  className="bg-transparent font-google-display text-xs font-medium text-ink focus:outline-none cursor-pointer disabled:cursor-default max-w-[140px] truncate"
-                >
-                  {bootstrap.outlets.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.code} · {o.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {!isTerminalLocked && !bootstrap.printer.ready && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (allowedTabs.includes('SETTINGS')) {
-                    setActiveTab('SETTINGS');
-                  } else {
-                    pushToast(
-                      pickApp(
-                        `เครื่องพิมพ์ค้างคิว ${bootstrap.printer.pendingQueueLength} ใบ — กรุณาตรวจสอบกระดาษความร้อนหรือฝาเครื่องพิมพ์`,
-                        `ເຄື່ອງພິມຄ້າງຄິວ ${bootstrap.printer.pendingQueueLength} ໃບ — ກະລຸນາກວດສອບເຈ້ຍຄວາມຮ້ອນ ຫຼື ຝາເຄື່ອງພິມ`,
-                        `Printer has ${bootstrap.printer.pendingQueueLength} queued receipt(s) — check paper roll or printer cover`
-                      ),
-                      'warn'
-                    );
-                  }
-                }}
-                className={`flex h-10 items-center gap-1.5 rounded-[48px] border border-ink bg-primary-soft px-3 text-xs font-medium text-ink ${UI_INTERACTION.focusButton}`}
-              >
-                <Printer className="h-3.5 w-3.5 text-primary-dark shrink-0" />
-                <span className="tabular-nums-google">
-                  {tNav('nav.printQueue')} {bootstrap.printer.pendingQueueLength}
+          {/* Canonical Google Soft-Gray Footer (`#f8f9fa` surface-1, `#5f6368` ink-muted) */}
+          <footer
+            inert={isBackgroundInert ? true : undefined}
+            className="border-t border-hairline bg-surface-1 px-4 lg:px-6 py-3.5 text-xs text-ink-muted"
+          >
+            <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="font-medium text-ink">{bootstrap.storeSettings.storeName}</span>
+                <span>
+                  {activeFiscalConfig.countryCode === 'LA'
+                    ? `LA · ${activeFiscalConfig.currencyCode} (${activeFiscalConfig.currencySymbol})`
+                    : `${tNav('nav.branchPrefix')} ${bootstrap.storeSettings.outletCode} (${bootstrap.storeSettings.branchCode})`}
                 </span>
-              </button>
-            )}
-
-            {!isTerminalLocked && bootstrap.activeShift && allowedTabs.includes('SHIFTS_REPORTS') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('SHIFTS_REPORTS')}
-                className={`hidden xl:flex h-10 items-center gap-2 rounded-[48px] border border-hairline bg-canvas px-4 text-xs text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
-              >
-                <Wallet className="h-3.5 w-3.5 text-primary" />
-                <span>{bootstrap.activeShift.shiftNumber}</span>
-                {showExpectedDrawerInHeader ? (
-                  <strong className="font-medium text-ink tabular-nums-google">
-                    · {formatMoney(bootstrap.activeShift.expectedCashSatang, activeFiscalConfig.currencyCode)}
-                  </strong>
-                ) : (
-                  <span className="rounded-[48px] bg-surface-1 px-2 py-0.5 text-[11px] text-ink-muted">
-                    {tNav('nav.shiftOpenBadge')}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {showHilBenchButton && (
-              <button
-                type="button"
-                onClick={() => setHilDrawerOpen(true)}
-                aria-label={tNav('nav.openHilAria')}
-                className={`flex h-10 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 sm:px-4 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
-              >
-                <Cpu className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">HIL Bench</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setPinModalOpen(true)}
-              aria-label={
-                isTerminalLocked
-                  ? tNav('nav.lockedAria')
-                  : pickApp(
-                      `สลับผู้ใช้งาน (ปัจจุบัน: ${activeUser.displayName} บทบาท ${activeUser.role})`,
-                      `ປ່ຽນພະນັກງານ (ປັດຈຸບັນ: ${activeUser.displayName} ບົດບາດ ${activeUser.role})`,
-                      `Switch staff user (Current: ${activeUser.displayName}, Role: ${activeUser.role})`
-                    )
-              }
-              className={`flex h-10 items-center gap-2 rounded-[48px] border border-hairline bg-canvas px-3 sm:px-4 font-google-display text-xs font-medium text-ink hover:border-primary ${UI_INTERACTION.focusButton}`}
-            >
-              <UserCheck className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span className="max-w-[84px] sm:max-w-[120px] truncate">
-                {isTerminalLocked ? tNav('nav.lockedTerminal') : activeUser.displayName}
-              </span>
-              <span className="hidden sm:inline rounded-[48px] bg-surface-1 px-2 py-0.5 text-[10px] font-medium text-primary-dark">
-                {isTerminalLocked ? 'LOCKED' : activeUser.role}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLockTerminal}
-              title={tNav('nav.lockTerminalTitle')}
-              aria-label={tNav('nav.lockTerminalTitle')}
-              className={`flex h-10 w-10 items-center justify-center rounded-full border border-hairline bg-canvas text-ink-muted hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
-            >
-              <Lock className="h-4 w-4" />
-            </button>
-          </div>
-        </header>
-      </div>
-
-      {/* Mobile Nav Fallback (< md) */}
-      <nav
-        inert={isBackgroundInert ? true : undefined}
-        className="md:hidden flex items-center gap-1 overflow-x-auto border-b border-hairline bg-canvas px-4"
-        aria-label={tNav('nav.mobileNavAria')}
-      >
-        {navItems
-          .filter((n) => !n.hidden)
-          .map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex h-11 items-center gap-1.5 px-3 font-google-display text-xs font-medium whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                  active ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                <span>{item.label}</span>
-                {item.badge !== undefined && (
-                  <span className="rounded-[48px] bg-primary px-1.5 py-0.5 text-[10px] font-medium text-white tabular-nums-google">
-                    {item.badge}
-                  </span>
-                )}
-                {active && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-primary" />
-                )}
-              </button>
-            );
-          })}
-      </nav>
-
-      {/* Main Content Canvas: Pure #ffffff across the entire application */}
-      <main
-        inert={isBackgroundInert ? true : undefined}
-        className="flex-1 w-full bg-canvas text-ink"
-      >
-        <div className="max-w-[1440px] w-full mx-auto px-4 lg:px-6 py-6">
-          {isTerminalLocked ? (
-            <div className="rounded-[8px] border border-hairline bg-surface-1 py-20 px-6 text-center space-y-4">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary-soft text-primary-dark">
-                <Lock className="h-7 w-7" aria-hidden="true" />
+                <span>
+                  {activeFiscalConfig.countryCode === 'LA'
+                    ? tNav('nav.taxIdPrefix.LA')
+                    : tNav('nav.taxIdPrefix.TH')}{' '}
+                  {bootstrap.storeSettings.taxId || '-'}
+                </span>
+                <span className="inline-flex items-center gap-1 text-ink-soft">
+                  <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+                  {bootstrap.ledgerInvariant.valid ? tNav('nav.ledgerOk') : tNav('nav.ledgerErr')}
+                </span>
+                <span className="inline-flex items-center gap-1 text-ink-soft">
+                  <Printer className="h-3.5 w-3.5 text-primary" />
+                  {tNav('nav.printerLabel')} ({bootstrap.printerConfig.paperWidthMm}mm):{' '}
+                  {bootstrap.printer.ready
+                    ? tNav('nav.printerReady')
+                    : `${tNav('nav.printerOffline')} (${bootstrap.printer.pendingQueueLength})`}
+                </span>
               </div>
-              <div className="space-y-1.5">
-                <h1 className="font-google-display text-[22px] font-normal text-ink">
-                  {tNav('nav.lockedBannerTitle')}
-                </h1>
-                <p className="text-sm text-ink-muted">
-                  {tNav('nav.lockedBannerHint')}
-                </p>
-              </div>
+              {allowedTabs.includes('POS') && (
+                <div className="hidden lg:block text-ink-muted">{tNav('nav.shortcuts')}</div>
+              )}
             </div>
-          ) : (
-            <>
-              {activeTab === 'POS' && allowedTabs.includes('POS') && (
-                <PosRegisterWorkspace
-                  outletId={activeOutletId}
-                  bootstrap={bootstrap}
-                  currentUser={activeUser}
-                  cart={cart}
-                  setCart={setCart}
-                  activeHeldBillMeta={activeHeldBillMeta}
-                  setActiveHeldBillMeta={setActiveHeldBillMeta}
-                  orderType={posOrderType}
-                  setOrderType={setPosOrderType}
-                  queueOrTableLabel={posQueueOrTableLabel}
-                  setQueueOrTableLabel={setPosQueueOrTableLabel}
-                  taxMode={posTaxMode}
-                  setTaxMode={setPosTaxMode}
-                  discountMode={posDiscountMode}
-                  setDiscountMode={setPosDiscountMode}
-                  discountInput={posDiscountInput}
-                  setDiscountInput={setPosDiscountInput}
-                  searchQuery={searchQuery}
-                  setSearchQuery={setSearchQuery}
-                  rollbackCount={rollbackCount}
-                  onScanBarcodeString={handleScanBarcodeIntoCart}
-                  lastPrintedReceipt={lastPrintedReceipt}
-                  setLastPrintedReceipt={setLastPrintedReceipt}
-                  simulationModeEnabled={simulationModeEnabled}
-                  onScannerRoutingModeChange={setPosScannerRoutingMode}
-                  onRegisterSlipScannerHandlers={(onSlipQr, onSlipRollback, onSlipBeforeSnapshot) => {
-                    slipQrScannedHandlerRef.current = onSlipQr;
-                    slipFirstCharRollbackRef.current = onSlipRollback;
-                    slipBeforeSnapshotRef.current = onSlipBeforeSnapshot ?? null;
-                  }}
-                  onRefreshState={() => refreshBootstrap()}
-                  onToast={pushToast}
-                />
-              )}
-
-              {activeTab === 'KDS' && allowedTabs.includes('KDS') && (
-                <KdsWorkspace
-                  outletId={activeOutletId}
-                  initialTickets={bootstrap.kdsTickets}
-                  onRefreshBootstrap={() => refreshBootstrap()}
-                  onToast={pushToast}
-                />
-              )}
-
-              {activeTab === 'WAREHOUSE' && allowedTabs.includes('WAREHOUSE') && (
-                <WarehouseWorkspace
-                  outletId={activeOutletId}
-                  bootstrap={bootstrap}
-                  currentUser={activeUser}
-                  onRefreshState={() => refreshBootstrap()}
-                  onToast={pushToast}
-                />
-              )}
-
-              {activeTab === 'BOM' && allowedTabs.includes('BOM') && (
-                <BomStudioWorkspace
-                  outletId={activeOutletId}
-                  bootstrap={bootstrap}
-                  currentUser={activeUser}
-                  simulationModeEnabled={simulationModeEnabled}
-                  onRefreshState={() => refreshBootstrap()}
-                  onToast={pushToast}
-                />
-              )}
-
-              {activeTab === 'SHIFTS_REPORTS' && allowedTabs.includes('SHIFTS_REPORTS') && (
-                <ShiftAndReportsWorkspace
-                  outletId={activeOutletId}
-                  bootstrap={bootstrap}
-                  currentUser={activeUser}
-                  onRefreshState={() => refreshBootstrap()}
-                  onToast={pushToast}
-                />
-              )}
-
-              {activeTab === 'SETTINGS' && allowedTabs.includes('SETTINGS') && (
-                <SystemSettingsWorkspace
-                  outletId={activeOutletId}
-                  bootstrap={bootstrap}
-                  currentUser={activeUser}
-                  simulationModeEnabled={simulationModeEnabled}
-                  onToggleSimulationMode={handleToggleSimulationMode}
-                  onClearLocaleOverride={() => {
-                    preLoginLocaleDirtyRef.current = false;
-                    setOverrideLocale(undefined);
-                  }}
-                  onRefreshState={() => refreshBootstrap()}
-                  onToast={pushToast}
-                />
-              )}
-            </>
-          )}
+          </footer>
         </div>
-      </main>
-
-      {/* Canonical Google Soft-Gray Footer (`#f8f9fa` surface-1, `#5f6368` ink-muted) */}
-      <footer
-        inert={isBackgroundInert ? true : undefined}
-        className="border-t border-hairline bg-surface-1 px-4 lg:px-6 py-4 text-xs text-ink-muted"
-      >
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="font-medium text-ink">{bootstrap.storeSettings.storeName}</span>
-            <span>
-              {activeFiscalConfig.countryCode === 'LA'
-                ? `LA · ${activeFiscalConfig.currencyCode} (${activeFiscalConfig.currencySymbol})`
-                : `${tNav('nav.branchPrefix')} ${bootstrap.storeSettings.outletCode} (${bootstrap.storeSettings.branchCode})`}
-            </span>
-            <span>
-              {activeFiscalConfig.countryCode === 'LA'
-                ? tNav('nav.taxIdPrefix.LA')
-                : tNav('nav.taxIdPrefix.TH')}{' '}
-              {bootstrap.storeSettings.taxId || '-'}
-            </span>
-            <span className="inline-flex items-center gap-1 text-ink-soft">
-              <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-              {bootstrap.ledgerInvariant.valid ? tNav('nav.ledgerOk') : tNav('nav.ledgerErr')}
-            </span>
-            <span className="inline-flex items-center gap-1 text-ink-soft">
-              <Printer className="h-3.5 w-3.5 text-primary" />
-              {tNav('nav.printerLabel')} ({bootstrap.printerConfig.paperWidthMm}mm):{' '}
-              {bootstrap.printer.ready
-                ? tNav('nav.printerReady')
-                : `${tNav('nav.printerOffline')} (${bootstrap.printer.pendingQueueLength})`}
-            </span>
-          </div>
-          {allowedTabs.includes('POS') && (
-            <div className="hidden lg:block text-ink-muted">{tNav('nav.shortcuts')}</div>
-          )}
-        </div>
-      </footer>
+      </div>
 
       {/* Modals & Drawers */}
       <PinLockModal

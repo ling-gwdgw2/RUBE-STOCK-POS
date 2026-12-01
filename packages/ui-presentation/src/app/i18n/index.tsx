@@ -13,7 +13,13 @@ import {
   formatVatRatePercent,
   parseMoneyInputToMinor,
 } from '../../../../shared-contracts/src/currency.ts';
-import { type UiStringKey, pickLocaleText, translateKey } from './translations.ts';
+import {
+  type SettingsSearchSectionKey,
+  type UiStringKey,
+  getSettingsSearchHaystack,
+  pickLocaleText,
+  translateKey,
+} from './translations.ts';
 
 export interface I18nContextValue {
   fiscal: FiscalConfigDto;
@@ -96,4 +102,10 @@ export function useI18n(): I18nContextValue {
   return useContext(I18nContext);
 }
 
-export { pickLocaleText, translateKey, type UiStringKey };
+export {
+  getSettingsSearchHaystack,
+  pickLocaleText,
+  translateKey,
+  type SettingsSearchSectionKey,
+  type UiStringKey,
+};

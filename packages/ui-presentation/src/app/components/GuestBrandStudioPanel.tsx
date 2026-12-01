@@ -29,7 +29,7 @@ import type {
   LocaleCode,
 } from '../types.ts';
 import { compressImageFileToDataUrl } from '../utils/image-helper.ts';
-import { UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { GoogleSwitch, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 interface GuestBrandStudioPanelProps {
   outletId: string;
@@ -315,29 +315,31 @@ export const GuestBrandStudioPanel: React.FC<GuestBrandStudioPanelProps> = ({
     : null;
 
   return (
-    <div className="rounded-[4px] border border-hairline bg-surface-1 p-5 space-y-5">
+    <div className="rounded-[8px] border border-hairline bg-surface-1/75 p-5 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-4">
         <div className="flex items-start gap-2.5">
-          <Palette className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-primary">
+            <Palette className="h-[18px] w-[18px]" aria-hidden="true" />
+          </div>
           <div>
-            <h4 className="font-google-display text-base font-medium text-ink">
+            <h4 className="font-google-display text-[15px] font-medium text-ink">
               {pick(
-                'Brand Studio — ปรับแต่งอัตลักษณ์หน้าเมนูมือถือ (Theme & Layout Tokens)',
-                'Brand Studio — ປັບແຕ່ງເອກະລັກໜ້າເມນູມືຖື (Theme & Layout Tokens)',
-                'Brand Studio — Mobile Menu Theme & Layout Customizer'
+                'Token-Based Brand Studio & Curated Presets — ปรับแต่งอัตลักษณ์หน้าเมนูมือถือ',
+                'Token-Based Brand Studio & Curated Presets — ປັບແຕ່ງເອກະລັກໜ້າເມນູມືຖື',
+                'Token-Based Brand Studio & Curated Presets — Mobile Menu Customizer'
               )}
             </h4>
-            <p className="text-xs text-ink-muted mt-0.5">
+            <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
               {pick(
-                'เลือกโทนสี เลย์เอาต์ ฟอนต์ออฟไลน์ และภาพแบรนด์ร้านพร้อมตรวจ WCAG Contrast >= 4.5:1 อัตโนมัติ (ทำงานบน Wi-Fi ร้าน 100%)',
-                'ເລືອກໂທນສີ ເລເອົາຕ໌ ຟອນຕ໌ອອບໄລນ໌ ແລະ ພາບແບຣນຮ້ານພ້ອມກວດ WCAG Contrast >= 4.5:1 ອັດຕະໂນມັດ',
+                'เลือกชุดธีมมาตรฐาน เลย์เอาต์ ฟอนต์ออฟไลน์ และภาพแบรนด์ร้านพร้อมตรวจ WCAG Contrast >= 4.5:1 อัตโนมัติ (ทำงานบน Wi-Fi ร้าน 100%)',
+                'ເລືອກຊຸດທີມມາດຕະຖານ ເລເອົາຕ໌ ຟອນຕ໌ອອບໄລນ໌ ແລະ ພາບແບຣນຮ້ານພ້ອມກວດ WCAG Contrast >= 4.5:1 ອັດຕະໂນມັດ',
                 'Customize curated palettes, layouts, bundled offline fonts & hero imagery with automated WCAG AA contrast checks.'
               )}
             </p>
           </div>
         </div>
         <span className="inline-flex items-center gap-1.5 rounded-[48px] border border-primary/40 bg-primary-soft px-3 py-1 text-[11px] font-medium text-primary-dark">
-          <Sparkles className="h-3.5 w-3.5" />
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
             {pick(
               `WCAG Button ${formatRatio(resolvedPalette.buttonContrastRatioX100)} · Text ${formatRatio(resolvedPalette.textContrastRatioX100)}`,
@@ -403,18 +405,17 @@ export const GuestBrandStudioPanel: React.FC<GuestBrandStudioPanelProps> = ({
               <label className="text-xs font-medium text-ink">
                 {pick('2. โครงสร้างการ์ดเมนู (Layout Preset)', '2. ໂຄງສ້າງກາດເມນູ (Layout Preset)', '2. Menu Layout Preset')}
               </label>
-              <label className="inline-flex items-center gap-2 text-xs text-ink-soft cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!canManage || busy}
-                  checked={value.showDishNumbers}
-                  onChange={(e) => onChange({ ...value, showDishNumbers: e.target.checked })}
-                  className="accent-primary"
-                />
-                <span>
+              <div className="inline-flex items-center gap-2 text-xs text-ink-soft">
+                <span id={`${uid}-dish-num-label`}>
                   {pick('แสดงเลขลำดับจาน 01, 02...', 'ສະແດງເລກລຳດັບຈານ 01, 02...', 'Show dish numbers (01, 02...)')}
                 </span>
-              </label>
+                <GoogleSwitch
+                  checked={value.showDishNumbers}
+                  disabled={!canManage || busy}
+                  ariaLabelledBy={`${uid}-dish-num-label`}
+                  onChange={(next) => onChange({ ...value, showDishNumbers: next })}
+                />
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {LAYOUT_PRESET_ORDER.map((lid) => {

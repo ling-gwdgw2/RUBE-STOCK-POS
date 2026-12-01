@@ -45,7 +45,7 @@ import {
   writeNfcPackageViaBrowserReader,
 } from '../utils/web-nfc-writer.ts';
 import { GuestBrandStudioPanel } from './GuestBrandStudioPanel.tsx';
-import { UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { GoogleSwitch, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 interface QrOrderingSettingsCardProps {
   outletId: string;
@@ -515,10 +515,10 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
   };
 
   return (
-    <section className="rounded-[4px] border border-hairline bg-canvas p-6 space-y-5">
+    <section className="rounded-[8px] border border-hairline bg-canvas p-6 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <h3 className="font-google-display text-[20px] font-normal text-ink flex items-center gap-2.5">
+          <h3 className="font-google-display text-[17px] font-medium text-ink flex items-center gap-2.5">
             <Wifi className="h-5 w-5 text-primary" />
             <span>
               {pick(
@@ -553,22 +553,12 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
             </span>
           </span>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
+          <GoogleSwitch
+            checked={enabled}
             disabled={!canManage || busy}
-            onClick={() => setEnabled((prev) => !prev)}
-            className={`min-h-[40px] rounded-[48px] border px-4 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${
-              enabled
-                ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                : 'border-hairline bg-canvas text-ink hover:border-primary hover:text-primary'
-            }`}
-          >
-            {enabled
-              ? pick('เปิดเซิร์ฟเวอร์ลูกค้า', 'ເປີດເຊີບເວີລູກຄ້າ', 'Enabled')
-              : pick('ปิดเซิร์ฟเวอร์ลูกค้า', 'ປິດເຊີບເວີລູກຄ້າ', 'Disabled')}
-          </button>
+            ariaLabel={pick('เปิดเซิร์ฟเวอร์ลูกค้า QR วง LAN', 'ເປີດເຊີບເວີລູກຄ້າ QR ວົງ LAN', 'Enable Guest QR LAN Server')}
+            onChange={(next) => setEnabled(next)}
+          />
         </div>
       </div>
 
@@ -805,23 +795,20 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
               />
             </div>
 
-            <div className="flex items-end pb-2">
-              <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!canManage}
-                  checked={allowOpenTableSelection}
-                  onChange={(e) => setAllowOpenTableSelection(e.target.checked)}
-                  className="accent-primary"
-                />
-                <span>
-                  {pick(
-                    'เปิดรับ Walk-in Captive Portal (เลือกโต๊ะเอง + รอแคชเชียร์รับ)',
-                    'ເປີດຮັບ Walk-in Captive Portal (ເລືອກໂຕະເອງ + ລໍຖ້າຮັບ)',
-                    'Allow Walk-in Captive Portal table picker'
-                  )}
-                </span>
-              </label>
+            <div className="flex items-center justify-between gap-2 pt-3 sm:pt-5">
+              <span id={`${uid}-open-table-label`} className="text-xs text-ink leading-snug">
+                {pick(
+                  'เปิดรับ Walk-in Captive Portal (เลือกโต๊ะเอง + รอแคชเชียร์รับ)',
+                  'ເປີດຮັບ Walk-in Captive Portal (ເລືອກໂຕະເອງ + ລໍຖ້າຮັບ)',
+                  'Allow Walk-in Captive Portal table picker'
+                )}
+              </span>
+              <GoogleSwitch
+                checked={allowOpenTableSelection}
+                disabled={!canManage}
+                ariaLabelledBy={`${uid}-open-table-label`}
+                onChange={setAllowOpenTableSelection}
+              />
             </div>
 
             <div className="sm:col-span-2">
@@ -868,22 +855,12 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={nfcEnabled}
+          <GoogleSwitch
+            checked={nfcEnabled}
             disabled={!canManage || busy}
-            onClick={() => setNfcEnabled((prev) => !prev)}
-            className={`min-h-[38px] rounded-[48px] border px-4 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${
-              nfcEnabled
-                ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                : 'border-hairline bg-surface-1 text-ink hover:border-primary hover:text-primary'
-            }`}
-          >
-            {nfcEnabled
-              ? pick('เปิดใช้งาน NFC', 'ເປີດໃຊ້ NFC', 'NFC Enabled')
-              : pick('ปิดใช้งาน NFC', 'ປິດໃຊ້ NFC', 'NFC Disabled')}
-          </button>
+            ariaLabel={pick('เปิดใช้งานแท็ก NFC ประจำโต๊ะ', 'ເປີດໃຊ້ງານແທັກ NFC ປະຈຳໂຕະ', 'Enable NFC Table Tags')}
+            onChange={(next) => setNfcEnabled(next)}
+          />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

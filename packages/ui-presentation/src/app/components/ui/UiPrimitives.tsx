@@ -455,3 +455,170 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     </div>
   );
 };
+
+export interface GoogleSwitchProps {
+  id?: string | undefined;
+  checked: boolean;
+  disabled?: boolean | undefined;
+  ariaLabel?: string | undefined;
+  ariaLabelledBy?: string | undefined;
+  ariaDescribedBy?: string | undefined;
+  onChange: (nextChecked: boolean) => void;
+}
+
+/**
+ * Accessible Google Chrome Settings style toggle switch (`role="switch"`).
+ * Provides >=44x44px hit area, 3:1+ non-text contrast, smooth transition, and visible focus ring.
+ */
+export const GoogleSwitch: React.FC<GoogleSwitchProps> = ({
+  id,
+  checked,
+  disabled = false,
+  ariaLabel,
+  ariaLabelledBy,
+  ariaDescribedBy,
+  onChange,
+}) => (
+  <button
+    id={id}
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={ariaLabel}
+    aria-labelledby={ariaLabelledBy}
+    aria-describedby={ariaDescribedBy}
+    disabled={disabled}
+    onClick={() => {
+      if (!disabled) onChange(!checked);
+    }}
+    className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full ${UI_INTERACTION.focusButton}`}
+  >
+    <span
+      aria-hidden="true"
+      className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-colors duration-200 ${
+        checked
+          ? 'border-primary bg-primary'
+          : 'border-ink-muted/70 bg-surface-2'
+      }`}
+    >
+      <span
+        className={`inline-block h-4 w-4 rounded-full transition-transform duration-200 ${
+          checked
+            ? 'translate-x-[22px] bg-white'
+            : 'translate-x-[3px] bg-ink-muted'
+        }`}
+      />
+    </span>
+  </button>
+);
+
+export interface SettingsCardProps {
+  id?: string | undefined;
+  title?: string | undefined;
+  description?: string | undefined;
+  icon?: React.ReactNode | undefined;
+  headerBadge?: React.ReactNode | undefined;
+  headerAction?: React.ReactNode | undefined;
+  footer?: React.ReactNode | undefined;
+  categoryBreadcrumb?: string | undefined;
+  children: React.ReactNode;
+}
+
+/**
+ * Google Settings style grouped card (`rounded-[8px] border border-hairline bg-canvas divide-y divide-hairline`).
+ */
+export const SettingsCard: React.FC<SettingsCardProps> = ({
+  id,
+  title,
+  description,
+  icon,
+  headerBadge,
+  headerAction,
+  footer,
+  categoryBreadcrumb,
+  children,
+}) => (
+  <section id={id} className="space-y-2.5">
+    {(title || categoryBreadcrumb || headerAction) && (
+      <div className="flex flex-wrap items-end justify-between gap-2 px-1">
+        <div className="space-y-0.5 min-w-0">
+          {categoryBreadcrumb && (
+            <div className="text-[11px] font-medium text-primary-dark tracking-[0.2px]">
+              {categoryBreadcrumb}
+            </div>
+          )}
+          {title && (
+            <h2 className="font-google-display text-[15px] font-medium text-ink flex items-center gap-2">
+              {icon && <span className="text-primary shrink-0">{icon}</span>}
+              <span>{title}</span>
+              {headerBadge}
+            </h2>
+          )}
+          {description && (
+            <p className="text-xs text-ink-muted leading-relaxed">{description}</p>
+          )}
+        </div>
+        {headerAction && <div className="shrink-0">{headerAction}</div>}
+      </div>
+    )}
+    <div className="rounded-[8px] border border-hairline bg-canvas overflow-hidden divide-y divide-hairline">
+      {children}
+      {footer && (
+        <div className="bg-surface-1/75 px-5 py-3.5 flex flex-wrap items-center justify-end gap-2.5">
+          {footer}
+        </div>
+      )}
+    </div>
+  </section>
+);
+
+export interface SettingsRowProps {
+  label: React.ReactNode;
+  description?: React.ReactNode | undefined;
+  labelFor?: string | undefined;
+  labelId?: string | undefined;
+  control: React.ReactNode;
+  vertical?: boolean | undefined;
+  className?: string | undefined;
+}
+
+/**
+ * Single row inside a `SettingsCard`: title + subtitle on left, interactive control on right.
+ */
+export const SettingsRow: React.FC<SettingsRowProps> = ({
+  label,
+  description,
+  labelFor,
+  labelId,
+  control,
+  vertical = false,
+  className = '',
+}) => (
+  <div
+    className={`px-5 py-4 flex ${
+      vertical
+        ? 'flex-col gap-3'
+        : 'flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-6'
+    } ${className}`}
+  >
+    <div className="min-w-0 flex-1 space-y-0.5">
+      {labelFor ? (
+        <label
+          id={labelId}
+          htmlFor={labelFor}
+          className="block text-[13px] font-medium text-ink cursor-pointer"
+        >
+          {label}
+        </label>
+      ) : (
+        <div id={labelId} className="text-[13px] font-medium text-ink">
+          {label}
+        </div>
+      )}
+      {description && (
+        <div className="text-xs text-ink-muted leading-relaxed">{description}</div>
+      )}
+    </div>
+    <div className={vertical ? 'w-full' : 'shrink-0 sm:max-w-[340px]'}>{control}</div>
+  </div>
+);
