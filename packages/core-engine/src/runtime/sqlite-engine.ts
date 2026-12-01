@@ -121,6 +121,7 @@ import {
   SEED_MODIFIERS,
   SEED_VARIANTS,
 } from '../../../shared-contracts/src/mocks/mock-ipc-bridge.ts';
+import { CloudOutboxStore } from './cloud-outbox-store.ts';
 
 export const DEV_SQLCIPHER_RAW_HEX_KEY_64 =
   '98483C6EB40B6C31A448C22A66DED3B5E5E8D5119CAC8327B655C8B5C4836489';
@@ -514,6 +515,9 @@ export class SqliteReadWritePoolEngine {
 
     // 2. Run 5-Step FK-Safe Initial Migration on Writer before opening Readers
     this.runInitialSchemaMigrationIfNeeded();
+
+    // 2b. Ensure additive Cloud Companion extension tables exist without mutating locked v3.1 DDL or schema_migrations
+    CloudOutboxStore.ensureTablesOnWriter(this.writerConn);
 
     // 3. Open 4–8 Concurrent Reader Connections (`query_only = ON`)
     const clampedReaders = Math.max(4, Math.min(8, readerPoolSize));

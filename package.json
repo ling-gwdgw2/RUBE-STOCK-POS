@@ -19,10 +19,11 @@
     "build:ui": "vite build --config packages/ui-presentation/vite.config.mjs",
     "tauri:dev": "cargo run --manifest-path src-tauri/Cargo.toml",
     "tauri:build": "npx tauri build",
-    "test": "node --test tests/property-invariants/accounting-invariants.test.ts tests/e2e-integration/phase0-assembly.test.ts tests/e2e-integration/phase1-warehouse-assembly.test.ts tests/e2e-integration/phase2-pos-assembly.test.ts tests/e2e-integration/phase3-cluster-resilience-assembly.test.ts tests/e2e-integration/phase4-security-chaos-soak-assembly.test.ts tests/e2e-integration/phase5-production-release-assembly.test.ts tests/e2e-integration/section6-hil-assembly-checklist.test.ts tests/e2e-integration/phase6-interactive-ui-server.test.ts tests/e2e-integration/phase7-lao-country-support.test.ts tests/e2e-integration/phase8-local-qr-ordering.test.ts tests/e2e-integration/phase9-barcode-printing.test.ts",
+    "test": "node --test tests/property-invariants/accounting-invariants.test.ts tests/e2e-integration/phase0-assembly.test.ts tests/e2e-integration/phase1-warehouse-assembly.test.ts tests/e2e-integration/phase2-pos-assembly.test.ts tests/e2e-integration/phase3-cluster-resilience-assembly.test.ts tests/e2e-integration/phase4-security-chaos-soak-assembly.test.ts tests/e2e-integration/phase5-production-release-assembly.test.ts tests/e2e-integration/section6-hil-assembly-checklist.test.ts tests/e2e-integration/phase6-interactive-ui-server.test.ts tests/e2e-integration/phase7-lao-country-support.test.ts tests/e2e-integration/phase8-local-qr-ordering.test.ts tests/e2e-integration/phase9-barcode-printing.test.ts tests/e2e-integration/phase10-cloud-pwa-autoupdate.test.ts",
     "test:lao": "node --test tests/e2e-integration/phase7-lao-country-support.test.ts",
     "test:qr": "node --test tests/e2e-integration/phase8-local-qr-ordering.test.ts",
     "test:barcode": "node --test tests/e2e-integration/phase9-barcode-printing.test.ts",
+    "test:cloud": "node --test tests/e2e-integration/phase10-cloud-pwa-autoupdate.test.ts",
     "test:invariants": "node --test tests/property-invariants/accounting-invariants.test.ts",
     "test:phase0": "node --test tests/e2e-integration/phase0-assembly.test.ts",
     "test:phase1": "node --test tests/e2e-integration/phase1-warehouse-assembly.test.ts",
@@ -34,7 +35,9 @@
     "test:ui-server": "node --test tests/e2e-integration/phase6-interactive-ui-server.test.ts",
     "test:rust": "cargo test",
     "verify:schema": "node scripts/verify-schema-checksum.mjs",
-    "verify:pr-gatekeeping": "node scripts/verify-pr-gatekeeping.mjs"
+    "verify:pr-gatekeeping": "node scripts/verify-pr-gatekeeping.mjs",
+    "release:keygen": "node scripts/sign-release-manifest.ts keygen",
+    "release:sign": "node scripts/sign-release-manifest.ts sign"
   },
   "devDependencies": {
     "@fontsource/archivo-black": "^5.3.0",

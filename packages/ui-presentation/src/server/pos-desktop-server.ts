@@ -106,6 +106,11 @@ import {
   type QrOrderingConfigDto,
 } from '../../../shared-contracts/src/qr-ordering.ts';
 import { GuestQrOrderingServer } from './guest-qr-server.ts';
+import { CloudOutboxStore } from '../../../core-engine/src/runtime/cloud-outbox-store.ts';
+import type { CloudCompanionConfigDto } from '../../../shared-contracts/src/cloud-companion.ts';
+import { AutoUpdateService } from './auto-update-service.ts';
+import { CloudEventHookPublisher } from './cloud-event-hooks.ts';
+import { CloudSyncWorker } from './cloud-sync-worker.ts';
 import { PosTerminalViewController } from '../views/pos-terminal/PosTerminalView.ts';
 import { FinancialAndBackupReportViewController } from '../views/reports/FinancialAndBackupReportView.ts';
 import { SystemSecurityAndProfileViewController } from '../views/settings/SystemSecurityAndProfileView.ts';
@@ -186,6 +191,19 @@ export interface RubePosInteractiveServerOptions {
    * Optional clock provider for deterministic rate-limiter tests.
    */
   guestQrNowProvider?: (() => number) | undefined;
+  /**
+   * Optional Cloud Companion / Auto-Update overrides for deterministic E2E & local emulator tests.
+   */
+  cloudFetchFn?: typeof fetch | undefined;
+  cloudAllowLocalLoopback?: boolean | undefined;
+  cloudMachineDpapiSecret?: string | undefined;
+  cloudNowProvider?: (() => number) | undefined;
+  cloudDailySummaryThrottleMs?: number | undefined;
+  autoUpdatePublicKeyPem?: string | undefined;
+  autoUpdateCurrentVersion?: string | undefined;
+  autoUpdateSpawnInstallerFn?:
+    | ((installerPath: string, args: string[]) => Promise<void> | void)
+    | undefined;
 }
 
 export class RubePosInteractiveAppServer {
@@ -198,6 +216,10 @@ export class RubePosInteractiveAppServer {
   public readonly securityController: SystemSecurityAndProfileViewController;
   public readonly printerSpooler: ThermalPrinterSpoolerQueue;
   public readonly upsMonitor: UpsPowerHidMonitor;
+  public readonly cloudOutboxStore: CloudOutboxStore;
+  public readonly cloudSyncWorker: CloudSyncWorker;
+  public readonly cloudEventPublisher: CloudEventHookPublisher;
+  public readonly autoUpdateService: AutoUpdateService;
 
   private readonly dbPath: string;
   private readonly defaultUsbBackupDir: string;
@@ -282,6 +304,49 @@ export class RubePosInteractiveAppServer {
       onTriggerEmergencyWalCheckpoint: async () => {
         await this.ipc.triggerEmergencyUpsWalCheckpoint('POS-TERM-01');
       },
+      onStateChanged: (newState, event) => {
+        if (this.cloudEventPublisher) {
+          void this.cloudEventPublisher
+            .onUpsStateChanged({
+              outletId: 'OUTLET-HQ',
+              protectionState: newState,
+              event,
+            })
+            .catch(() => {});
+        }
+      },
+    });
+    this.cloudOutboxStore = new CloudOutboxStore(this.engine, {
+      machineDpapiSecret: options.cloudMachineDpapiSecret,
+      dbPathHint: options.dbPath,
+    });
+    this.cloudSyncWorker = new CloudSyncWorker({
+      store: this.cloudOutboxStore,
+      isWriteLockedByLowBattery: () => this.upsMonitor.isWriteLockedByLowBattery(),
+      fetchFn: options.cloudFetchFn,
+      allowLocalLoopbackApi: options.cloudAllowLocalLoopback,
+      nowProvider: options.cloudNowProvider,
+    });
+    this.cloudEventPublisher = new CloudEventHookPublisher({
+      engine: this.engine,
+      ipc: this.ipc,
+      store: this.cloudOutboxStore,
+      worker: this.cloudSyncWorker,
+      nowProvider: options.cloudNowProvider,
+      dailySummaryThrottleMs: options.cloudDailySummaryThrottleMs,
+    });
+    this.autoUpdateService = new AutoUpdateService({
+      store: this.cloudOutboxStore,
+      updatesTempDir: path.join(path.dirname(options.dbPath), 'pending-updates'),
+      createPreUpdateBackupFn: async (backupLabel: string) => {
+        const res = await this.executeResilientBackupForLabel(backupLabel);
+        return res.usbBackup.writtenBackupPath;
+      },
+      currentVersion: options.autoUpdateCurrentVersion,
+      trustedPublicKeyPem: options.autoUpdatePublicKeyPem,
+      fetchFn: options.cloudFetchFn,
+      allowLocalLoopback: options.cloudAllowLocalLoopback,
+      spawnInstallerFn: options.autoUpdateSpawnInstallerFn,
     });
 
     try {
@@ -1985,6 +2050,7 @@ export class RubePosInteractiveAppServer {
           qrServiceCalls,
           usbBackupConfig: this.getUsbBackupConfigStatus(),
           usbBackups: this.listUsbBackupFiles(),
+          cloudCompanionStatus: this.cloudSyncWorker.getStatus(),
           ledgerInvariant,
           upsBanner,
           printer: {
@@ -2700,6 +2766,12 @@ export class RubePosInteractiveAppServer {
           renderedJob,
         });
 
+        try {
+          await this.cloudEventPublisher.onOrderCompleted(outletId);
+        } catch {
+          // Non-blocking: cloud outbox hook must never fail a completed POS checkout
+        }
+
         this.sendJson(res, 200, {
           order,
           printJob: {
@@ -3013,6 +3085,20 @@ export class RubePosInteractiveAppServer {
           voidedByUserId: effectiveVoidedByUserId,
           voidReason: body.voidReason?.trim() || 'Voided from POS UI',
         });
+
+        try {
+          await this.cloudEventPublisher.onOrderVoided({
+            outletId: 'OUTLET-HQ',
+            salesOrderId: voidRes.salesOrderId,
+            receiptNumber: voidRes.receiptNumber,
+            totalSatang: voidRes.refundedTotalSatang,
+            voidReason: body.voidReason?.trim() || 'Voided from POS UI',
+            voidedByName: approver?.displayName ?? sessionUser?.displayName ?? effectiveVoidedByUserId,
+          });
+        } catch {
+          // Non-blocking: cloud outbox hook must never fail a completed void
+        }
+
         this.sendJson(res, 200, voidRes);
         return;
       }
@@ -3910,6 +3996,15 @@ export class RubePosInteractiveAppServer {
         });
         const zReport = this.reportsController.getShiftZReportView(activeShift.id);
         const backupRes = await this.executeResilientBackupForLabel(closedShift.shiftNumber);
+        try {
+          await this.cloudEventPublisher.onShiftClosed({
+            outletId,
+            zReport,
+            closedByName: sessionUser?.displayName ?? body.closedByUserId ?? 'Owner',
+          });
+        } catch {
+          // Non-blocking: cloud outbox hook must never fail a shift closure
+        }
         const reqLocale = this.getSafeRequestLocale(req);
         if (body.reopenNextShift !== false) {
           await this.ensureActiveShiftOpen(outletId);
@@ -4378,6 +4473,181 @@ export class RubePosInteractiveAppServer {
         return;
       }
 
+      // ----------------------------------------------------------------------
+      // 11. Opt-In Cloud Companion (Owner PWA + FCM) & Ed25519 Auto-Update
+      // ----------------------------------------------------------------------
+      if (method === 'GET' && url.pathname === '/api/settings/cloud-companion') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER', 'MANAGER']);
+        this.sendJson(res, 200, {
+          status: this.cloudSyncWorker.getStatus(),
+          recentOutbox: this.cloudOutboxStore.listRecentOutbox(20),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/cloud-companion') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER']);
+        const body = await this.readJsonBody<Partial<CloudCompanionConfigDto>>(req);
+        const safePatch: Partial<CloudCompanionConfigDto> = {};
+        if (typeof body.enabled === 'boolean') safePatch.enabled = body.enabled;
+        if (typeof body.apiBaseUrl === 'string') safePatch.apiBaseUrl = body.apiBaseUrl;
+        if (typeof body.webPortalBaseUrl === 'string') {
+          safePatch.webPortalBaseUrl = body.webPortalBaseUrl;
+        }
+        if (typeof body.syncIntervalSeconds === 'number') {
+          safePatch.syncIntervalSeconds = body.syncIntervalSeconds;
+        }
+        if (body.alertToggles && typeof body.alertToggles === 'object') {
+          safePatch.alertToggles = {
+            voidOrder: body.alertToggles.voidOrder !== false,
+            shiftClosed: body.alertToggles.shiftClosed !== false,
+            lowStock: body.alertToggles.lowStock !== false,
+            upsPowerAlert: body.alertToggles.upsPowerAlert !== false,
+          };
+        }
+        if (typeof body.autoUpdateEnabled === 'boolean') {
+          safePatch.autoUpdateEnabled = body.autoUpdateEnabled;
+        }
+        if (typeof body.releaseFeedUrl === 'string') safePatch.releaseFeedUrl = body.releaseFeedUrl;
+        if (Array.isArray(body.allowedDownloadHosts)) {
+          safePatch.allowedDownloadHosts = body.allowedDownloadHosts.map((h) => String(h ?? ''));
+        }
+        await this.cloudOutboxStore.updateConfig(safePatch, sessionUser?.id ?? 'USR-OWNER-01');
+        this.cloudSyncWorker.syncTimerWithConfig();
+        this.sendJson(res, 200, {
+          status: this.cloudSyncWorker.getStatus(),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/cloud-companion/pair-start') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER']);
+        const body = await this.readJsonBody<{
+          outletId?: string;
+          apiBaseUrl?: string;
+          webPortalBaseUrl?: string;
+          terminalLabel?: string;
+        }>(req);
+        const outletId = body.outletId ?? 'OUTLET-HQ';
+        const storeSettings = this.ipc.getStoreIdentitySettings(outletId);
+        const fiscal = this.ipc.getFiscalConfig();
+        const pairing = await this.cloudSyncWorker.startPairingSession({
+          storeName: storeSettings.storeName || outletId,
+          countryCode: fiscal.countryCode,
+          currencyCode: fiscal.currencyCode,
+          profile: storeSettings.businessProfile,
+          ...(body.terminalLabel ? { terminalLabel: body.terminalLabel } : {}),
+          ...(body.apiBaseUrl ? { apiBaseUrlOverride: body.apiBaseUrl } : {}),
+          ...(body.webPortalBaseUrl ? { webPortalBaseUrlOverride: body.webPortalBaseUrl } : {}),
+        });
+        this.sendJson(res, 200, {
+          pairing,
+          status: this.cloudSyncWorker.getStatus(),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/cloud-companion/pair-poll') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER']);
+        const poll = await this.cloudSyncWorker.pollPairingSession(
+          sessionUser?.id ?? 'USR-OWNER-01'
+        );
+        this.sendJson(res, 200, {
+          poll,
+          status: this.cloudSyncWorker.getStatus(),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/cloud-companion/revoke') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER']);
+        const status = await this.cloudSyncWorker.disconnectAndRevoke(
+          sessionUser?.id ?? 'USR-OWNER-01'
+        );
+        this.sendJson(res, 200, { status });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/cloud-companion/flush') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER', 'MANAGER']);
+        const flushResult = await this.cloudSyncWorker.flushPendingOnce();
+        this.sendJson(res, 200, {
+          flushResult,
+          status: this.cloudSyncWorker.getStatus(),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/cloud-companion/test-alert') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER']);
+        const body = await this.readJsonBody<{ outletId?: string }>(req);
+        const result = await this.cloudEventPublisher.sendTestAlert({
+          outletId: body.outletId ?? 'OUTLET-HQ',
+          requestedByName: sessionUser?.displayName ?? 'Owner',
+        });
+        this.sendJson(res, 200, {
+          ...result,
+          status: this.cloudSyncWorker.getStatus(),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/auto-update/check') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER', 'MANAGER']);
+        const body = await this.readJsonBody<{ force?: boolean }>(req);
+        const checkResult = await this.autoUpdateService.checkForUpdate({
+          force: body.force === true,
+          actorUserId: sessionUser?.id ?? 'USR-OWNER-01',
+        });
+        this.sendJson(res, 200, {
+          checkResult,
+          status: this.cloudSyncWorker.getStatus(),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/settings/auto-update/apply') {
+        await this.ensureSeededIfAppropriate();
+        this.requireRole(sessionUser, ['OWNER']);
+        const body = await this.readJsonBody<{
+          ownerPin?: string;
+          expectedVersion?: string;
+          hasActiveCartItems?: boolean;
+          dryRun?: boolean;
+        }>(req);
+        const rawPin = typeof body.ownerPin === 'string' ? body.ownerPin.trim() : '';
+        if (!rawPin) {
+          throw new Error(
+            'HTTP 403 Forbidden: ต้องกรอกรหัส PIN ของเจ้าของร้าน (OWNER) เพื่อยืนยันการติดตั้งอัปเดต'
+          );
+        }
+        const authed = await this.ipc.authenticateStaffByPin({ pin: rawPin });
+        if (authed.role !== 'OWNER') {
+          throw new Error(
+            'HTTP 403 Forbidden: ต้องใช้รหัส PIN ของเจ้าของร้าน (OWNER) เท่านั้นในการติดตั้งอัปเดตโปรแกรม'
+          );
+        }
+        const applyResult = await this.autoUpdateService.applyVerifiedUpdate({
+          expectedVersion: body.expectedVersion,
+          actorUserId: authed.id,
+          hasActiveCartItems: body.hasActiveCartItems === true,
+          dryRun: body.dryRun === true,
+        });
+        this.sendJson(res, 200, {
+          applyResult,
+          status: this.cloudSyncWorker.getStatus(),
+        });
+        return;
+      }
+
       this.sendJson(res, 404, { error: `Route not found: ${method} ${url.pathname}` });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -4398,6 +4668,7 @@ export class RubePosInteractiveAppServer {
       if (qrCfg.enabled) {
         await this.guestQrServer.syncWithConfig(qrCfg);
       }
+      this.cloudSyncWorker.syncTimerWithConfig();
 
       return await new Promise<{ url: string; port: number }>((resolve, reject) => {
         const srv = http.createServer((req, res) => {
@@ -4430,6 +4701,7 @@ export class RubePosInteractiveAppServer {
   }
 
   public async stop(): Promise<void> {
+    this.cloudSyncWorker.stop();
     await this.guestQrServer.stop().catch(() => {});
     if (this.server) {
       const srv = this.server;

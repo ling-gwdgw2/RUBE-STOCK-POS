@@ -3,6 +3,7 @@ export * from './currency.ts';
 export * from './lao-payment.ts';
 export * from './qr-ordering.ts';
 export * from './barcode-printing.ts';
+export * from './cloud-companion.ts';
 export * from './ipc-commands.ts';
 export * from './hal-events.ts';
 export * from './mocks/mock-ipc-bridge.ts';

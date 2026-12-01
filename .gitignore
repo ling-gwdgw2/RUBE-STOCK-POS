@@ -17,6 +17,9 @@ data/
 *.db.enc.part
 *.recovery-kit
 keystore.manifest.json
+*.private.pem
+*.ed25519.key
+release-keys/
 
 # OS & Editor
 .DS_Store
