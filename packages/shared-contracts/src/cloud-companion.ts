@@ -241,6 +241,7 @@ export const DEFAULT_ALLOWED_DOWNLOAD_HOSTS: ReadonlyArray<string> = [
   'rube-pos-app.firebaseapp.com',
   'github.com',
   'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
   'firebasestorage.googleapis.com',
   'storage.googleapis.com',
 ];
