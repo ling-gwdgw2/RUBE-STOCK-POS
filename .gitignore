@@ -32,6 +32,8 @@ firebase/functions/node_modules/
 apps/web-portal/dist/
 apps/web-portal/node_modules/
 apps/web-portal/.env.local
+apps/web-portal/public/releases/*.exe
+apps/web-portal/public/releases/*.msi
 
 # OS & Editor
 .DS_Store

@@ -36,7 +36,7 @@ import type { CloudOutboxStore } from '../../../core-engine/src/runtime/cloud-ou
  * signed production releases (never commit the matching `.private.pem` to git).
  */
 export const DEFAULT_EMBEDDED_RELEASE_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAiwZaAPHk/5UA+uZu9GG4ROuqpYXdxMx6SEtB33+5i0M=
+MCowBQYDK2VwAyEAkc17N1iMwVTaBW/9HyS7g6+/ymTknGkhC3rmFc4nAUg=
 -----END PUBLIC KEY-----
 `;
 
