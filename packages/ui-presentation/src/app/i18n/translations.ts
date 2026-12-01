@@ -385,10 +385,20 @@ export const SETTINGS_SEARCH_KEYWORDS = {
     lo: 'ສຳຮອງຂໍ້ມູນ ແຟລຊໄດຣຟ໌ ໄດຣຟ໌ ໂຟນເດີ ເຂົ້າລະຫັດ',
     en: 'usb flash drive backup off disk aes 256 encrypted 14 shift folder mirror fallback',
   },
+  cloud_companion: {
+    th: 'มือถือเจ้าของร้าน แจ้งเตือน คลาวด์ จับคู่ คิวอาร์ ยอดขาย ยกเลิกบิล ปิดกะ สต็อกต่ำ ไฟดับ ออฟไลน์',
+    lo: 'ມືຖືເຈົ້າຂອງຮ້ານ ແຈ້ງເຕືອນ ຄລາວ ຈັບຄູ່ ຄິວອາ ຍອດຂາຍ ຍົກເລີກບິນ ປິດກະ ສະຕັອກຕ່ຳ ໄຟດັບ ອອບໄລນ໌',
+    en: 'cloud companion owner pwa fcm web push mobile alert notification qr pairing 6 digit outbox opt in air gapped dpapi revoke void shift low stock ups',
+  },
   lan_cluster: {
     th: 'เครือข่าย คลัสเตอร์ จับคู่ เครื่องลูกข่าย เชื่อมต่อ วงแลน',
     lo: 'ເຄືອຂ່າຍ ຄລັສເຕີ ຈັບຄູ່ ເຄື່ອງລູກຂ່າຍ ວົງແລນ',
     en: 'lan cluster mdns mtls pairing pin multi terminal follower leader epoch ipc',
+  },
+  auto_update: {
+    th: 'อัปเดต โปรแกรม อัตโนมัติ เวอร์ชันใหม่ ลายเซ็น ตรวจสอบอัปเดต ติดตั้ง',
+    lo: 'ອັບເດດ ໂປຣແກຣມ ອັດຕະໂນມັດ ເວີຊັນໃໝ່ ລາຍເຊັນ ກວດສອບອັບເດດ ຕິດຕັ້ງ',
+    en: 'auto update software version check release feed latest json ed25519 signature sha256 verified owner pin snapshot silent setup installer',
   },
   wizard_recovery: {
     th: 'ตั้งค่าเริ่มต้น กู้คืน รีเซ็ต ส่งออก',

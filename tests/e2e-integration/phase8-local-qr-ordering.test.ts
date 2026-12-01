@@ -3501,6 +3501,8 @@ test('Phase 8O: Zero Thai leakage in lo/en UI locales (AST audit + 14-component 
     { name: 'HilSimulatorDrawer', file: 'components/HilSimulatorDrawer.tsx' },
     { name: 'FirstRunWizardModal', file: 'components/FirstRunWizardModal.tsx' },
     { name: 'SystemSettingsWorkspace', file: 'components/SystemSettingsWorkspace.tsx' },
+    { name: 'CloudCompanionSettingsCard', file: 'components/CloudCompanionSettingsCard.tsx' },
+    { name: 'AutoUpdateSettingsCard', file: 'components/CloudCompanionSettingsCard.tsx' },
     { name: 'BomStudioWorkspace', file: 'components/BomStudioWorkspace.tsx' },
     { name: 'BarcodeLabelPrintWorkspace', file: 'components/BarcodeLabelPrintWorkspace.tsx' },
     { name: 'ShiftAndReportsWorkspace', file: 'components/ShiftAndReportsWorkspace.tsx' },
@@ -3775,9 +3777,24 @@ test('Phase 8O: Zero Thai leakage in lo/en UI locales (AST audit + 14-component 
       outletId: 'OUTLET-HQ',
       bootstrap,
       currentUser: ownerUser,
+      hasActiveCartItems: false,
       simulationModeEnabled: false,
       onToggleSimulationMode: () => {},
       onClearLocaleOverride: () => {},
+      onRefreshState: async () => {},
+      onToast: () => {},
+    });
+    renderCmp('CloudCompanionSettingsCard', {
+      outletId: 'OUTLET-HQ',
+      initialStatus: bootstrap.cloudCompanionStatus,
+      isOwner: true,
+      onRefreshState: async () => {},
+      onToast: () => {},
+    });
+    renderCmp('AutoUpdateSettingsCard', {
+      initialStatus: bootstrap.cloudCompanionStatus,
+      isOwner: true,
+      hasActiveCartItems: false,
       onRefreshState: async () => {},
       onToast: () => {},
     });

@@ -841,4 +841,177 @@ describe('Phase 10: Opt-In Cloud Companion Outbox, DPAPI Security & Ed25519 Auto
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('10G. React SSR renders CloudCompanionSettingsCard & AutoUpdateSettingsCard across lo/th/en with zero Thai leakage, valid search keywords & localized server errors', async () => {
+    const esbuild = await import('esbuild');
+    const React = (await import('react')).default;
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { createRequire } = await import('node:module');
+    const { DEFAULT_LA_FISCAL_CONFIG, DEFAULT_TH_FISCAL_CONFIG } = await import(
+      '../../packages/shared-contracts/src/currency.ts'
+    );
+    const { getSettingsSearchHaystack } = await import(
+      '../../packages/ui-presentation/src/app/i18n/translations.ts'
+    );
+    const { localizeServerMessage } = await import(
+      '../../packages/ui-presentation/src/server/server-error-i18n.ts'
+    );
+
+    // 1. Verify trilingual Settings search haystacks find Cloud Companion & Auto-Update in lo, th, and en
+    const cloudHay = getSettingsSearchHaystack('cloud_companion');
+    assert.ok(cloudHay.includes('fcm') && cloudHay.includes('pwa') && cloudHay.includes('ມືຖື') && cloudHay.includes('มือถือ'));
+    const updateHay = getSettingsSearchHaystack('auto_update');
+    assert.ok(updateHay.includes('ed25519') && updateHay.includes('ອັບເດດ') && updateHay.includes('อัปเดต'));
+
+    // 2. Verify all Phase 1 server error messages localize cleanly to lo & en with zero Thai characters
+    const thaiRegex = /[\u0E00-\u0E7F]/;
+    const sampleErrors = [
+      'HTTP 403 Forbidden: ต้องกรอกรหัส PIN ของเจ้าของร้าน (OWNER) เพื่อยืนยันการติดตั้งอัปเดต',
+      'HTTP 403 Forbidden: ต้องใช้รหัส PIN ของเจ้าของร้าน (OWNER) เท่านั้นในการติดตั้งอัปเดตโปรแกรม',
+      'HTTP 409 Conflict: กรุณาชำระเงินหรือพักบิลที่ค้างในตะกร้าก่อนเริ่มอัปเดตโปรแกรม',
+      'HTTP 422 Unprocessable Entity: UPDATE_SHA256_MISMATCH — ไฟล์ติดตั้งไม่ตรงกับลายเซ็น Ed25519 ยกเลิกการติดตั้งเพื่อความปลอดภัย',
+      'HTTP 400 Bad Request: Cloud API URL ไม่ถูกต้องหรือต้องใช้ HTTPS (HTTPS_REQUIRED_FOR_CLOUD_API)',
+      'HTTP 502 Bad Gateway: ไม่สามารถโหลด Release Feed ได้ (HTTP 503)',
+      'HTTP 422 Unprocessable Entity: ไม่สามารถอัปเดตได้ (DOWNGRADE_BLOCKED)',
+    ];
+    for (const msg of sampleErrors) {
+      for (const loc of ['lo', 'en'] as const) {
+        const localized = localizeServerMessage(msg, loc);
+        assert.equal(
+          thaiRegex.test(localized),
+          false,
+          `Thai script leaked in localized server error (${loc}): ${localized}`
+        );
+      }
+    }
+
+    // 3. Bundle and SSR-render CloudCompanionSettingsCard + AutoUpdateSettingsCard across lo / en / th
+    const appDir = path.resolve('packages/ui-presentation/src/app');
+    const entrySource = [
+      `export { I18nProvider } from ${JSON.stringify(path.join(appDir, 'i18n/index.tsx'))};`,
+      `export { CloudCompanionSettingsCard, AutoUpdateSettingsCard } from ${JSON.stringify(path.join(appDir, 'components/CloudCompanionSettingsCard.tsx'))};`,
+    ].join('\n');
+
+    const built = await esbuild.build({
+      stdin: { contents: entrySource, resolveDir: appDir, loader: 'tsx' },
+      bundle: true,
+      write: false,
+      platform: 'node',
+      format: 'cjs',
+      jsx: 'automatic',
+      packages: 'external',
+      logLevel: 'silent',
+    });
+
+    const req = createRequire(import.meta.url);
+    const mod: { exports: Record<string, unknown> } = { exports: {} };
+    new Function('exports', 'require', 'module', built.outputFiles[0]!.text)(mod.exports, req, mod);
+
+    const I18nProvider = mod.exports.I18nProvider as React.FC<{
+      fiscalConfig?: unknown;
+      overrideLocale?: 'th' | 'lo' | 'en';
+      children?: React.ReactNode;
+    }>;
+    const CloudCompanionSettingsCard = mod.exports.CloudCompanionSettingsCard as React.FC<Record<string, unknown>>;
+    const AutoUpdateSettingsCard = mod.exports.AutoUpdateSettingsCard as React.FC<Record<string, unknown>>;
+
+    const linkedStatus = {
+      config: {
+        enabled: true,
+        apiBaseUrl: 'https://rubepos.com/api/cloud',
+        webPortalBaseUrl: 'https://rubepos.com',
+        linkedStoreId: 'STORE-VT-01',
+        linkedTerminalId: 'POS-TERM-01',
+        linkedOwnerLabel: 'owner@rubepos.la',
+        linkedAtIso: '2026-12-01T08:00:00.000Z',
+        syncIntervalSeconds: 30,
+        alertToggles: {
+          voidOrder: true,
+          shiftClosed: true,
+          lowStock: true,
+          upsPowerAlert: true,
+        },
+        autoUpdateEnabled: true,
+        releaseFeedUrl: 'https://rubepos.com/releases/latest.json',
+        allowedDownloadHosts: ['rubepos.com'],
+        lastCheckedUpdateAtIso: '2026-12-01T09:00:00.000Z',
+        lastDeliveredAtIso: '2026-12-01T09:05:00.000Z',
+        lastSyncError: null,
+      },
+      hasTerminalToken: true,
+      pendingOutboxCount: 2,
+      deliveredOutboxCount: 14,
+      failedOutboxCount: 0,
+      workerRunning: true,
+      pausedByUpsLowBattery: true,
+      currentAppVersion: '3.1.1',
+    };
+
+    for (const loc of ['lo', 'en', 'th'] as const) {
+      const fiscalConfig = loc === 'lo' ? DEFAULT_LA_FISCAL_CONFIG : DEFAULT_TH_FISCAL_CONFIG;
+
+      const htmlCloudOffline = renderToStaticMarkup(
+        React.createElement(
+          I18nProvider,
+          { fiscalConfig, overrideLocale: loc },
+          React.createElement(CloudCompanionSettingsCard, {
+            outletId: 'OUTLET-HQ',
+            isOwner: true,
+            onRefreshState: async () => {},
+            onToast: () => {},
+          })
+        )
+      );
+
+      const htmlCloudLinked = renderToStaticMarkup(
+        React.createElement(
+          I18nProvider,
+          { fiscalConfig, overrideLocale: loc },
+          React.createElement(CloudCompanionSettingsCard, {
+            outletId: 'OUTLET-HQ',
+            initialStatus: linkedStatus,
+            isOwner: true,
+            onRefreshState: async () => {},
+            onToast: () => {},
+          })
+        )
+      );
+
+      const htmlAutoUpdate = renderToStaticMarkup(
+        React.createElement(
+          I18nProvider,
+          { fiscalConfig, overrideLocale: loc },
+          React.createElement(AutoUpdateSettingsCard, {
+            initialStatus: linkedStatus,
+            isOwner: false,
+            hasActiveCartItems: true,
+            onRefreshState: async () => {},
+            onToast: () => {},
+          })
+        )
+      );
+
+      for (const [label, html] of [
+        ['CloudCompanion(offline)', htmlCloudOffline],
+        ['CloudCompanion(linked)', htmlCloudLinked],
+        ['AutoUpdate', htmlAutoUpdate],
+      ] as const) {
+        assert.ok(html.length > 200, `Expected non-empty SSR HTML for ${label}`);
+        // Native <dialog> must not carry redundant role="dialog" or aria-modal
+        assert.equal(html.includes('role="dialog"'), false, `Redundant role="dialog" found in ${label}`);
+        assert.equal(html.includes('aria-modal='), false, `Redundant aria-modal found in ${label}`);
+        if (loc === 'lo' || loc === 'en') {
+          assert.equal(
+            thaiRegex.test(html),
+            false,
+            `Thai script leaked into ${label} under locale=${loc}`
+          );
+        }
+      }
+
+      assert.ok(htmlCloudLinked.includes('owner@rubepos.la'));
+      assert.ok(htmlAutoUpdate.includes('v3.1.1'));
+      assert.ok(htmlAutoUpdate.includes('OWNER'));
+    }
+  });
 });

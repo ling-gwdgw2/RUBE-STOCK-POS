@@ -1270,6 +1270,7 @@ export const App: React.FC = () => {
                       outletId={activeOutletId}
                       bootstrap={bootstrap}
                       currentUser={activeUser}
+                      hasActiveCartItems={cart.length > 0}
                       simulationModeEnabled={simulationModeEnabled}
                       onToggleSimulationMode={handleToggleSimulationMode}
                       onClearLocaleOverride={() => {

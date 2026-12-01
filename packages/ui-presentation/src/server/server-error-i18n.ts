@@ -114,6 +114,26 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'HTTP 403 Forbidden: CASHIER must obtain MANAGER or OWNER PIN override to void a bill',
   ],
   [
+    'HTTP 403 Forbidden: ต้องกรอกรหัส PIN ของเจ้าของร้าน (OWNER) เพื่อยืนยันการติดตั้งอัปเดต',
+    'HTTP 403 Forbidden: ຕ້ອງປ້ອນລະຫັດ PIN ຂອງເຈົ້າຂອງຮ້ານ (OWNER) ເພື່ອຢືນຢັນການຕິດຕັ້ງອັບເດດ',
+    'HTTP 403 Forbidden: Owner PIN is required to confirm software update installation',
+  ],
+  [
+    'HTTP 403 Forbidden: ต้องใช้รหัส PIN ของเจ้าของร้าน (OWNER) เท่านั้นในการติดตั้งอัปเดตโปรแกรม',
+    'HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດ PIN ຂອງເຈົ້າຂອງຮ້ານ (OWNER) ເທົ່ານັ້ນໃນການຕິດຕັ້ງອັບເດດໂປຣແກຣມ',
+    'HTTP 403 Forbidden: Only an OWNER PIN can authorize software update installation',
+  ],
+  [
+    'HTTP 409 Conflict: กรุณาชำระเงินหรือพักบิลที่ค้างในตะกร้าก่อนเริ่มอัปเดตโปรแกรม',
+    'HTTP 409 Conflict: ກະລຸນາຊຳລະເງິນ ຫຼື ພັກບິນທີ່ຄ້າງໃນກະຕ່າກ່ອນເລີ່ມອັບເດດໂປຣແກຣມ',
+    'HTTP 409 Conflict: Please settle or hold active cart items before starting the software update',
+  ],
+  [
+    'HTTP 422 Unprocessable Entity: UPDATE_SHA256_MISMATCH — ไฟล์ติดตั้งไม่ตรงกับลายเซ็น Ed25519 ยกเลิกการติดตั้งเพื่อความปลอดภัย',
+    'HTTP 422 Unprocessable Entity: UPDATE_SHA256_MISMATCH — ໄຟລ໌ຕິດຕັ້ງບໍ່ຕົງກັບລາຍເຊັນ Ed25519 ຍົກເລີກການຕິດຕັ້ງເພື່ອຄວາມປອດໄພ',
+    'HTTP 422 Unprocessable Entity: UPDATE_SHA256_MISMATCH — Installer checksum does not match signed Ed25519 manifest; installation aborted',
+  ],
+  [
     'HTTP 400 กรุณาระบุเหตุผลการลดหรือยกเลิกรายการในบิลพัก',
     'HTTP 400 ກະລຸນາລະບຸເຫດຜົນການຫຼຸດ ຫຼື ຍົກເລີກລາຍການໃນບິນພັກ',
     'HTTP 400 Please provide a reason for reducing or voiding the held bill item',
@@ -672,6 +692,66 @@ const PATTERN_RULES: ReadonlyArray<PatternRule> = [
         loc,
         `HTTP 409 ສິນຄ້າ (${m[1]}) ຖືກພັກຂາຍ ຫຼື ຖືກລຶບແລ້ວ`,
         orig,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 400 Bad Request: Cloud API URL ไม่ถูกต้องหรือต้องใช้ HTTPS \((.+)\)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 400 Bad Request: URL ຂອງ Cloud API ບໍ່ຖືກຕ້ອງ ຫຼື ຕ້ອງໃຊ້ HTTPS (${m[1]})`,
+        `HTTP 400 Bad Request: Invalid Cloud API URL or HTTPS required (${m[1]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 502 Bad Gateway: ไม่สามารถสร้างรหัสจับคู่ Cloud ได้ \((.+)\)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 502 Bad Gateway: ບໍ່ສາມາດສ້າງລະຫັດຈັບຄູ່ Cloud ໄດ້ (${m[1]})`,
+        `HTTP 502 Bad Gateway: Failed to create Cloud pairing session (${m[1]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 502 Bad Gateway: ไม่สามารถโหลด Release Feed ได้ \((.+)\)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 502 Bad Gateway: ບໍ່ສາມາດໂຫຼດ Release Feed ໄດ້ (${m[1]})`,
+        `HTTP 502 Bad Gateway: Failed to fetch Release Feed (${m[1]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 502 Bad Gateway: ดาวน์โหลดไฟล์ติดตั้งล้มเหลว \((.+)\)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 502 Bad Gateway: ດາວໂຫຼດໄຟລ໌ຕິດຕັ້ງລົ້ມເຫຼວ (${m[1]})`,
+        `HTTP 502 Bad Gateway: Failed to download installer package (${m[1]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 422 Unprocessable Entity: ไม่สามารถอัปเดตได้ \((.+)\)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 422 Unprocessable Entity: ບໍ່ສາມາດອັບເດດໄດ້ (${m[1]})`,
+        `HTTP 422 Unprocessable Entity: Cannot apply update (${m[1]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 409 Conflict: เวอร์ชันเป้าหมายไม่ตรงกัน \((.+)\)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 409 Conflict: ເວີຊັນປາຍທາງບໍ່ຕົງກັນ (${m[1]})`,
+        `HTTP 409 Conflict: Target version mismatch (${m[1]})`,
         orig
       ),
   },

@@ -74,6 +74,16 @@
   }
 }
 
+/* Prevent underlying page scrolling behind native modal <dialog> (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: rgba(32, 33, 36, 0.45);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 /* Google Sans Spoken / Display / CTA Tier */
 .font-google-display {
   font-family: var(--font-google-sans);

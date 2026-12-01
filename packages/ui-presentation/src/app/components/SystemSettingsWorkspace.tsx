@@ -58,6 +58,10 @@ import type {
 import { sanitizePinInput } from '../utils/keyboard-digits.ts';
 import { getProfileMeta } from '../utils/profile-domain.ts';
 import { canManageCriticalStoreSettings } from '../utils/rbac.ts';
+import {
+  AutoUpdateSettingsCard,
+  CloudCompanionSettingsCard,
+} from './CloudCompanionSettingsCard.tsx';
 import { QrOrderingSettingsCard } from './QrOrderingSettingsCard.tsx';
 import {
   GoogleSwitch,
@@ -70,6 +74,7 @@ interface SystemSettingsWorkspaceProps {
   outletId?: string;
   bootstrap: BootstrapPayload;
   currentUser: StaffUserDto;
+  hasActiveCartItems?: boolean | undefined;
   simulationModeEnabled: boolean;
   onToggleSimulationMode: (enabled: boolean) => void;
   onClearLocaleOverride?: (() => void) | undefined;
@@ -125,7 +130,9 @@ const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { key: 'staff_rbac', category: 'staff_security' },
   { key: 'audit_logs', category: 'staff_security' },
   { key: 'usb_backup', category: 'network_backup' },
+  { key: 'cloud_companion', category: 'network_backup' },
   { key: 'lan_cluster', category: 'network_backup' },
+  { key: 'auto_update', category: 'system_advanced' },
   { key: 'wizard_recovery', category: 'system_advanced' },
   { key: 'hil_simulation', category: 'system_advanced' },
   { key: 'about_system', category: 'system_advanced' },
@@ -135,6 +142,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
   outletId = 'OUTLET-HQ',
   bootstrap,
   currentUser,
+  hasActiveCartItems = false,
   simulationModeEnabled,
   onToggleSimulationMode,
   onClearLocaleOverride,
@@ -2142,6 +2150,19 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
           </SettingsCard>
         );
 
+      case 'cloud_companion':
+        return (
+          <CloudCompanionSettingsCard
+            key={key}
+            outletId={outletId}
+            initialStatus={bootstrap.cloudCompanionStatus}
+            isOwner={isOwner}
+            categoryBreadcrumb={getCategoryBreadcrumb('network_backup')}
+            onRefreshState={onRefreshState}
+            onToast={onToast}
+          />
+        );
+
       case 'lan_cluster':
         return (
           <SettingsCard
@@ -2215,6 +2236,19 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               </div>
             )}
           </SettingsCard>
+        );
+
+      case 'auto_update':
+        return (
+          <AutoUpdateSettingsCard
+            key={key}
+            initialStatus={bootstrap.cloudCompanionStatus}
+            isOwner={isOwner}
+            hasActiveCartItems={hasActiveCartItems}
+            categoryBreadcrumb={getCategoryBreadcrumb('system_advanced')}
+            onRefreshState={onRefreshState}
+            onToast={onToast}
+          />
         );
 
       case 'wizard_recovery':

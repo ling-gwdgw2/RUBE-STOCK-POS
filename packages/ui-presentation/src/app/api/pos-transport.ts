@@ -1,4 +1,6 @@
 import type {
+  AutoUpdateApplyResultDto,
+  AutoUpdateCheckResultDto,
   BarcodeLabelPrinterConfigDto,
   BarcodeLabelTargetMode,
   BomEdgeDto,
@@ -8,6 +10,11 @@ import type {
   CatalogVariantDetailDto,
   CategoryDto,
   CheckoutOrderRequest,
+  CloudCompanionConfigDto,
+  CloudCompanionStatusDto,
+  CloudOutboxRecordDto,
+  CloudPairingPollResponseDto,
+  CloudPairingStartResponseDto,
   ComponentRole,
   CountryCode,
   DiscoveredStorageDriveDto,
@@ -1622,6 +1629,110 @@ export const posTransport = {
     dispatchedToHardware: boolean;
   }> {
     return requestJson('/api/warehouse/print-barcode-labels', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  getCloudCompanionStatus(): Promise<{
+    status: CloudCompanionStatusDto;
+    recentOutbox: CloudOutboxRecordDto[];
+  }> {
+    return requestJson('/api/settings/cloud-companion');
+  },
+
+  updateCloudCompanionConfig(
+    patch: Partial<CloudCompanionConfigDto>
+  ): Promise<{ status: CloudCompanionStatusDto }> {
+    return requestJson('/api/settings/cloud-companion', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  startCloudPairing(input: {
+    outletId?: string;
+    apiBaseUrl?: string;
+    webPortalBaseUrl?: string;
+    terminalLabel?: string;
+  }): Promise<{
+    pairing: CloudPairingStartResponseDto;
+    status: CloudCompanionStatusDto;
+  }> {
+    return requestJson('/api/settings/cloud-companion/pair-start', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  pollCloudPairing(): Promise<{
+    poll: CloudPairingPollResponseDto;
+    status: CloudCompanionStatusDto;
+  }> {
+    return requestJson('/api/settings/cloud-companion/pair-poll', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  revokeCloudCompanion(): Promise<{ status: CloudCompanionStatusDto }> {
+    return requestJson('/api/settings/cloud-companion/revoke', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  flushCloudOutbox(): Promise<{
+    flushResult: {
+      attempted: number;
+      delivered: number;
+      failed: number;
+      skippedReason?: string;
+    };
+    status: CloudCompanionStatusDto;
+  }> {
+    return requestJson('/api/settings/cloud-companion/flush', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  sendCloudTestAlert(outletId?: string): Promise<{
+    enqueued: boolean;
+    flushResult: {
+      attempted: number;
+      delivered: number;
+      failed: number;
+      skippedReason?: string;
+    };
+    status: CloudCompanionStatusDto;
+  }> {
+    return requestJson('/api/settings/cloud-companion/test-alert', {
+      method: 'POST',
+      body: JSON.stringify({ ...(outletId ? { outletId } : {}) }),
+    });
+  },
+
+  checkAutoUpdate(force = true): Promise<{
+    checkResult: AutoUpdateCheckResultDto;
+    status: CloudCompanionStatusDto;
+  }> {
+    return requestJson('/api/settings/auto-update/check', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    });
+  },
+
+  applyAutoUpdate(input: {
+    ownerPin: string;
+    expectedVersion?: string;
+    hasActiveCartItems?: boolean;
+    dryRun?: boolean;
+  }): Promise<{
+    applyResult: AutoUpdateApplyResultDto;
+    status: CloudCompanionStatusDto;
+  }> {
+    return requestJson('/api/settings/auto-update/apply', {
       method: 'POST',
       body: JSON.stringify(input),
     });

@@ -57,6 +57,18 @@ import type {
   BarcodeLabelTemplateOptions,
   BarcodeSymbology,
 } from '../../../shared-contracts/src/barcode-printing.ts';
+import type {
+  AutoUpdateApplyResultDto,
+  AutoUpdateCheckResultDto,
+  CloudAlertTogglesDto,
+  CloudCompanionConfigDto,
+  CloudCompanionStatusDto,
+  CloudOutboxEventType,
+  CloudOutboxRecordDto,
+  CloudPairingPollResponseDto,
+  CloudPairingStartResponseDto,
+  SignedReleaseManifestDto,
+} from '../../../shared-contracts/src/cloud-companion.ts';
 
 export type PrinterTransportMode =
   | 'SIMULATED_MEMORY'
@@ -310,6 +322,7 @@ export interface BootstrapPayload {
   qrServiceCalls?: GuestServiceCallDto[] | undefined;
   usbBackupConfig?: UsbBackupConfigStatusDto | undefined;
   usbBackups: UsbBackupFileDto[];
+  cloudCompanionStatus?: CloudCompanionStatusDto | undefined;
   ledgerInvariant: {
     valid: boolean;
     mismatches: Array<{
@@ -363,6 +376,8 @@ export interface PrintedReceiptPreview {
 }
 
 export type {
+  AutoUpdateApplyResultDto,
+  AutoUpdateCheckResultDto,
   BarcodeLabelPrintItemDto,
   BarcodeLabelPrinterConfigDto,
   BarcodeLabelSizePresetId,
@@ -374,7 +389,15 @@ export type {
   CashRoundingStepMajor,
   CashTenderCurrencyCode,
   CheckoutOrderRequest,
+  CloudAlertTogglesDto,
+  CloudCompanionConfigDto,
+  CloudCompanionStatusDto,
+  CloudOutboxEventType,
+  CloudOutboxRecordDto,
+  CloudPairingPollResponseDto,
+  CloudPairingStartResponseDto,
   ComponentRole,
+  SignedReleaseManifestDto,
   CountryCode,
   CurrencyCode,
   FiscalConfigDto,
