@@ -1,0 +1,1850 @@
+/**
+ * RUBE-STOCK-POS v3.1 SQLite Domain Repository: SalesShiftDomain
+ * Extracted from sqlite-engine.ts (Stage R3).
+ */
+
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual,
+} from 'node:crypto';
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  allocateLandedCostExact,
+  computeNewMovingAverageCost,
+  type BasisPoints,
+  type MicroBaht,
+  type MilliUnit,
+  type Satang,
+  type TaxMode,
+  parseDecimalStringToScaledInt,
+  roundDivBigInt,
+  SCALE_BASIS_POINTS,
+  SCALE_MILLI,
+} from '../../../../shared-contracts/src/fixed-point.ts';
+import {
+  type CashRoundingStepMajor,
+  type CountryCode,
+  type CurrencyCode,
+  type FiscalConfigDto,
+  type FxCashTenderDetailDto,
+  type FxRatesConfigDto,
+  type LaoQrVerificationPolicy,
+  type LocaleCode,
+  type ShiftFxCashSummaryDto,
+  computeOrderFinancialTotals,
+  foreignMinorToBaseLakMinor,
+  getCurrencyDecimals,
+  getCurrencySymbol,
+  getDefaultFiscalConfigForCountry,
+  getFxRateForCurrency,
+  normalizeCashRoundingStepMajor,
+  normalizeCountryCode,
+  normalizeCurrencyCode,
+  normalizeForeignTenderCurrency,
+  normalizeFxRatesConfig,
+  normalizeLaoQrVerificationPolicy,
+  normalizeLocaleCode,
+  normalizeScalePriceEmbeddedMultiplier,
+  parseMoneyInputToMinor,
+} from '../../../../shared-contracts/src/currency.ts';
+import {
+  type GuestEntryChannel,
+  type GuestOrderLineInputDto,
+  type GuestOrderLineSnapshotDto,
+  type GuestOrderRecordDto,
+  type GuestServiceCallDto,
+  type GuestServiceCallType,
+  type GuestTableBillLineDto,
+  type GuestTableBillOrderDto,
+  type GuestTableBillSummaryDto,
+  type QrGuestOrderStatus,
+  type QrOrderingConfigDto,
+  type TableQrSessionDto,
+  buildTableMenuUrl,
+  buildTableNfcUrl,
+  buildWifiQrPayload,
+  computeGuestOrderLineSatang,
+  normalizeGuestEntryChannel,
+  normalizeGuestMenuBadges,
+  normalizeQrOrderingConfig,
+  sanitizeGuestText,
+} from '../../../../shared-contracts/src/qr-ordering.ts';
+import {
+  calculateOrderLineDeductions,
+  validateBomDagAcyclic,
+  type BomEdgeDto,
+  type BusinessProfile,
+  type CheckoutOrderRequest,
+  type ComponentRole,
+  type GuestMenuBadgeId,
+  type HeldBillCartLineDto,
+  type HeldBillRecordDto,
+  type ItemVariantDto,
+  type ModifierDto,
+  type PosShiftDto,
+  type StockDeductionEntry,
+  type UserRole,
+} from '../../../../shared-contracts/src/ipc-commands.ts';
+import {
+  SEED_BOM_EDGES,
+  SEED_MODIFIERS,
+  SEED_VARIANTS,
+} from '../../../../shared-contracts/src/mocks/mock-ipc-bridge.ts';
+import { CloudOutboxStore } from '../cloud-outbox-store.ts';
+import type { SqliteReadWritePoolEngine } from '../sqlite-engine.ts';
+import {
+  DEV_SQLCIPHER_RAW_HEX_KEY_64,
+  type AbbSalesTaxReportDto,
+  type CashDrawerMovementRecord,
+  type CatalogVariantDetailDto,
+  type CategoryDto,
+  type CheckoutOrderLineSummary,
+  type CheckoutOrderResult,
+  type ClosePosShiftBlindDropInput,
+  type CreatePurchaseOrderInput,
+  type DispatchTransferOrderInput,
+  type ExecuteInventoryCountInput,
+  type FirstRunOnboardingInput,
+  type InventoryCountResult,
+  type InventoryLedgerEntryDto,
+  type InventoryValuationReportDto,
+  type KitchenOrderTicketDto,
+  type MenuGrossMarginReportDto,
+  type ModifierGroupWithItemsDto,
+  type OpenPosShiftInput,
+  type OutletDto,
+  type PoReceivePreviewLine,
+  type PoReceiveResult,
+  type ProductionBuildResult,
+  type PurchaseOrderHistoryDto,
+  type ReceiveTransferOrderInput,
+  type RecordCashDrawerMovementInput,
+  type ReportDateRangeFilter,
+  type SalesOrderHistoryDto,
+  type SchemaUpgradeInput,
+  type SchemaUpgradeResult,
+  type SecurityAuditLogEntryDto,
+  type ShiftZReportDto,
+  type StaffUserDto,
+  type StoreIdentitySettingsDto,
+  type SupplierDto,
+  type TransferOrderDispatchResult,
+  type TransferOrderHistoryDto,
+  type TransferOrderReceiveResult,
+  type UpsertCatalogVariantInput,
+  type VoidSalesOrderInput,
+  type VoidSalesOrderResult,
+} from './engine-types.ts';
+
+export class SalesShiftDomain {
+  private readonly host: SqliteReadWritePoolEngine;
+
+  constructor(host: SqliteReadWritePoolEngine) {
+    this.host = host;
+  }
+
+  public insertOpenPosShiftOnDb(db: DatabaseSync, input: OpenPosShiftInput): PosShiftDto {
+    const shiftId = `SHIFT-${randomUUID()}`;
+    const openedAt = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO pos_shifts (
+         id, shift_number, outlet_id, terminal_id, opened_by, status,
+         opening_cash_satang, expected_cash_satang, notes, opened_at
+       ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`
+    ).run(
+      shiftId,
+      input.shiftNumber,
+      input.outletId,
+      input.terminalId,
+      input.openedByUserId,
+      input.openingCashSatang,
+      input.openingCashSatang,
+      input.notes ?? null,
+      openedAt
+    );
+
+    if (input.openingCashSatang > 0) {
+      db.prepare(
+        `INSERT INTO cash_drawer_movements (
+           id, shift_id, movement_type, amount_satang, reason, performed_by
+         ) VALUES (?, ?, 'OPENING_FLOAT', ?, 'เงินทอนตั้งต้นเปิดกะ', ?)`
+      ).run(`CDM-${randomUUID()}`, shiftId, input.openingCashSatang, input.openedByUserId);
+    }
+
+    return {
+      id: shiftId,
+      shiftNumber: input.shiftNumber,
+      outletId: input.outletId,
+      terminalId: input.terminalId,
+      openedBy: input.openedByUserId,
+      status: 'OPEN',
+      openingCashSatang: input.openingCashSatang,
+      expectedCashSatang: input.openingCashSatang,
+      countedCashSatang: null,
+      cashVarianceSatang: null,
+      openedAt,
+    };
+  }
+
+  public async openPosShift(input: OpenPosShiftInput): Promise<PosShiftDto> {
+    if (input.openingCashSatang < 0) {
+      throw new RangeError('openingCashSatang must be >= 0');
+    }
+
+    return this.host.executeWriteImmediate((db) => {
+      const existingOpen = db
+        .prepare(
+          `SELECT id FROM pos_shifts WHERE outlet_id = ? AND terminal_id = ? AND status = 'OPEN' LIMIT 1`
+        )
+        .get(input.outletId, input.terminalId) as { id?: string } | undefined;
+
+      if (existingOpen?.id) {
+        throw new Error(`Shift ${existingOpen.id} is already OPEN on terminal ${input.terminalId}`);
+      }
+
+      return this.insertOpenPosShiftOnDb(db, input);
+    });
+  }
+
+  public getShiftById(shiftId: string): PosShiftDto | null {
+    return this.host.executeRead((db) => {
+      const row = db
+        .prepare(
+          `SELECT
+             id, shift_number AS shiftNumber, outlet_id AS outletId, terminal_id AS terminalId,
+             opened_by AS openedBy, status, opening_cash_satang AS openingCashSatang,
+             expected_cash_satang AS expectedCashSatang, counted_cash_satang AS countedCashSatang,
+             cash_variance_satang AS cashVarianceSatang, opened_at AS openedAt
+           FROM pos_shifts WHERE id = ?`
+        )
+        .get(shiftId) as Record<string, unknown> | undefined;
+
+      if (!row) return null;
+      return {
+        id: String(row.id),
+        shiftNumber: String(row.shiftNumber),
+        outletId: String(row.outletId),
+        terminalId: String(row.terminalId),
+        openedBy: String(row.openedBy),
+        status: String(row.status) as 'OPEN' | 'CLOSED',
+        openingCashSatang: Number(row.openingCashSatang),
+        expectedCashSatang: Number(row.expectedCashSatang),
+        countedCashSatang: row.countedCashSatang === null ? null : Number(row.countedCashSatang),
+        cashVarianceSatang: row.cashVarianceSatang === null ? null : Number(row.cashVarianceSatang),
+        openedAt: String(row.openedAt),
+      };
+    });
+  }
+
+  public getActiveShift(outletId = 'OUTLET-HQ', terminalId = 'POS-TERM-01'): PosShiftDto | null {
+    return this.host.executeRead((db) => {
+      const row = db
+        .prepare(
+          `SELECT id FROM pos_shifts
+           WHERE outlet_id = ? AND terminal_id = ? AND status = 'OPEN'
+           ORDER BY opened_at DESC LIMIT 1`
+        )
+        .get(outletId, terminalId) as { id?: string } | undefined;
+
+      if (!row?.id) return null;
+      return this.getShiftById(row.id);
+    });
+  }
+
+  public async recordCashDrawerMovement(
+    input: RecordCashDrawerMovementInput
+  ): Promise<CashDrawerMovementRecord> {
+    if (input.amountSatang <= 0) {
+      throw new RangeError('amountSatang must be > 0');
+    }
+
+    return this.host.executeWriteImmediate((db) => {
+      const shift = db
+        .prepare(`SELECT status, expected_cash_satang FROM pos_shifts WHERE id = ?`)
+        .get(input.shiftId) as { status: string; expected_cash_satang: number } | undefined;
+
+      if (!shift) {
+        throw new Error(`Shift not found: ${input.shiftId}`);
+      }
+      if (shift.status !== 'OPEN') {
+        throw new Error(`Cannot record drawer movement on a CLOSED shift (${input.shiftId})`);
+      }
+
+      const delta =
+        input.movementType === 'PAID_IN' ? input.amountSatang : -input.amountSatang;
+      const expectedCashAfterSatang = Number(shift.expected_cash_satang) + delta;
+      const movementId = `CDM-${randomUUID()}`;
+
+      db.prepare(
+        `INSERT INTO cash_drawer_movements (
+           id, shift_id, movement_type, amount_satang, reason, performed_by
+         ) VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(
+        movementId,
+        input.shiftId,
+        input.movementType,
+        input.amountSatang,
+        input.reason,
+        input.performedByUserId
+      );
+
+      db.prepare(`UPDATE pos_shifts SET expected_cash_satang = ? WHERE id = ?`).run(
+        expectedCashAfterSatang,
+        input.shiftId
+      );
+
+      return {
+        id: movementId,
+        shiftId: input.shiftId,
+        movementType: input.movementType,
+        amountSatang: input.amountSatang,
+        reason: input.reason,
+        performedByUserId: input.performedByUserId,
+        expectedCashAfterSatang,
+      };
+    });
+  }
+
+  public async closePosShiftBlindDrop(input: ClosePosShiftBlindDropInput): Promise<PosShiftDto> {
+    if (input.countedCashSatang < 0) {
+      throw new RangeError('countedCashSatang must be >= 0');
+    }
+
+    await this.host.executeWriteImmediate((db) => {
+      const shift = db
+        .prepare(
+          `SELECT status, opening_cash_satang, expected_cash_satang
+           FROM pos_shifts WHERE id = ?`
+        )
+        .get(input.shiftId) as
+        | { status: string; opening_cash_satang: number; expected_cash_satang: number }
+        | undefined;
+
+      if (!shift) {
+        throw new Error(`Shift not found: ${input.shiftId}`);
+      }
+      if (shift.status !== 'OPEN') {
+        throw new Error(`Shift ${input.shiftId} is already CLOSED`);
+      }
+
+      // Re-verify expected cash directly from the ledger (Section 5.4.1 Cash Conservation Equation)
+      // Sum exact payment_transactions.amount_satang for CASH legs so Split Payments reconcile cleanly.
+      const cashSalesRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(pt.amount_satang), 0) AS netCashSalesSatang
+           FROM payment_transactions pt
+           JOIN sales_orders so ON so.id = pt.sales_order_id
+           WHERE so.shift_id = ? AND so.status = 'COMPLETED' AND pt.payment_method = 'CASH'`
+        )
+        .get(input.shiftId) as { netCashSalesSatang: number };
+
+      const movementsRows = db
+        .prepare(
+          `SELECT movement_type, COALESCE(SUM(amount_satang), 0) AS sumSatang
+           FROM cash_drawer_movements
+           WHERE shift_id = ?
+           GROUP BY movement_type`
+        )
+        .all(input.shiftId) as Array<{ movement_type: string; sumSatang: number }>;
+
+      let paidInSatang = 0;
+      let paidOutSatang = 0;
+      let cashDropSatang = 0;
+      for (const m of movementsRows) {
+        if (m.movement_type === 'PAID_IN') paidInSatang += Number(m.sumSatang);
+        if (m.movement_type === 'PAID_OUT') paidOutSatang += Number(m.sumSatang);
+        if (m.movement_type === 'CASH_DROP') cashDropSatang += Number(m.sumSatang);
+      }
+
+      const computedExpectedCashSatang =
+        Number(shift.opening_cash_satang) +
+        Number(cashSalesRow.netCashSalesSatang) +
+        paidInSatang -
+        paidOutSatang -
+        cashDropSatang;
+
+      const cashVarianceSatang = input.countedCashSatang - computedExpectedCashSatang;
+
+      db.prepare(
+        `UPDATE pos_shifts
+         SET status = 'CLOSED',
+             closed_by = ?,
+             expected_cash_satang = ?,
+             counted_cash_satang = ?,
+             cash_variance_satang = ?,
+             notes = COALESCE(?, notes),
+             closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?`
+      ).run(
+        input.closedByUserId,
+        computedExpectedCashSatang,
+        input.countedCashSatang,
+        cashVarianceSatang,
+        input.notes ?? null,
+        input.shiftId
+      );
+    });
+
+    return this.getShiftById(input.shiftId)!;
+  }
+
+  private parseCashRoundingAuditSatang(rawValue: string | undefined): number {
+    const raw = Number(rawValue ?? 0);
+    return Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 0;
+  }
+
+  public async checkoutSalesOrder(request: CheckoutOrderRequest): Promise<CheckoutOrderResult> {
+    if (!request.idempotencyKey || request.idempotencyKey.trim() === '') {
+      throw new Error('idempotencyKey is required for checkoutSalesOrder');
+    }
+    if (request.lines.length === 0) {
+      throw new Error('checkoutSalesOrder requires at least 1 order line');
+    }
+
+    return this.host.executeWriteImmediate((db) => {
+      // 1. Check Idempotency-Key first
+      const existingOrder = db
+        .prepare(
+          `SELECT
+             so.id, so.idempotency_key, so.receipt_number, so.abb_tax_invoice_no,
+             so.outlet_id, so.terminal_id, so.shift_id, so.cashier_id,
+             so.order_type, so.table_or_queue_no, so.tax_mode, so.subtotal_satang, so.discount_satang,
+             so.tax_satang, so.total_satang, so.total_cogs_micro_baht, so.created_at,
+             (SELECT MIN(ko.sequence_id) FROM kitchen_orders ko WHERE ko.sales_order_id = so.id) AS kitchen_seq_id
+           FROM sales_orders so
+           WHERE so.idempotency_key = ?`
+        )
+        .get(request.idempotencyKey) as Record<string, unknown> | undefined;
+
+      if (existingOrder) {
+        const subtotalSatang = Number(existingOrder.subtotal_satang);
+        const discountSatang = Number(existingOrder.discount_satang);
+        const taxSatang = Number(existingOrder.tax_satang);
+        const totalSatang = Number(existingOrder.total_satang);
+        const taxMode = String(existingOrder.tax_mode) as TaxMode;
+        const afterDiscount = Math.max(0, subtotalSatang - discountSatang);
+        const netBeforeTaxSatang =
+          taxMode === 'INCLUSIVE' ? afterDiscount - taxSatang : afterDiscount;
+
+        const existingPaymentsRaw = db
+          .prepare(
+            `SELECT payment_method, amount_satang, cash_tendered_satang, change_given_satang,
+                    sender_bank_code, slip_trans_ref_last4, slip_trans_ref_hash
+             FROM payment_transactions
+             WHERE sales_order_id = ?
+             ORDER BY rowid ASC`
+          )
+          .all(String(existingOrder.id)) as Array<Record<string, unknown>>;
+
+        const existingPayments = existingPaymentsRaw.map((p) => ({
+          paymentMethod: String(p.payment_method) as CheckoutOrderRequest['paymentMethod'],
+          amountSatang: Number(p.amount_satang),
+          cashTenderedSatang:
+            p.cash_tendered_satang === null ? null : Number(p.cash_tendered_satang),
+          changeGivenSatang:
+            p.change_given_satang === null ? null : Number(p.change_given_satang),
+          senderBankCode: p.sender_bank_code === null ? null : String(p.sender_bank_code),
+          slipTransRefLast4:
+            p.slip_trans_ref_last4 === null ? null : String(p.slip_trans_ref_last4),
+          slipTransRefHash:
+            p.slip_trans_ref_hash === null ? null : String(p.slip_trans_ref_hash),
+        }));
+        const firstPay = existingPayments[0];
+        const replayPaymentSummary =
+          existingPayments.length > 1
+            ? existingPayments.map((p) => p.paymentMethod).join(' + ')
+            : (firstPay?.paymentMethod ?? request.paymentMethod);
+
+        return {
+          salesOrderId: String(existingOrder.id),
+          idempotencyKey: String(existingOrder.idempotency_key),
+          replayedFromIdempotencyKey: true,
+          receiptNumber: String(existingOrder.receipt_number),
+          abbTaxInvoiceNo: String(existingOrder.abb_tax_invoice_no),
+          outletId: String(existingOrder.outlet_id),
+          terminalId: String(existingOrder.terminal_id),
+          shiftId: String(existingOrder.shift_id),
+          cashierId: String(existingOrder.cashier_id),
+          orderType: String(existingOrder.order_type) as CheckoutOrderRequest['orderType'],
+          tableOrQueueNo:
+            existingOrder.table_or_queue_no === null || existingOrder.table_or_queue_no === undefined
+              ? null
+              : String(existingOrder.table_or_queue_no),
+          taxMode,
+          subtotalSatang,
+          discountSatang,
+          cashRoundingDiscountSatang: this.parseCashRoundingAuditSatang(
+            (
+              db
+                .prepare(
+                  `SELECT new_value_redacted AS roundingSatangStr
+                   FROM security_audit_logs
+                   WHERE event_type = 'CASH_ROUNDING_DISCOUNT' AND target_key = ?
+                   ORDER BY id DESC LIMIT 1`
+                )
+                .get(String(existingOrder.id)) as { roundingSatangStr?: string } | undefined
+            )?.roundingSatangStr
+          ),
+          netBeforeTaxSatang,
+          taxSatang,
+          totalSatang,
+          totalCogsMicroBaht: Number(existingOrder.total_cogs_micro_baht),
+          paymentMethod: (firstPay?.paymentMethod ?? request.paymentMethod) as CheckoutOrderRequest['paymentMethod'],
+          paymentSummaryLabel: replayPaymentSummary,
+          payments: existingPayments.map((p) => ({
+            paymentMethod: p.paymentMethod,
+            amountSatang: p.amountSatang,
+            cashTenderedSatang: p.cashTenderedSatang,
+            changeGivenSatang: p.changeGivenSatang,
+            senderBankCode: p.senderBankCode,
+            slipTransRefLast4: p.slipTransRefLast4,
+          })),
+          cashTenderedSatang: firstPay?.cashTenderedSatang ?? null,
+          changeGivenSatang: firstPay?.changeGivenSatang ?? null,
+          senderBankCode:
+            existingPayments.find((p) => p.senderBankCode)?.senderBankCode ?? null,
+          slipTransRefLast4:
+            existingPayments.find((p) => p.slipTransRefLast4)?.slipTransRefLast4 ?? null,
+          slipTransRefHash:
+            existingPayments.find((p) => p.slipTransRefHash)?.slipTransRefHash ?? null,
+          kitchenOrderSequenceId:
+            existingOrder.kitchen_seq_id === null || existingOrder.kitchen_seq_id === undefined
+              ? null
+              : Number(existingOrder.kitchen_seq_id),
+          lines: [],
+          stockDeductions: [],
+          createdAt: String(existingOrder.created_at),
+        };
+      }
+
+      // 2. Verify Shift is OPEN
+      const shiftRow = db
+        .prepare(`SELECT status, expected_cash_satang FROM pos_shifts WHERE id = ?`)
+        .get(request.shiftId) as { status: string; expected_cash_satang: number } | undefined;
+
+      if (!shiftRow || shiftRow.status !== 'OPEN') {
+        throw new Error(`Active OPEN shift required for checkout (shiftId=${request.shiftId})`);
+      }
+
+      // 2.5. Validate Held Bill settlement constraints BEFORE inventory or ledger mutations
+      let settledHeldBillTableLabel: string | null = null;
+      const targetHeldBillId = request.heldBillId?.trim() || '';
+      if (targetHeldBillId) {
+        const currentHeldBills = this.host.readHeldBillsOnDb(db, request.outletId);
+        const heldBill = currentHeldBills.find((b) => b.id === targetHeldBillId);
+        if (!heldBill) {
+          throw new Error(
+            'HTTP 409 บิลพักที่ระบุถูกชำระเงินปิดบิลหรือถูกยกเลิกไปแล้ว'
+          );
+        }
+        const incomingClaimToken = request.heldBillClaimToken?.trim() || '';
+        if (heldBill.activeClaimToken && heldBill.activeClaimToken !== incomingClaimToken) {
+          throw new Error(
+            `HTTP 409 บิลพัก "${heldBill.referenceLabel}" กำลังถูกเรียกคิดเงินอยู่โดย ${heldBill.activeClaimedByName ?? 'เครื่องอื่น'}`
+          );
+        }
+        if (
+          request.expectedHeldBillVersion !== undefined &&
+          Number(heldBill.version ?? 1) !== request.expectedHeldBillVersion
+        ) {
+          throw new Error(
+            'HTTP 409 บิลพักมีการอัปเดตรายการใหม่ (เช่น ออเดอร์ QR สั่งเพิ่ม) กรุณากดอัปเดตยอดล่าสุดก่อนรับชำระ'
+          );
+        }
+        const deficits = this.host.findHeldBillLineDeficits(heldBill.cart, request.lines);
+        if (deficits.length > 0) {
+          throw new Error(
+            `HTTP 403 Forbidden: ห้ามลบหรือลดรายการในบิลพักขณะชำระเงิน ต้องขออนุมัติ PIN ผู้จัดการก่อน (${deficits.join(', ')})`
+          );
+        }
+        settledHeldBillTableLabel = heldBill.referenceLabel;
+      }
+
+      // 3. Load current Catalog, BOM edges, and Modifiers inside the transaction
+      const deletedIds = this.host.readDeletedVariantIdSet(db);
+      const catalogRows = db
+        .prepare(
+          `SELECT
+             v.id, v.item_id AS itemId, i.name AS itemName, v.variant_name AS variantName,
+             v.sku, v.barcode, i.unit_name AS unitName, v.price_satang AS priceSatang,
+             COALESCE(il.average_cost_micro_baht, v.default_purchase_cost_micro_baht) AS averageCostMicroBaht,
+             COALESCE(il.in_stock_milli, 0) AS inStockMilli,
+             i.is_composite AS isComposite, i.use_production AS useProduction,
+             i.is_weighted_scale AS isWeightedScale,
+             COALESCE(c.kitchen_station, 'NONE') AS kitchenStation,
+             v.active AS active
+           FROM item_variants v
+           JOIN items i ON i.id = v.item_id
+           LEFT JOIN categories c ON c.id = i.category_id
+           LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?`
+        )
+        .all(request.outletId) as Array<Record<string, unknown>>;
+
+      const catalogMap = new Map<
+        string,
+        ItemVariantDto & { kitchenStation: string; active: boolean }
+      >();
+      for (const r of catalogRows) {
+        catalogMap.set(String(r.id), {
+          id: String(r.id),
+          itemId: String(r.itemId),
+          itemName: String(r.itemName),
+          variantName: String(r.variantName),
+          sku: String(r.sku),
+          barcode: r.barcode === null ? null : String(r.barcode),
+          unitName: String(r.unitName),
+          priceSatang: Number(r.priceSatang),
+          averageCostMicroBaht: Number(r.averageCostMicroBaht),
+          inStockMilli: Number(r.inStockMilli),
+          isComposite: Number(r.isComposite) === 1,
+          useProduction: Number(r.useProduction) === 1,
+          isWeightedScale: Number(r.isWeightedScale) === 1,
+          kitchenStation: String(r.kitchenStation),
+          active: Number(r.active) === 1,
+        });
+      }
+
+      const bomEdges = (
+        db
+          .prepare(
+            `SELECT
+               composite_variant_id AS compositeVariantId,
+               component_variant_id AS componentVariantId,
+               component_role AS componentRole,
+               quantity_milli AS quantityMilli,
+               wastage_basis_points AS wastageBasisPoints
+             FROM item_components`
+          )
+          .all() as Array<Record<string, unknown>>
+      ).map((r) => ({
+        compositeVariantId: String(r.compositeVariantId),
+        componentVariantId: String(r.componentVariantId),
+        componentRole: String(r.componentRole) as ComponentRole,
+        quantityMilli: Number(r.quantityMilli),
+        wastageBasisPoints: Number(r.wastageBasisPoints),
+      }));
+
+      const modifierRows = (
+        db
+          .prepare(
+            `SELECT
+               id, modifier_group_id AS modifierGroupId, name,
+               price_delta_satang AS priceDeltaSatang, modifier_mode AS modifierMode,
+               component_variant_id AS componentVariantId, quantity_delta_milli AS quantityDeltaMilli,
+               target_component_role AS targetComponentRole, scale_basis_points AS scaleBasisPoints
+             FROM modifiers`
+          )
+          .all() as Array<Record<string, unknown>>
+      ).map((r) => ({
+        id: String(r.id),
+        modifierGroupId: String(r.modifierGroupId),
+        name: String(r.name),
+        priceDeltaSatang: Number(r.priceDeltaSatang),
+        modifierMode: String(r.modifierMode) as ModifierDto['modifierMode'],
+        componentVariantId: r.componentVariantId === null ? null : String(r.componentVariantId),
+        quantityDeltaMilli: Number(r.quantityDeltaMilli),
+        targetComponentRole:
+          r.targetComponentRole === null ? null : (String(r.targetComponentRole) as ComponentRole),
+        scaleBasisPoints: Number(r.scaleBasisPoints),
+      }));
+      const modifierMap = new Map(modifierRows.map((m) => [m.id, m]));
+
+      // 4. Calculate Line Totals, Modifiers, Stock Deductions, and COGS
+      let subtotalSatang = 0;
+      let totalCogsMicroBaht = 0;
+      const lineSummaries: CheckoutOrderLineSummary[] = [];
+      const allDeductions: StockDeductionEntry[] = [];
+      const lineModifierRecords: Array<{
+        salesOrderItemId: string;
+        modifier: ModifierDto;
+        deductedQtyMilli: MilliUnit;
+        modifierCogsMicroBaht: MicroBaht;
+      }> = [];
+
+      for (const reqLine of request.lines) {
+        const variant = catalogMap.get(reqLine.variantId);
+        if (!variant) {
+          throw new Error(`Variant not found in catalog: ${reqLine.variantId}`);
+        }
+        if (deletedIds.has(reqLine.variantId) || !variant.active) {
+          throw new Error(`HTTP 409 Variant ${reqLine.variantId} is inactive or deleted`);
+        }
+        const selectedMods = reqLine.selectedModifierIds.map((mId) => {
+          const mod = modifierMap.get(mId);
+          if (!mod) throw new Error(`Modifier not found: ${mId}`);
+          return mod;
+        });
+
+        const rawOverrideLineTotal = (reqLine as { overrideLineTotalSatang?: unknown })
+          .overrideLineTotalSatang;
+        const baseLinePriceSatang =
+          typeof rawOverrideLineTotal === 'number' &&
+            Number.isSafeInteger(rawOverrideLineTotal) &&
+            rawOverrideLineTotal >= 0
+            ? rawOverrideLineTotal
+            : Number(
+              roundDivBigInt(
+                BigInt(reqLine.quantityMilli) * BigInt(reqLine.unitPriceSatang),
+                SCALE_MILLI
+              )
+            );
+        const singleUnitModPriceSatang = selectedMods.reduce(
+          (acc, m) => acc + m.priceDeltaSatang,
+          0
+        );
+        const modifiersTotalSatang = Number(
+          roundDivBigInt(
+            BigInt(reqLine.quantityMilli) * BigInt(singleUnitModPriceSatang),
+            SCALE_MILLI
+          )
+        );
+        const lineTotalSatang = Math.max(0, baseLinePriceSatang + modifiersTotalSatang);
+        subtotalSatang += lineTotalSatang;
+
+        const hasBomEdges = bomEdges.some((e) => e.compositeVariantId === variant.id);
+        const effectiveVariantForDeduction =
+          variant.isComposite && !variant.useProduction && !hasBomEdges
+            ? { ...variant, isComposite: false }
+            : variant;
+        const lineDeductions = calculateOrderLineDeductions(
+          effectiveVariantForDeduction,
+          reqLine.quantityMilli,
+          selectedMods,
+          catalogMap,
+          bomEdges
+        );
+        const lineCogsMicroBaht = Math.max(
+          0,
+          lineDeductions.reduce((acc, d) => acc + d.lineCogsMicroBaht, 0)
+        );
+        totalCogsMicroBaht += lineCogsMicroBaht;
+        allDeductions.push(...lineDeductions);
+
+        const salesOrderItemId = `SOI-${randomUUID()}`;
+        for (const mod of selectedMods) {
+          let deductedQtyMilli = 0;
+          let modifierCogsMicroBaht = 0;
+          if (mod.modifierMode === 'FIXED_QTY_DELTA' && mod.componentVariantId) {
+            const modComp = catalogMap.get(mod.componentVariantId);
+            deductedQtyMilli = Number(
+              roundDivBigInt(
+                BigInt(reqLine.quantityMilli) * BigInt(mod.quantityDeltaMilli),
+                SCALE_MILLI
+              )
+            );
+            if (modComp) {
+              modifierCogsMicroBaht = Number(
+                roundDivBigInt(
+                  BigInt(deductedQtyMilli) * BigInt(modComp.averageCostMicroBaht),
+                  SCALE_MILLI
+                )
+              );
+            }
+          }
+          lineModifierRecords.push({
+            salesOrderItemId,
+            modifier: mod,
+            deductedQtyMilli,
+            modifierCogsMicroBaht,
+          });
+        }
+
+        lineSummaries.push({
+          salesOrderItemId,
+          variantId: variant.id,
+          itemName: variant.itemName,
+          quantityMilli: reqLine.quantityMilli,
+          unitPriceSatang: reqLine.unitPriceSatang,
+          modifiersTotalSatang,
+          lineTotalSatang,
+          lineCogsMicroBaht,
+          skipKds: Boolean(reqLine.skipKds),
+          notes: reqLine.notes ? sanitizeGuestText(reqLine.notes, 160) || null : null,
+          selectedModifiers: selectedMods.map((m) => ({
+            modifierId: m.id,
+            name: m.name,
+            priceDeltaSatang: m.priceDeltaSatang,
+          })),
+        });
+      }
+
+      const fiscal = this.host.getFiscalConfigOnDb(db);
+      const isPureCashOrder =
+        (!request.splitPayments || request.splitPayments.length === 0) &&
+        request.paymentMethod === 'CASH';
+      const financials = computeOrderFinancialTotals({
+        subtotalSatang,
+        discountSatang: Math.max(0, request.discountSatang),
+        vatRateBps: fiscal.vatRateBps,
+        taxMode: request.taxMode,
+        currencyCode: fiscal.currencyCode,
+        applyCashRounding: isPureCashOrder,
+        cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
+      });
+      const discountSatang = financials.effectiveDiscountSatang;
+      const cashRoundingDiscountSatang = financials.cashRoundingDiscountSatang;
+      const taxSatang = financials.taxSatang;
+      const netBeforeTaxSatang = financials.netBeforeTaxSatang;
+      const totalSatang = financials.totalSatang;
+
+      // 5. Validate Payment Method (Single Tender or Multi-Leg Split Tender + Country-Aware Slip Anti-Fraud)
+      const parseAndVerifySlip = (rawSlip: string, explicitBankCode?: string) => {
+        if (fiscal.countryCode === 'LA') {
+          const bankCode =
+            (explicitBankCode || 'BCEL')
+              .trim()
+              .toUpperCase()
+              .replace(/[^A-Z0-9_]/g, '') || 'BCEL';
+          const cleanedRef = rawSlip.trim().replace(/\s+/g, '').toUpperCase();
+          if (cleanedRef.length < 4 || cleanedRef.length > 160) {
+            throw new Error('HTTP 422 Invalid Lao bank transfer slip reference');
+          }
+          const last4 = cleanedRef.slice(-4);
+          const hash = createHash('sha256')
+            .update(`LA:${bankCode}:${cleanedRef}`)
+            .digest('hex');
+
+          const dupRow = db
+            .prepare(`SELECT id FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`)
+            .get(hash) as { id?: string } | undefined;
+
+          if (dupRow?.id) {
+            throw new Error(
+              `HTTP 409 Duplicate Slip TransRef detected (hash=${hash.slice(0, 12)}...)`
+            );
+          }
+          return { bankCode, last4, hash };
+        }
+
+        const botMatch = /^00(\d{2})00060000010103(\d{3})02(\d{2})([A-Za-z0-9_-]+)$/.exec(
+          rawSlip.trim()
+        );
+        if (!botMatch) {
+          throw new Error('HTTP 422 Invalid BOT Slip Mini-QR format');
+        }
+        const outerTlvLen = Number(botMatch[1]!);
+        const bankCode = botMatch[2]!;
+        const declaredLen = Number(botMatch[3]!);
+        const tailPayload = botMatch[4]!;
+        if (
+          declaredLen < 8 ||
+          declaredLen > 64 ||
+          tailPayload.length < declaredLen ||
+          outerTlvLen !== 21 + declaredLen
+        ) {
+          throw new Error('HTTP 422 Invalid BOT Slip Mini-QR TLV length');
+        }
+        const transRef = tailPayload.slice(0, declaredLen);
+        const last4 = transRef.slice(-4);
+        const hash = createHash('sha256').update(`${bankCode}:${transRef}`).digest('hex');
+
+        const dupRow = db
+          .prepare(`SELECT id FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`)
+          .get(hash) as { id?: string } | undefined;
+
+        if (dupRow?.id) {
+          throw new Error(
+            `HTTP 409 Duplicate Slip TransRef detected (hash=${hash.slice(0, 12)}...)`
+          );
+        }
+        return { bankCode, last4, hash };
+      };
+
+      interface ValidatedPaymentRow {
+        paymentMethod: CheckoutOrderRequest['paymentMethod'];
+        amountSatang: Satang;
+        cashTenderedSatang: Satang | null;
+        changeGivenSatang: Satang | null;
+        senderBankCode: string | null;
+        slipTransRefLast4: string | null;
+        slipTransRefHash: string | null;
+      }
+
+      const validatedPaymentRows: ValidatedPaymentRow[] = [];
+      let cashTenderedSatang: Satang | null = null;
+      let changeGivenSatang: Satang | null = null;
+      let senderBankCode: string | null = null;
+      let slipTransRefLast4: string | null = null;
+      let slipTransRefHash: string | null = null;
+      let netCashAddedToDrawerSatang = 0;
+      let fxTender: FxCashTenderDetailDto | null = null;
+
+      if (request.splitPayments && request.splitPayments.length > 0) {
+        const sumLegs = request.splitPayments.reduce((s, l) => s + Number(l.amountSatang), 0);
+        if (sumLegs !== totalSatang) {
+          throw new Error(
+            `Split payment sum (${sumLegs}) must equal order totalSatang (${totalSatang})`
+          );
+        }
+        const seenInOrderHashes = new Set<string>();
+        for (const leg of request.splitPayments) {
+          if (leg.amountSatang <= 0) {
+            throw new Error('Each split payment leg amountSatang must be > 0');
+          }
+          let legTendered: Satang | null = null;
+          let legChange: Satang | null = null;
+          let legBank: string | null = null;
+          let legLast4: string | null = null;
+          let legHash: string | null = null;
+
+          if (leg.paymentMethod === 'CASH') {
+            const t = leg.cashTenderedSatang ?? leg.amountSatang;
+            if (t < leg.amountSatang) {
+              throw new Error(
+                `Insufficient cash tendered on split leg: tendered=${t}, required=${leg.amountSatang}`
+              );
+            }
+            legTendered = t;
+            legChange = t - leg.amountSatang;
+            cashTenderedSatang = (cashTenderedSatang ?? 0) + legTendered;
+            changeGivenSatang = (changeGivenSatang ?? 0) + legChange;
+            netCashAddedToDrawerSatang += leg.amountSatang;
+          } else if (leg.paymentMethod === 'PROMPTPAY_QR' && leg.slipTransRefRaw) {
+            const slip = parseAndVerifySlip(leg.slipTransRefRaw, leg.slipSenderBankCode);
+            if (seenInOrderHashes.has(slip.hash)) {
+              throw new Error('HTTP 409 Duplicate Slip TransRef within split payment legs');
+            }
+            seenInOrderHashes.add(slip.hash);
+            legBank = slip.bankCode;
+            legLast4 = slip.last4;
+            legHash = slip.hash;
+            senderBankCode = legBank;
+            slipTransRefLast4 = legLast4;
+            slipTransRefHash = legHash;
+          } else if (
+            leg.paymentMethod === 'PROMPTPAY_QR' &&
+            fiscal.countryCode === 'LA' &&
+            leg.slipSenderBankCode
+          ) {
+            legBank = leg.slipSenderBankCode.trim().toUpperCase().slice(0, 16) || null;
+            senderBankCode = legBank;
+          }
+
+          validatedPaymentRows.push({
+            paymentMethod: leg.paymentMethod,
+            amountSatang: leg.amountSatang,
+            cashTenderedSatang: legTendered,
+            changeGivenSatang: legChange,
+            senderBankCode: legBank,
+            slipTransRefLast4: legLast4,
+            slipTransRefHash: legHash,
+          });
+        }
+      } else {
+        if (request.paymentMethod === 'CASH') {
+          const requestedForeignCurr = normalizeForeignTenderCurrency(
+            request.foreignTenderCurrency
+          );
+          if (requestedForeignCurr) {
+            if (fiscal.countryCode !== 'LA' || !fiscal.fxRates.enabled) {
+              throw new Error(
+                'HTTP 400 Multi-Currency FX cash tender is disabled for this store'
+              );
+            }
+            const foreignAmt = Number(request.foreignTenderAmountSatang ?? 0);
+            if (!Number.isSafeInteger(foreignAmt) || foreignAmt <= 0) {
+              throw new Error(
+                `HTTP 400 Invalid foreignTenderAmountSatang for ${requestedForeignCurr}: ${foreignAmt}`
+              );
+            }
+            const exchangeRateWholeLak = getFxRateForCurrency(
+              fiscal.fxRates,
+              requestedForeignCurr
+            );
+            const equivalentBaseSatang = foreignMinorToBaseLakMinor(
+              foreignAmt,
+              exchangeRateWholeLak
+            );
+            if (equivalentBaseSatang < totalSatang) {
+              throw new Error(
+                `HTTP 400 Insufficient foreign cash tendered (${requestedForeignCurr}): converted=${equivalentBaseSatang}, required=${totalSatang}`
+              );
+            }
+            cashTenderedSatang = equivalentBaseSatang;
+            changeGivenSatang = equivalentBaseSatang - totalSatang;
+            netCashAddedToDrawerSatang = totalSatang;
+            fxTender = {
+              currency: requestedForeignCurr,
+              foreignAmountSatang: foreignAmt,
+              exchangeRateWholeLak,
+              equivalentBaseSatang,
+              changeGivenBaseSatang: changeGivenSatang,
+            };
+          } else {
+            const tendered = request.cashTenderedSatang ?? totalSatang;
+            if (tendered < totalSatang) {
+              throw new Error(
+                `Insufficient cash tendered: tendered=${tendered}, total=${totalSatang}`
+              );
+            }
+            cashTenderedSatang = tendered;
+            changeGivenSatang = tendered - totalSatang;
+            netCashAddedToDrawerSatang = totalSatang;
+          }
+        } else if (request.paymentMethod === 'PROMPTPAY_QR' && request.slipTransRefRaw) {
+          const slip = parseAndVerifySlip(request.slipTransRefRaw, request.slipSenderBankCode);
+          senderBankCode = slip.bankCode;
+          slipTransRefLast4 = slip.last4;
+          slipTransRefHash = slip.hash;
+        } else if (
+          request.paymentMethod === 'PROMPTPAY_QR' &&
+          fiscal.countryCode === 'LA' &&
+          request.slipSenderBankCode
+        ) {
+          senderBankCode = request.slipSenderBankCode.trim().toUpperCase().slice(0, 16) || null;
+        }
+
+        validatedPaymentRows.push({
+          paymentMethod: request.paymentMethod,
+          amountSatang: totalSatang,
+          cashTenderedSatang,
+          changeGivenSatang,
+          senderBankCode,
+          slipTransRefLast4,
+          slipTransRefHash,
+        });
+      }
+
+      // 6. Generate sequential Receipt Number & Country Tax Invoice Number (`ABB-` for TH, `INV-LA-` for LA)
+      const orderCountRow = db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM sales_orders WHERE outlet_id = ? AND status != 'OPEN' AND id NOT LIKE 'SO-QRKDS-%'`
+        )
+        .get(request.outletId) as { cnt: number };
+      let branchPrefix = '';
+      if (request.outletId !== 'OUTLET-HQ') {
+        const outletRow = db
+          .prepare(`SELECT code FROM outlets WHERE id = ?`)
+          .get(request.outletId) as { code?: string } | undefined;
+        const rawCode =
+          outletRow?.code ??
+          request.outletId.replace(/^OUTLET-/i, '');
+        branchPrefix = rawCode.replace(/[^A-Za-z0-9-]/g, '').toUpperCase() || 'BR';
+      }
+
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const invoiceSeriesPrefix = fiscal.countryCode === 'LA' ? 'INV-LA' : 'ABB';
+      const checkDupReceipt = db.prepare(
+        `SELECT 1 FROM sales_orders WHERE receipt_number = ? OR abb_tax_invoice_no = ? LIMIT 1`
+      );
+      let nextSeq = Number(orderCountRow.cnt) + 1;
+      let receiptNumber = '';
+      let abbTaxInvoiceNo = '';
+      while (true) {
+        const seqPadded = String(nextSeq).padStart(6, '0');
+        receiptNumber = branchPrefix
+          ? `RCP-${branchPrefix}-${dateStr}-${seqPadded}`
+          : `RCP-${dateStr}-${seqPadded}`;
+        abbTaxInvoiceNo = branchPrefix
+          ? `${invoiceSeriesPrefix}-${branchPrefix}-${dateStr}-${seqPadded}`
+          : `${invoiceSeriesPrefix}-${dateStr}-${seqPadded}`;
+        if (!checkDupReceipt.get(receiptNumber, abbTaxInvoiceNo)) {
+          break;
+        }
+        nextSeq += 1;
+      }
+      const salesOrderId = `SO-${randomUUID()}`;
+      const createdAt = new Date().toISOString();
+
+      // 7. Insert sales_orders, sales_order_items, sales_order_item_modifiers, payment_transactions
+      const cleanTableOrQueue = request.tableOrQueueNo?.trim() || null;
+      db.prepare(
+        `INSERT INTO sales_orders (
+           id, idempotency_key, receipt_number, abb_tax_invoice_no,
+           outlet_id, terminal_id, shift_id, cashier_id, order_type, table_or_queue_no, status,
+           tax_mode, subtotal_satang, discount_satang, tax_satang, total_satang,
+           total_cogs_micro_baht, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        salesOrderId,
+        request.idempotencyKey,
+        receiptNumber,
+        abbTaxInvoiceNo,
+        request.outletId,
+        request.terminalId,
+        request.shiftId,
+        request.cashierId,
+        request.orderType,
+        cleanTableOrQueue,
+        request.taxMode,
+        subtotalSatang,
+        discountSatang,
+        taxSatang,
+        totalSatang,
+        totalCogsMicroBaht,
+        createdAt
+      );
+
+      const insertOrderItem = db.prepare(
+        `INSERT INTO sales_order_items (
+           id, sales_order_id, variant_id, quantity_milli, unit_price_satang,
+           modifiers_total_satang, discount_satang, line_total_satang, line_cogs_micro_baht, notes
+         ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+      );
+      for (const line of lineSummaries) {
+        insertOrderItem.run(
+          line.salesOrderItemId,
+          salesOrderId,
+          line.variantId,
+          line.quantityMilli,
+          line.unitPriceSatang,
+          line.modifiersTotalSatang,
+          line.lineTotalSatang,
+          line.lineCogsMicroBaht,
+          line.notes ?? null
+        );
+      }
+
+      const insertOrderMod = db.prepare(
+        `INSERT INTO sales_order_item_modifiers (
+           id, sales_order_item_id, modifier_id, modifier_name_snapshot,
+           price_delta_satang, component_variant_id, deducted_qty_milli, modifier_cogs_micro_baht
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const rec of lineModifierRecords) {
+        insertOrderMod.run(
+          `SOIM-${randomUUID()}`,
+          rec.salesOrderItemId,
+          rec.modifier.id,
+          rec.modifier.name,
+          rec.modifier.priceDeltaSatang,
+          rec.modifier.componentVariantId,
+          rec.deductedQtyMilli,
+          rec.modifierCogsMicroBaht
+        );
+      }
+
+      const insertPaymentTx = db.prepare(
+        `INSERT INTO payment_transactions (
+           id, sales_order_id, payment_method, amount_satang,
+           cash_tendered_satang, change_given_satang,
+           sender_bank_code, slip_trans_ref_last4, slip_trans_ref_hash, verified_by_user_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const pRow of validatedPaymentRows) {
+        insertPaymentTx.run(
+          `PAY-${randomUUID()}`,
+          salesOrderId,
+          pRow.paymentMethod,
+          pRow.amountSatang,
+          pRow.cashTenderedSatang,
+          pRow.changeGivenSatang,
+          pRow.senderBankCode,
+          pRow.slipTransRefLast4,
+          pRow.slipTransRefHash,
+          request.cashierId
+        );
+      }
+
+      if (netCashAddedToDrawerSatang > 0) {
+        db.prepare(
+          `UPDATE pos_shifts SET expected_cash_satang = expected_cash_satang + ? WHERE id = ?`
+        ).run(netCashAddedToDrawerSatang, request.shiftId);
+      }
+
+      if (fxTender) {
+        db.prepare(
+          `INSERT INTO security_audit_logs (
+             event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+           ) VALUES ('FX_CASH_TENDER', ?, ?, ?, ?, ?)`
+        ).run(
+          request.cashierId,
+          request.terminalId,
+          salesOrderId,
+          request.shiftId,
+          JSON.stringify(fxTender)
+        );
+      }
+
+      if (cashRoundingDiscountSatang > 0) {
+        db.prepare(
+          `INSERT INTO security_audit_logs (
+             event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+           ) VALUES ('CASH_ROUNDING_DISCOUNT', ?, ?, ?, ?, ?)`
+        ).run(
+          request.cashierId,
+          request.terminalId,
+          salesOrderId,
+          request.shiftId,
+          String(cashRoundingDiscountSatang)
+        );
+      }
+
+      // 8. Deduct Stock in inventory_levels and record immutable inventory_transactions
+      const getLevel = db.prepare(
+        `SELECT in_stock_milli, average_cost_micro_baht
+         FROM inventory_levels WHERE outlet_id = ? AND variant_id = ?`
+      );
+      const upsertLevel = db.prepare(
+        `INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(outlet_id, variant_id) DO UPDATE SET
+           in_stock_milli = excluded.in_stock_milli,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+      );
+      const insertInvTx = db.prepare(
+        `INSERT INTO inventory_transactions (
+           id, outlet_id, variant_id, transaction_type, quantity_change_milli,
+           stock_before_milli, stock_after_milli, unit_cost_micro_baht,
+           reference_type, reference_id, performed_by
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'SALES_ORDER', ?, ?)`
+      );
+
+      for (const ded of allDeductions) {
+        if (ded.quantityChangeMilli === 0) continue;
+        const lvl = getLevel.get(request.outletId, ded.variantId) as
+          | { in_stock_milli: number; average_cost_micro_baht: number }
+          | undefined;
+        const stockBefore = Number(lvl?.in_stock_milli ?? 0);
+        const currentMac = Number(lvl?.average_cost_micro_baht ?? ded.unitCostMicroBaht);
+        const stockAfter = stockBefore + ded.quantityChangeMilli;
+
+        upsertLevel.run(
+          `INV-${request.outletId}-${ded.variantId}`,
+          request.outletId,
+          ded.variantId,
+          stockAfter,
+          currentMac
+        );
+
+        insertInvTx.run(
+          `TX-${randomUUID()}`,
+          request.outletId,
+          ded.variantId,
+          ded.transactionType,
+          ded.quantityChangeMilli,
+          stockBefore,
+          stockAfter,
+          ded.unitCostMicroBaht,
+          salesOrderId,
+          request.cashierId
+        );
+      }
+
+      // 9. Enqueue Kitchen Orders (KDS) split automatically per station (BAR / MAIN / etc.)
+      let kitchenOrderSequenceId: number | null = null;
+      const kitchenLines = lineSummaries.filter((l) => {
+        if (l.skipKds) return false;
+        const v = catalogMap.get(l.variantId);
+        return v && v.kitchenStation !== 'NONE';
+      });
+
+      if (kitchenLines.length > 0 && !request.skipKdsEnqueue) {
+        const queueNumber = cleanTableOrQueue || `Q-${String(nextSeq).padStart(3, '0')}`;
+        const linesByStation = new Map<string, typeof kitchenLines>();
+        for (const kl of kitchenLines) {
+          const st = catalogMap.get(kl.variantId)?.kitchenStation;
+          const station = st && st !== 'NONE' ? st : 'BAR';
+          const bucket = linesByStation.get(station) ?? [];
+          bucket.push(kl);
+          linesByStation.set(station, bucket);
+        }
+
+        const insertKo = db.prepare(
+          `INSERT INTO kitchen_orders (id, sales_order_id, outlet_id, station, queue_number, status)
+           VALUES (?, ?, ?, ?, ?, 'QUEUED')`
+        );
+        const insertKoItem = db.prepare(
+          `INSERT INTO kitchen_order_items (
+             id, kitchen_order_id, sales_order_item_id, item_summary_text,
+             modifiers_summary_text, quantity_milli, status
+           ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING')`
+        );
+
+        for (const [station, stationLines] of linesByStation.entries()) {
+          const koId = `KO-${randomUUID()}`;
+          const koResult = insertKo.run(
+            koId,
+            salesOrderId,
+            request.outletId,
+            station,
+            queueNumber
+          );
+          if (kitchenOrderSequenceId === null) {
+            kitchenOrderSequenceId = Number(koResult.lastInsertRowid);
+          }
+
+          for (const kl of stationLines) {
+            const modParts: string[] = [];
+            if (kl.selectedModifiers.length > 0) {
+              modParts.push(kl.selectedModifiers.map((m) => m.name).join(', '));
+            }
+            if (kl.notes) {
+              modParts.push(`[Note: ${kl.notes}]`);
+            }
+            const modText = modParts.length > 0 ? modParts.join(' · ') : null;
+            insertKoItem.run(
+              `KOI-${randomUUID()}`,
+              koId,
+              kl.salesOrderItemId,
+              kl.itemName,
+              modText,
+              kl.quantityMilli
+            );
+          }
+        }
+      }
+
+      if (targetHeldBillId) {
+        const currentHeldBills = this.host.readHeldBillsOnDb(db, request.outletId);
+        const nextHeldBills = currentHeldBills.filter((b) => b.id !== targetHeldBillId);
+        this.host.writeHeldBillsOnDb(db, request.outletId, nextHeldBills, request.cashierId);
+      }
+
+      return {
+        salesOrderId,
+        idempotencyKey: request.idempotencyKey,
+        replayedFromIdempotencyKey: false,
+        receiptNumber,
+        abbTaxInvoiceNo,
+        outletId: request.outletId,
+        terminalId: request.terminalId,
+        shiftId: request.shiftId,
+        cashierId: request.cashierId,
+        orderType: request.orderType,
+        tableOrQueueNo: cleanTableOrQueue,
+        taxMode: request.taxMode,
+        subtotalSatang,
+        discountSatang,
+        cashRoundingDiscountSatang,
+        netBeforeTaxSatang,
+        taxSatang,
+        totalSatang,
+        totalCogsMicroBaht,
+        paymentMethod: request.paymentMethod,
+        paymentSummaryLabel:
+          validatedPaymentRows.length > 1
+            ? validatedPaymentRows.map((p) => p.paymentMethod).join(' + ')
+            : (validatedPaymentRows[0]?.paymentMethod ?? request.paymentMethod),
+        payments: validatedPaymentRows.map((p) => ({
+          paymentMethod: p.paymentMethod,
+          amountSatang: p.amountSatang,
+          cashTenderedSatang: p.cashTenderedSatang,
+          changeGivenSatang: p.changeGivenSatang,
+          senderBankCode: p.senderBankCode,
+          slipTransRefLast4: p.slipTransRefLast4,
+        })),
+        cashTenderedSatang,
+        changeGivenSatang,
+        fxTender,
+        senderBankCode,
+        slipTransRefLast4,
+        slipTransRefHash,
+        kitchenOrderSequenceId,
+        settledHeldBillTableLabel,
+        lines: lineSummaries,
+        stockDeductions: allDeductions,
+        createdAt,
+      };
+    });
+  }
+
+  public async voidSalesOrder(input: VoidSalesOrderInput): Promise<VoidSalesOrderResult> {
+    return this.host.executeWriteImmediate((db) => {
+      const order = db
+        .prepare(
+          `SELECT
+             so.id, so.outlet_id, so.shift_id, so.receipt_number, so.abb_tax_invoice_no,
+             so.status, so.total_satang
+           FROM sales_orders so
+           WHERE so.id = ?`
+        )
+        .get(input.salesOrderId) as Record<string, unknown> | undefined;
+
+      if (!order) {
+        throw new Error(`Sales order not found: ${input.salesOrderId}`);
+      }
+      if (String(order.status) === 'VOIDED') {
+        throw new Error(`Sales order ${input.salesOrderId} is already VOIDED`);
+      }
+
+      const outletId = String(order.outlet_id);
+      const shiftId = String(order.shift_id);
+      const totalSatang = Number(order.total_satang);
+      const paymentRows = db
+        .prepare(
+          `SELECT payment_method
+           FROM payment_transactions
+           WHERE sales_order_id = ?
+           ORDER BY rowid ASC`
+        )
+        .all(input.salesOrderId) as Array<{ payment_method: string }>;
+      const paymentMethod =
+        paymentRows.map((r) => String(r.payment_method)).join(' + ') || 'CASH';
+
+      // Query exact historical inventory_transactions for this sales order
+      const origTxRows = db
+        .prepare(
+          `SELECT variant_id, quantity_change_milli, unit_cost_micro_baht
+           FROM inventory_transactions
+           WHERE reference_type = 'SALES_ORDER' AND reference_id = ?
+           ORDER BY created_at ASC, id ASC`
+        )
+        .all(input.salesOrderId) as Array<{
+          variant_id: string;
+          quantity_change_milli: number;
+          unit_cost_micro_baht: number;
+        }>;
+
+      const getLevel = db.prepare(
+        `SELECT in_stock_milli, average_cost_micro_baht
+         FROM inventory_levels WHERE outlet_id = ? AND variant_id = ?`
+      );
+      const upsertLevel = db.prepare(
+        `INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(outlet_id, variant_id) DO UPDATE SET
+           in_stock_milli = excluded.in_stock_milli,
+           average_cost_micro_baht = excluded.average_cost_micro_baht,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+      );
+      const insertVoidTx = db.prepare(
+        `INSERT INTO inventory_transactions (
+           id, outlet_id, variant_id, transaction_type, quantity_change_milli,
+           stock_before_milli, stock_after_milli, unit_cost_micro_baht,
+           reference_type, reference_id, performed_by
+         ) VALUES (?, ?, ?, 'VOID_RETURN', ?, ?, ?, ?, 'VOID_SALES_ORDER', ?, ?)`
+      );
+
+      const reversedLedgerEntries: Array<{
+        variantId: string;
+        restoredQtyMilli: MilliUnit;
+        historicalUnitCostMicroBaht: MicroBaht;
+        stockAfterMilli: MilliUnit;
+      }> = [];
+
+      // Aggregate net restored qty & weighted historical cost per variant so MAC updates once per variant without sub-step drift
+      const aggByVariant = new Map<
+        string,
+        { netRestoredQtyMilli: number; weightedCostNum: bigint; fallbackUnitCostMicroBaht: number }
+      >();
+      for (const orig of origTxRows) {
+        const restoredQtyMilli = -Number(orig.quantity_change_milli);
+        if (restoredQtyMilli === 0) continue;
+        const unitCost = Number(orig.unit_cost_micro_baht);
+        const cur = aggByVariant.get(orig.variant_id) ?? {
+          netRestoredQtyMilli: 0,
+          weightedCostNum: 0n,
+          fallbackUnitCostMicroBaht: unitCost,
+        };
+        cur.netRestoredQtyMilli += restoredQtyMilli;
+        cur.weightedCostNum += BigInt(restoredQtyMilli) * BigInt(unitCost);
+        aggByVariant.set(orig.variant_id, cur);
+      }
+
+      const runningStockByVariant = new Map<string, number>();
+      for (const [variantId, agg] of aggByVariant.entries()) {
+        const weightedUnitCostMicroBaht =
+          agg.netRestoredQtyMilli > 0
+            ? Math.max(
+              0,
+              Number(roundDivBigInt(agg.weightedCostNum, BigInt(agg.netRestoredQtyMilli)))
+            )
+            : agg.fallbackUnitCostMicroBaht;
+        const lvl = getLevel.get(outletId, variantId) as
+          | { in_stock_milli: number; average_cost_micro_baht: number }
+          | undefined;
+        const stockBefore = Number(lvl?.in_stock_milli ?? 0);
+        const macBefore = Number(lvl?.average_cost_micro_baht ?? weightedUnitCostMicroBaht);
+        const stockAfter = stockBefore + agg.netRestoredQtyMilli;
+        const macAfter =
+          agg.netRestoredQtyMilli > 0
+            ? computeNewMovingAverageCost(
+              stockBefore,
+              macBefore,
+              agg.netRestoredQtyMilli,
+              weightedUnitCostMicroBaht
+            )
+            : macBefore;
+
+        upsertLevel.run(
+          `INV-${outletId}-${variantId}`,
+          outletId,
+          variantId,
+          stockAfter,
+          macAfter
+        );
+        runningStockByVariant.set(variantId, stockBefore);
+      }
+
+      // Emit exact individual VOID_RETURN ledger rows so the historical audit mirror invariant holds 100%
+      for (const orig of origTxRows) {
+        const restoredQtyMilli = -Number(orig.quantity_change_milli);
+        if (restoredQtyMilli === 0) continue;
+
+        const historicalUnitCostMicroBaht = Number(orig.unit_cost_micro_baht);
+        const stockBefore = runningStockByVariant.get(orig.variant_id) ?? 0;
+        const stockAfter = stockBefore + restoredQtyMilli;
+        runningStockByVariant.set(orig.variant_id, stockAfter);
+
+        insertVoidTx.run(
+          `TX-${randomUUID()}`,
+          outletId,
+          orig.variant_id,
+          restoredQtyMilli,
+          stockBefore,
+          stockAfter,
+          historicalUnitCostMicroBaht,
+          input.salesOrderId,
+          input.voidedByUserId
+        );
+
+        reversedLedgerEntries.push({
+          variantId: orig.variant_id,
+          restoredQtyMilli,
+          historicalUnitCostMicroBaht,
+          stockAfterMilli: stockAfter,
+        });
+      }
+
+      // Mark sales_orders as VOIDED
+      db.prepare(
+        `UPDATE sales_orders
+         SET status = 'VOIDED',
+             voided_by = ?,
+             void_reason = ?,
+             voided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?`
+      ).run(input.voidedByUserId, input.voidReason, input.salesOrderId);
+
+      // Cancel any associated kitchen_orders
+      db.prepare(
+        `UPDATE kitchen_orders
+         SET status = 'CANCELLED', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE sales_order_id = ?`
+      ).run(input.salesOrderId);
+
+      // Decrement expected_cash_satang by exact CASH portion paid on this order (supports Split Payments)
+      const cashLegSum = db
+        .prepare(
+          `SELECT COALESCE(SUM(amount_satang), 0) AS cashPaid
+           FROM payment_transactions
+           WHERE sales_order_id = ? AND payment_method = 'CASH'`
+        )
+        .get(input.salesOrderId) as { cashPaid: number };
+      const cashToReverseSatang = Number(cashLegSum.cashPaid ?? 0);
+      if (cashToReverseSatang > 0) {
+        const origShift = db
+          .prepare(`SELECT status FROM pos_shifts WHERE id = ?`)
+          .get(shiftId) as { status?: string } | undefined;
+
+        if (origShift?.status === 'OPEN') {
+          db.prepare(
+            `UPDATE pos_shifts SET expected_cash_satang = expected_cash_satang - ? WHERE id = ?`
+          ).run(cashToReverseSatang, shiftId);
+        } else {
+          // Cross-shift void: never mutate historical CLOSED shift totals; deduct from active OPEN drawer with PAID_OUT audit movement
+          const currentOpenShift = db
+            .prepare(
+              `SELECT id FROM pos_shifts
+               WHERE outlet_id = ? AND status = 'OPEN'
+               ORDER BY opened_at DESC LIMIT 1`
+            )
+            .get(outletId) as { id?: string } | undefined;
+
+          if (currentOpenShift?.id) {
+            db.prepare(
+              `INSERT INTO cash_drawer_movements (
+                 id, shift_id, movement_type, amount_satang, reason, performed_by
+               ) VALUES (?, ?, 'PAID_OUT', ?, ?, ?)`
+            ).run(
+              `CDM-VOID-${randomUUID()}`,
+              currentOpenShift.id,
+              cashToReverseSatang,
+              `คืนเงินสดยกเลิกบิลข้ามกะ ${String(order.receipt_number)} (${input.voidReason})`,
+              input.voidedByUserId
+            );
+            db.prepare(
+              `UPDATE pos_shifts SET expected_cash_satang = expected_cash_satang - ? WHERE id = ?`
+            ).run(cashToReverseSatang, currentOpenShift.id);
+          }
+        }
+      }
+
+      // Append immutable row to security_audit_logs
+      db.prepare(
+        `INSERT INTO security_audit_logs (
+           event_type, actor_user_id, target_key, old_value_redacted, new_value_redacted
+         ) VALUES ('SALES_ORDER_VOIDED', ?, ?, 'COMPLETED', ?)`
+      ).run(input.voidedByUserId, input.salesOrderId, `VOIDED:${input.voidReason}`);
+
+      return {
+        salesOrderId: input.salesOrderId,
+        receiptNumber: String(order.receipt_number),
+        abbTaxInvoiceNo: String(order.abb_tax_invoice_no),
+        refundedTotalSatang: totalSatang,
+        paymentMethod,
+        reversedLedgerEntries,
+      };
+    });
+  }
+
+  public listShiftsHistory(outletId = 'OUTLET-HQ', limit = 20): PosShiftDto[] {
+    return this.host.executeRead((db) => {
+      const rows = db
+        .prepare(
+          `SELECT id, shift_number AS shiftNumber, outlet_id AS outletId, terminal_id AS terminalId,
+                  opened_by AS openedBy, status, opening_cash_satang AS openingCashSatang,
+                  expected_cash_satang AS expectedCashSatang, counted_cash_satang AS countedCashSatang,
+                  cash_variance_satang AS cashVarianceSatang, opened_at AS openedAt
+           FROM pos_shifts
+           WHERE outlet_id = ?
+           ORDER BY opened_at DESC, rowid DESC
+           LIMIT ?`
+        )
+        .all(outletId, limit) as Array<Record<string, unknown>>;
+
+      return rows.map((r) => ({
+        id: String(r.id),
+        shiftNumber: String(r.shiftNumber),
+        outletId: String(r.outletId),
+        terminalId: String(r.terminalId),
+        openedBy: String(r.openedBy),
+        status: String(r.status) as 'OPEN' | 'CLOSED',
+        openingCashSatang: Number(r.openingCashSatang),
+        expectedCashSatang: Number(r.expectedCashSatang),
+        countedCashSatang: r.countedCashSatang === null ? null : Number(r.countedCashSatang),
+        cashVarianceSatang: r.cashVarianceSatang === null ? null : Number(r.cashVarianceSatang),
+        openedAt: String(r.openedAt),
+      }));
+    });
+  }
+
+  public listCashDrawerMovements(shiftId: string): Array<
+    CashDrawerMovementRecord & { createdAt: string; performedByName: string }
+  > {
+    return this.host.executeRead((db) => {
+      const rows = db
+        .prepare(
+          `SELECT m.id, m.shift_id AS shiftId, m.movement_type AS movementType,
+                  m.amount_satang AS amountSatang, m.reason, m.performed_by AS performedByUserId,
+                  COALESCE(u.display_name, m.performed_by) AS performedByName,
+                  m.created_at AS createdAt
+           FROM cash_drawer_movements m
+           LEFT JOIN users u ON u.id = m.performed_by
+           WHERE m.shift_id = ?
+           ORDER BY m.created_at ASC, m.rowid ASC`
+        )
+        .all(shiftId) as Array<Record<string, unknown>>;
+
+      let runningCash = 0;
+      return rows.map((r) => {
+        const type = String(r.movementType) as CashDrawerMovementRecord['movementType'];
+        const amt = Number(r.amountSatang);
+        if (type === 'OPENING_FLOAT' || type === 'PAID_IN') {
+          runningCash += amt;
+        } else {
+          runningCash -= amt;
+        }
+        return {
+          id: String(r.id),
+          shiftId: String(r.shiftId),
+          movementType: type,
+          amountSatang: amt,
+          reason: String(r.reason),
+          performedByUserId: String(r.performedByUserId),
+          performedByName: String(r.performedByName),
+          expectedCashAfterSatang: runningCash,
+          createdAt: String(r.createdAt),
+        };
+      });
+    });
+  }
+
+  public listRecentSalesOrders(outletId = 'OUTLET-HQ', limit = 40): SalesOrderHistoryDto[] {
+    return this.host.executeRead((db) => {
+      const orders = db
+        .prepare(
+          `SELECT
+             so.id AS salesOrderId,
+             so.receipt_number AS receiptNumber,
+             so.abb_tax_invoice_no AS abbTaxInvoiceNo,
+             so.shift_id AS shiftId,
+             so.cashier_id AS cashierId,
+             COALESCE(u.display_name, so.cashier_id) AS cashierName,
+             so.order_type AS orderType,
+             so.table_or_queue_no AS tableOrQueueNo,
+             so.status,
+             so.tax_mode AS taxMode,
+             so.subtotal_satang AS subtotalSatang,
+             so.discount_satang AS discountSatang,
+             so.tax_satang AS taxSatang,
+             so.total_satang AS totalSatang,
+             so.total_cogs_micro_baht AS totalCogsMicroBaht,
+             so.void_reason AS voidReason,
+             so.created_at AS createdAt
+           FROM sales_orders so
+           LEFT JOIN users u ON u.id = so.cashier_id
+           WHERE so.outlet_id = ?
+             AND so.status != 'OPEN'
+             AND so.id NOT LIKE 'SO-QRKDS-%'
+           ORDER BY so.created_at DESC, so.rowid DESC
+           LIMIT ?`
+        )
+        .all(outletId, limit) as Array<Record<string, unknown>>;
+
+      const paymentStmt = db.prepare(
+        `SELECT
+           payment_method AS paymentMethod,
+           amount_satang AS amountSatang,
+           cash_tendered_satang AS cashTenderedSatang,
+           change_given_satang AS changeGivenSatang,
+           sender_bank_code AS senderBankCode,
+           slip_trans_ref_last4 AS slipTransRefLast4
+         FROM payment_transactions
+         WHERE sales_order_id = ?
+         ORDER BY rowid ASC`
+      );
+
+      const lineStmt = db.prepare(
+        `SELECT
+           soi.id AS salesOrderItemId,
+           soi.variant_id AS variantId,
+           i.name AS itemName,
+           i.unit_name AS unitName,
+           soi.quantity_milli AS quantityMilli,
+           soi.unit_price_satang AS unitPriceSatang,
+           soi.modifiers_total_satang AS modifiersTotalSatang,
+           soi.line_total_satang AS lineTotalSatang
+         FROM sales_order_items soi
+         JOIN item_variants v ON v.id = soi.variant_id
+         JOIN items i ON i.id = v.item_id
+         WHERE soi.sales_order_id = ?
+         ORDER BY soi.rowid ASC`
+      );
+
+      const modStmt = db.prepare(
+        `SELECT modifier_name_snapshot AS name, price_delta_satang AS priceDeltaSatang
+         FROM sales_order_item_modifiers
+         WHERE sales_order_item_id = ?`
+      );
+      const fxAuditStmt = db.prepare(
+        `SELECT new_value_redacted AS fxJson
+         FROM security_audit_logs
+         WHERE event_type = 'FX_CASH_TENDER' AND target_key = ?
+         ORDER BY id DESC LIMIT 1`
+      );
+      const roundingAuditStmt = db.prepare(
+        `SELECT new_value_redacted AS roundingSatangStr
+         FROM security_audit_logs
+         WHERE event_type = 'CASH_ROUNDING_DISCOUNT' AND target_key = ?
+         ORDER BY id DESC LIMIT 1`
+      );
+
+      return orders.map((o) => {
+        const orderId = String(o.salesOrderId);
+        const subtotalSatang = Number(o.subtotalSatang);
+        const discountSatang = Number(o.discountSatang);
+        const taxSatang = Number(o.taxSatang);
+        const totalSatang = Number(o.totalSatang);
+        const taxMode = String(o.taxMode) as TaxMode;
+        const afterDiscount = Math.max(0, subtotalSatang - discountSatang);
+        const netBeforeTaxSatang =
+          taxMode === 'INCLUSIVE' ? afterDiscount - taxSatang : afterDiscount;
+
+        const rawPayments = paymentStmt.all(orderId) as Array<Record<string, unknown>>;
+        const payments = rawPayments.map((p) => ({
+          paymentMethod: String(p.paymentMethod) as CheckoutOrderRequest['paymentMethod'],
+          amountSatang: Number(p.amountSatang),
+          cashTenderedSatang:
+            p.cashTenderedSatang === null ? null : Number(p.cashTenderedSatang),
+          changeGivenSatang: p.changeGivenSatang === null ? null : Number(p.changeGivenSatang),
+          senderBankCode: p.senderBankCode === null ? null : String(p.senderBankCode),
+          slipTransRefLast4: p.slipTransRefLast4 === null ? null : String(p.slipTransRefLast4),
+        }));
+
+        const primaryPay = payments[0];
+        const paymentSummaryLabel =
+          payments.length > 1
+            ? payments.map((p) => p.paymentMethod).join(' + ')
+            : (primaryPay?.paymentMethod ?? 'CASH');
+
+        const rawLines = lineStmt.all(orderId) as Array<Record<string, unknown>>;
+        const lines = rawLines.map((l) => {
+          const itemId = String(l.salesOrderItemId);
+          const mods = (modStmt.all(itemId) as Array<Record<string, unknown>>).map((m) => ({
+            name: String(m.name),
+            priceDeltaSatang: Number(m.priceDeltaSatang),
+          }));
+          return {
+            salesOrderItemId: itemId,
+            variantId: String(l.variantId),
+            itemName: String(l.itemName),
+            unitName: String(l.unitName),
+            quantityMilli: Number(l.quantityMilli),
+            unitPriceSatang: Number(l.unitPriceSatang),
+            modifiersTotalSatang: Number(l.modifiersTotalSatang),
+            lineTotalSatang: Number(l.lineTotalSatang),
+            modifiers: mods,
+          };
+        });
+
+        const fxRow = fxAuditStmt.get(orderId) as { fxJson?: string } | undefined;
+        let fxTender: FxCashTenderDetailDto | null = null;
+        if (fxRow?.fxJson) {
+          try {
+            fxTender = JSON.parse(fxRow.fxJson) as FxCashTenderDetailDto;
+          } catch {
+            fxTender = null;
+          }
+        }
+
+        return {
+          salesOrderId: orderId,
+          receiptNumber: String(o.receiptNumber),
+          abbTaxInvoiceNo: o.abbTaxInvoiceNo === null ? null : String(o.abbTaxInvoiceNo),
+          shiftId: String(o.shiftId),
+          cashierId: String(o.cashierId),
+          cashierName: String(o.cashierName),
+          orderType: String(o.orderType) as CheckoutOrderRequest['orderType'],
+          tableOrQueueNo: o.tableOrQueueNo === null ? null : String(o.tableOrQueueNo),
+          status: String(o.status) as 'OPEN' | 'COMPLETED' | 'VOIDED',
+          taxMode,
+          subtotalSatang,
+          discountSatang,
+          cashRoundingDiscountSatang: this.parseCashRoundingAuditSatang(
+            (
+              roundingAuditStmt.get(orderId) as { roundingSatangStr?: string } | undefined
+            )?.roundingSatangStr
+          ),
+          netBeforeTaxSatang,
+          taxSatang,
+          totalSatang,
+          totalCogsMicroBaht: Number(o.totalCogsMicroBaht),
+          paymentMethod: (primaryPay?.paymentMethod ?? 'CASH') as CheckoutOrderRequest['paymentMethod'],
+          paymentSummaryLabel,
+          payments,
+          cashTenderedSatang: primaryPay?.cashTenderedSatang ?? null,
+          changeGivenSatang: primaryPay?.changeGivenSatang ?? null,
+          fxTender,
+          senderBankCode:
+            payments.find((p) => p.senderBankCode)?.senderBankCode ?? null,
+          slipTransRefLast4:
+            payments.find((p) => p.slipTransRefLast4)?.slipTransRefLast4 ?? null,
+          voidReason: o.voidReason === null ? null : String(o.voidReason),
+          createdAt: String(o.createdAt),
+          lines,
+        };
+      });
+    });
+  }
+}
