@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -23,16 +23,35 @@ import type { CheckoutOrderRequest } from '../../../shared-contracts/src/ipc-com
 import { posTransport, setPosRequestLocale, setPosSessionToken } from './api/pos-transport.ts';
 import { I18nProvider, pickLocaleText, translateKey } from './i18n/index.tsx';
 import { AppSidebar } from './components/AppSidebar.tsx';
-import { BomStudioWorkspace } from './components/BomStudioWorkspace.tsx';
-import { FirstRunWizardModal } from './components/FirstRunWizardModal.tsx';
-import { HilSimulatorDrawer } from './components/HilSimulatorDrawer.tsx';
-import { KdsWorkspace } from './components/KdsWorkspace.tsx';
 import { PinLockModal } from './components/PinLockModal.tsx';
 import { PosRegisterWorkspace } from './components/PosRegisterWorkspace.tsx';
-import { ShiftAndReportsWorkspace } from './components/ShiftAndReportsWorkspace.tsx';
-import { SystemSettingsWorkspace } from './components/SystemSettingsWorkspace.tsx';
 import { UI_INTERACTION } from './components/ui/UiPrimitives.tsx';
-import { WarehouseWorkspace } from './components/WarehouseWorkspace.tsx';
+
+const FirstRunWizardModal = lazy(() =>
+  import('./components/FirstRunWizardModal.tsx').then((m) => ({ default: m.FirstRunWizardModal }))
+);
+const HilSimulatorDrawer = lazy(() =>
+  import('./components/HilSimulatorDrawer.tsx').then((m) => ({ default: m.HilSimulatorDrawer }))
+);
+const KdsWorkspace = lazy(() =>
+  import('./components/KdsWorkspace.tsx').then((m) => ({ default: m.KdsWorkspace }))
+);
+const WarehouseWorkspace = lazy(() =>
+  import('./components/WarehouseWorkspace.tsx').then((m) => ({ default: m.WarehouseWorkspace }))
+);
+const BomStudioWorkspace = lazy(() =>
+  import('./components/BomStudioWorkspace.tsx').then((m) => ({ default: m.BomStudioWorkspace }))
+);
+const ShiftAndReportsWorkspace = lazy(() =>
+  import('./components/ShiftAndReportsWorkspace.tsx').then((m) => ({
+    default: m.ShiftAndReportsWorkspace,
+  }))
+);
+const SystemSettingsWorkspace = lazy(() =>
+  import('./components/SystemSettingsWorkspace.tsx').then((m) => ({
+    default: m.SystemSettingsWorkspace,
+  }))
+);
 import {
   type GlobalScannerRoutingMode,
   useGlobalBarcodeScanner,
@@ -967,7 +986,14 @@ export const App: React.FC = () => {
         overrideLocale={overrideLocale}
         onChangeLocale={handleChangeUiLocale}
       >
-        <FirstRunWizardModal
+        <Suspense
+          fallback={
+            <div className="min-h-dvh flex items-center justify-center bg-canvas text-sm text-ink-muted">
+              {pickApp('กำลังโหลดตัวช่วยตั้งค่าเริ่มต้น...', 'ກຳລັງໂຫຼດຕົວຊ່ວຍຕັ້ງຄ່າເລີ່ມຕົ້ນ...', 'Loading setup wizard...')}
+            </div>
+          }
+        >
+          <FirstRunWizardModal
           open={true}
           isPreviewMode={Boolean(bootstrap.isPreviewWizard)}
           initialStoreSettings={bootstrap.storeSettings}
@@ -1004,6 +1030,7 @@ export const App: React.FC = () => {
               : undefined
           }
         />
+        </Suspense>
       </I18nProvider>
     );
   }
@@ -1225,61 +1252,74 @@ export const App: React.FC = () => {
                     />
                   )}
 
-                  {activeTab === 'KDS' && allowedTabs.includes('KDS') && (
-                    <KdsWorkspace
-                      outletId={activeOutletId}
-                      initialTickets={bootstrap.kdsTickets}
-                      onRefreshBootstrap={() => refreshBootstrap()}
-                      onToast={pushToast}
-                    />
-                  )}
+                  {activeTab !== 'POS' && (
+                    <Suspense
+                      fallback={
+                        <div className="rounded-[4px] border border-hairline bg-canvas p-8 flex items-center justify-center gap-3 text-sm text-ink-muted">
+                          <RefreshCw className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+                          <span>
+                            {pickApp('กำลังโหลดหน้างาน...', 'ກຳລັງໂຫຼດໜ້າວຽກ...', 'Loading workspace...')}
+                          </span>
+                        </div>
+                      }
+                    >
+                      {activeTab === 'KDS' && allowedTabs.includes('KDS') && (
+                        <KdsWorkspace
+                          outletId={activeOutletId}
+                          initialTickets={bootstrap.kdsTickets}
+                          onRefreshBootstrap={() => refreshBootstrap()}
+                          onToast={pushToast}
+                        />
+                      )}
 
-                  {activeTab === 'WAREHOUSE' && allowedTabs.includes('WAREHOUSE') && (
-                    <WarehouseWorkspace
-                      outletId={activeOutletId}
-                      bootstrap={bootstrap}
-                      currentUser={activeUser}
-                      onRefreshState={() => refreshBootstrap()}
-                      onToast={pushToast}
-                    />
-                  )}
+                      {activeTab === 'WAREHOUSE' && allowedTabs.includes('WAREHOUSE') && (
+                        <WarehouseWorkspace
+                          outletId={activeOutletId}
+                          bootstrap={bootstrap}
+                          currentUser={activeUser}
+                          onRefreshState={() => refreshBootstrap()}
+                          onToast={pushToast}
+                        />
+                      )}
 
-                  {activeTab === 'BOM' && allowedTabs.includes('BOM') && (
-                    <BomStudioWorkspace
-                      outletId={activeOutletId}
-                      bootstrap={bootstrap}
-                      currentUser={activeUser}
-                      simulationModeEnabled={simulationModeEnabled}
-                      onRefreshState={() => refreshBootstrap()}
-                      onToast={pushToast}
-                    />
-                  )}
+                      {activeTab === 'BOM' && allowedTabs.includes('BOM') && (
+                        <BomStudioWorkspace
+                          outletId={activeOutletId}
+                          bootstrap={bootstrap}
+                          currentUser={activeUser}
+                          simulationModeEnabled={simulationModeEnabled}
+                          onRefreshState={() => refreshBootstrap()}
+                          onToast={pushToast}
+                        />
+                      )}
 
-                  {activeTab === 'SHIFTS_REPORTS' && allowedTabs.includes('SHIFTS_REPORTS') && (
-                    <ShiftAndReportsWorkspace
-                      outletId={activeOutletId}
-                      bootstrap={bootstrap}
-                      currentUser={activeUser}
-                      onRefreshState={() => refreshBootstrap()}
-                      onToast={pushToast}
-                    />
-                  )}
+                      {activeTab === 'SHIFTS_REPORTS' && allowedTabs.includes('SHIFTS_REPORTS') && (
+                        <ShiftAndReportsWorkspace
+                          outletId={activeOutletId}
+                          bootstrap={bootstrap}
+                          currentUser={activeUser}
+                          onRefreshState={() => refreshBootstrap()}
+                          onToast={pushToast}
+                        />
+                      )}
 
-                  {activeTab === 'SETTINGS' && allowedTabs.includes('SETTINGS') && (
-                    <SystemSettingsWorkspace
-                      outletId={activeOutletId}
-                      bootstrap={bootstrap}
-                      currentUser={activeUser}
-                      hasActiveCartItems={cart.length > 0}
-                      simulationModeEnabled={simulationModeEnabled}
-                      onToggleSimulationMode={handleToggleSimulationMode}
-                      onClearLocaleOverride={() => {
-                        preLoginLocaleDirtyRef.current = false;
-                        setOverrideLocale(undefined);
-                      }}
-                      onRefreshState={() => refreshBootstrap()}
-                      onToast={pushToast}
-                    />
+                      {activeTab === 'SETTINGS' && allowedTabs.includes('SETTINGS') && (
+                        <SystemSettingsWorkspace
+                          outletId={activeOutletId}
+                          bootstrap={bootstrap}
+                          currentUser={activeUser}
+                          hasActiveCartItems={cart.length > 0}
+                          simulationModeEnabled={simulationModeEnabled}
+                          onToggleSimulationMode={handleToggleSimulationMode}
+                          onClearLocaleOverride={() => {
+                            preLoginLocaleDirtyRef.current = false;
+                            setOverrideLocale(undefined);
+                          }}
+                          onRefreshState={() => refreshBootstrap()}
+                          onToast={pushToast}
+                        />
+                      )}
+                    </Suspense>
                   )}
                 </>
               )}
@@ -1340,19 +1380,21 @@ export const App: React.FC = () => {
         }}
       />
 
-      {showHilBenchButton && (
-        <HilSimulatorDrawer
-          open={hilDrawerOpen}
-          onClose={() => setHilDrawerOpen(false)}
-          bootstrap={bootstrap}
-          lastPrintedReceipt={lastPrintedReceipt}
-          onInjectScannedBarcodeToPos={(barcode) => {
-            setRollbackCount((c) => c + 1);
-            handleScanBarcodeIntoCart(barcode, 1);
-          }}
-          onRefreshState={() => refreshBootstrap()}
-          onToast={pushToast}
-        />
+      {showHilBenchButton && hilDrawerOpen && (
+        <Suspense fallback={null}>
+          <HilSimulatorDrawer
+            open={hilDrawerOpen}
+            onClose={() => setHilDrawerOpen(false)}
+            bootstrap={bootstrap}
+            lastPrintedReceipt={lastPrintedReceipt}
+            onInjectScannedBarcodeToPos={(barcode) => {
+              setRollbackCount((c) => c + 1);
+              handleScanBarcodeIntoCart(barcode, 1);
+            }}
+            onRefreshState={() => refreshBootstrap()}
+            onToast={pushToast}
+          />
+        </Suspense>
       )}
 
       {/* Accessible Hairline Toast Notifications with distinct Icons + aria-live */}
