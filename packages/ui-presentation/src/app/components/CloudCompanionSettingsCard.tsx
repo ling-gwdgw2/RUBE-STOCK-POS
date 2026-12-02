@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  ChevronDown,
   Cloud,
   CloudOff,
   Download,
@@ -380,29 +381,29 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
         categoryBreadcrumb={categoryBreadcrumb}
         icon={<Smartphone className="h-4 w-4" aria-hidden="true" />}
         title={pick(
-          'เชื่อมต่อมือถือเจ้าของร้าน & แจ้งเตือน FCM (Owner Companion PWA)',
-          'ເຊື່ອມຕໍ່ມືຖືເຈົ້າຂອງຮ້ານ & ແຈ້ງເຕືອນ FCM (Owner Companion PWA)',
-          'Owner Companion PWA & FCM Push Alerts'
+          'ดูยอดขายผ่านมือถือเจ้าของร้าน',
+          'ເບິ່ງຍອດຂາຍຜ່ານມືຖືເຈົ້າຂອງຮ້ານ',
+          'Owner Mobile Dashboard & Alerts'
         )}
         description={pick(
-          'ปิดเป็นค่าเริ่มต้น (Opt-In) ส่งสรุปยอดขายและแจ้งเตือนออกทางเดียวผ่าน HTTPS เท่านั้น — Cloud อ่านได้อย่างเดียวและไม่สามารถแก้ไข SQLite หน้าร้านได้',
-          'ປິດເປັນຄ່າເລີ່ມຕົ້ນ (Opt-In) ສົ່ງສະຫຼຸບຍອດຂາຍ ແລະ ແຈ້ງເຕືອນອອກທາງດຽວຜ່ານ HTTPS ເທົ່ານັ້ນ — Cloud ອ່ານໄດ້ຢ່າງດຽວ ແລະ ບໍ່ສາມາດແກ້ໄຂ SQLite ໜ້າຮ້ານໄດ້',
-          'Disabled by default (Opt-In). One-way outbound HTTPS only — Cloud is strictly Read-Only and can never mutate local POS SQLite data'
+          'ปิดเป็นค่าเริ่มต้นเพื่อทำงานแบบออฟไลน์ 100% — เมื่อเปิดใช้งาน ระบบจะส่งเฉพาะยอดสรุปและแจ้งเตือนไปยังมือถือเจ้าของร้าน (ไม่สามารถแก้ไขข้อมูลหน้าร้านจากระยะไกลได้)',
+          'ປິດເປັນຄ່າເລີ່ມຕົ້ນເພື່ອເຮັດວຽກແບບອອບໄລນ໌ 100% — ເມື່ອເປີດໃຊ້ງານ ລະບົບຈະສົ່ງສະເພາະຍອດສະຫຼຸບ ແລະ ແຈ້ງເຕືອນໄປມືຖືເຈົ້າຂອງຮ້ານ',
+          'Off by default for 100% offline use. When enabled, sends read-only sales summaries and alerts to the owner mobile app'
         )}
         headerBadge={ownerLockBadge}
         headerAction={
           isLinked && status.config.enabled ? (
-            <span className="inline-flex items-center gap-1.5 rounded-[48px] border border-primary bg-primary-soft px-3 py-1 text-xs font-medium text-primary-dark">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-primary bg-primary-soft px-3 py-1 text-xs font-medium text-primary-dark">
               <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
               <span>
-                {pick('เชื่อมต่อแล้ว · ส่งออกทางเดียว', 'ເຊື່ອມຕໍ່ແລ້ວ · ສົ່ງອອກທາງດຽວ', 'Linked · Outbound Only')}
+                {pick('เชื่อมต่อแล้ว', 'ເຊື່ອມຕໍ່ແລ້ວ', 'Connected')}
               </span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-[48px] border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink-muted">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink-muted">
               <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
               <span>
-                {pick('ออฟไลน์ 100% (Air-Gapped)', 'ອອບໄລນ໌ 100% (Air-Gapped)', 'Air-Gapped Offline (0 Traffic)')}
+                {pick('ออฟไลน์ 100%', 'ອອບໄລນ໌ 100%', '100% Offline')}
               </span>
             </span>
           )
@@ -414,10 +415,10 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
                 type="button"
                 disabled={busy}
                 onClick={() => setRevokeDialogOpen(true)}
-                className={`inline-flex h-[40px] items-center gap-1.5 rounded-[48px] border border-danger/40 bg-canvas px-4 font-google-display text-xs font-medium text-danger hover:bg-danger-soft/50 disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
+                className={`inline-flex h-[40px] items-center gap-1.5 rounded-full border border-danger/40 bg-canvas px-4 font-google-display text-xs font-medium text-danger hover:bg-danger-soft/50 disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
               >
                 <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{pick('ยกเลิกการเชื่อมต่อ (Revoke)', 'ຍົກເລີກການເຊື່ອມຕໍ່ (Revoke)', 'Disconnect & Revoke')}</span>
+                <span>{pick('ยกเลิกการเชื่อมต่อ', 'ຍົກເລີກການເຊື່ອມຕໍ່', 'Disconnect')}</span>
               </button>
             )}
             {isLinked && (
@@ -425,10 +426,10 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
                 type="button"
                 disabled={busy || !status.config.enabled}
                 onClick={() => void handleFlushNow()}
-                className={`inline-flex h-[40px] items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
+                className={`inline-flex h-[40px] items-center gap-1.5 rounded-full border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>{pick('ซิงก์คิวเดี๋ยวนี้', 'ຊິງຄ໌ຄິວດຽວນີ້', 'Flush Outbox')}</span>
+                <span>{pick('ซิงก์ยอดเดี๋ยวนี้', 'ຊິງຄ໌ຍອດດຽວນີ້', 'Sync Now')}</span>
               </button>
             )}
             {isOwner && isLinked && (
@@ -436,7 +437,7 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
                 type="button"
                 disabled={busy || !status.config.enabled}
                 onClick={() => void handleSendTestAlert()}
-                className={`inline-flex h-[40px] items-center gap-1.5 rounded-[48px] border border-primary bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:bg-primary-soft/40 disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
+                className={`inline-flex h-[40px] items-center gap-1.5 rounded-full border border-primary bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:bg-primary-soft/40 disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{pick('ส่งแจ้งเตือนทดสอบ', 'ສົ່ງແຈ້ງເຕືອນທົດສອບ', 'Send Test Alert')}</span>
@@ -447,9 +448,9 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSaveConfig()}
-                className={`h-[40px] rounded-[48px] bg-primary px-5 font-google-display text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50 ${UI_INTERACTION.focusButtonPrimary}`}
+                className={`h-[40px] rounded-full bg-primary px-5 font-google-display text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50 ${UI_INTERACTION.focusButtonPrimary}`}
               >
-                {pick('บันทึกการตั้งค่า Cloud', 'ບັນທຶກການຕັ້ງຄ່າ Cloud', 'Save Cloud Settings')}
+                {pick('บันทึกการตั้งค่า', 'ບັນທຶກການຕັ້ງຄ່າ', 'Save Settings')}
               </button>
             )}
           </>
@@ -458,14 +459,14 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
         <SettingsRow
           labelId={`${uid}-cloud-optin-label`}
           label={pick(
-            'เปิดใช้งานการซิงก์และแจ้งเตือนมือถือเจ้าของร้าน (Opt-In)',
-            'ເປີດໃຊ້ງານການຊິງຄ໌ ແລະ ແຈ້ງເຕືອນມືຖືເຈົ້າຂອງຮ້ານ (Opt-In)',
-            'Enable Owner Mobile Sync & FCM Push (Opt-In)'
+            'เปิดส่งยอดขายและแจ้งเตือนไปยังมือถือเจ้าของร้าน',
+            'ເປີດສົ່ງຍອດຂາຍ ແລະ ແຈ້ງເຕືອນໄປມືຖືເຈົ້າຂອງຮ້ານ',
+            'Enable Owner Mobile Sync & Alerts'
           )}
           description={pick(
-            'หากปิดไว้ เครื่อง POS จะไม่ยิงข้อมูลออกอินเทอร์เน็ตเลยแม้แต่แพ็กเก็ตเดียว (DPAPI Token ปลอดภัย)',
-            'ຫາກປິດໄວ້ ເຄື່ອງ POS ຈະບໍ່ສົ່ງຂໍ້ມູນອອກອິນເຕີເນັດເລີຍແມ້ແຕ່ແພັກເກັດດຽວ (DPAPI Token ປອດໄພ)',
-            'When off, POS emits zero outbound internet packets. Paired tokens are sealed with DPAPI-AES256-GCM.'
+            'หากปิดไว้ เครื่องจะไม่ส่งข้อมูลใดๆ ออกอินเทอร์เน็ตเลย',
+            'ຫາກປິດໄວ້ ເຄື່ອງຈະບໍ່ສົ່ງຂໍ້ມູນໃດໆ ອອກອິນເຕີເນັດເລີຍ',
+            'When off, this register sends zero data to the internet'
           )}
           control={
             <GoogleSwitch
@@ -481,14 +482,14 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
         />
 
         <SettingsRow
-          label={pick('สถานะการจับคู่เครื่อง POS', 'ສະຖານະການຈັບຄູ່ເຄື່ອງ POS', 'POS Terminal Pairing Status')}
+          label={pick('การจับคู่กับมือถือเจ้าของร้าน', 'ການຈັບຄູ່ກັບມືຖືເຈົ້າຂອງຮ້ານ', 'Mobile Pairing Status')}
           description={
             isLinked
-              ? `${pick('บัญชีเจ้าของร้าน:', 'ບັນຊີເຈົ້າຂອງຮ້ານ:', 'Owner account:')} ${status.config.linkedOwnerLabel || status.config.linkedStoreId} · ${status.config.linkedTerminalId}${status.config.linkedAtIso ? ` · ${dateTime(status.config.linkedAtIso)}` : ''}`
+              ? `${pick('บัญชีที่เชื่อมอยู่:', 'ບັນຊີທີ່ເຊື່ອມຢູ່:', 'Linked account:')} ${status.config.linkedOwnerLabel || status.config.linkedStoreId} · ${status.config.linkedTerminalId}${status.config.linkedAtIso ? ` · ${dateTime(status.config.linkedAtIso)}` : ''}`
               : pick(
-                  'ยังไม่ได้จับคู่กับบัญชีเจ้าของร้าน — กดสร้าง QR 6 หลักเพื่อสแกนจากหน้า /owner บนมือถือ',
-                  'ຍັງບໍ່ໄດ້ຈັບຄູ່ກັບບັນຊີເຈົ້າຂອງຮ້ານ — ກົດສ້າງ QR 6 ຫຼັກເພື່ອສະແກນຈາກໜ້າ /owner ເທິງມືຖື',
-                  'Not paired yet — generate a 6-digit QR code and scan it from the Owner Companion PWA (/owner)'
+                  'ยังไม่ได้เชื่อมต่อ — กดสร้าง QR 6 หลักเพื่อสแกนเชื่อมจากมือถือเจ้าของร้าน',
+                  'ຍັງບໍ່ໄດ້ເຊື່ອມຕໍ່ — ກົດສ້າງ QR 6 ຫຼັກເພື່ອສະແກນເຊື່ອມຈາກມືຖືເຈົ້າຂອງຮ້ານ',
+                  'Not linked yet — generate a 6-digit QR code to scan from your phone'
                 )
           }
           control={
@@ -496,13 +497,13 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
               type="button"
               disabled={!isOwner || busy}
               onClick={() => void handleStartPairing()}
-              className={`inline-flex h-[40px] items-center gap-2 rounded-[48px] border border-primary bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:bg-primary-soft/50 disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
+              className={`inline-flex h-[40px] items-center gap-2 rounded-full border border-primary bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:bg-primary-soft/50 disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
             >
               <QrCode className="h-4 w-4" aria-hidden="true" />
               <span>
                 {isLinked
-                  ? pick('จับคู่ใหม่ (QR 6 หลัก)', 'ຈັບຄູ່ໃໝ່ (QR 6 ຫຼັກ)', 'Re-Pair (6-Digit QR)')
-                  : pick('สร้าง QR จับคู่มือถือ (อายุ 5 นาที)', 'ສ້າງ QR ຈັບຄູ່ມືຖື (ອາຍຸ 5 ນາທີ)', 'Generate QR Pairing (5 min)')}
+                  ? pick('จับคู่มือถือใหม่', 'ຈັບຄູ່ມືຖືໃໝ່', 'Re-Pair Mobile')
+                  : pick('สร้าง QR เชื่อมต่อมือถือ', 'ສ້າງ QR ເຊື່ອມຕໍ່ມືຖື', 'Pair Owner Phone')}
               </span>
             </button>
           }
@@ -558,149 +559,25 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
           </div>
         )}
 
-        <SettingsRow
-          labelFor={`${uid}-cloud-api-url`}
-          label={pick('Cloud API Endpoint (HTTPS)', 'Cloud API Endpoint (HTTPS)', 'Cloud API Endpoint (HTTPS)')}
-          description={pick(
-            'ระบุ URL ของ Firebase Functions หรือใช้ Local Emulator เพื่อทดสอบในเครื่อง',
-            'ລະບຸ URL ຂອງ Firebase Functions ຫຼື ໃຊ້ Local Emulator ເພື່ອທົດສອບໃນເຄື່ອງ',
-            'Firebase Functions base URL (HTTPS required in production; loopback HTTP supported for Local Emulator)'
-          )}
-          vertical
-          control={
-            <div className="space-y-2">
-              <input
-                id={`${uid}-cloud-api-url`}
-                name="cloudApiBaseUrl"
-                type="url"
-                disabled={!isOwner}
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={apiBaseUrl}
-                onChange={(e) => setApiBaseUrl(e.target.value)}
-                placeholder="https://rubepos.com/api/cloud"
-                className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
-              />
-              {isOwner && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setApiBaseUrl('https://rubepos.com/api/cloud');
-                      setWebPortalBaseUrl('https://rubepos.com');
-                    }}
-                    className={`h-8 rounded-[48px] border border-hairline bg-surface-1 px-3 text-[11px] font-medium text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
-                  >
-                    {pick('ใช้ค่า Production (rubepos.com)', 'ໃຊ້ຄ່າ Production (rubepos.com)', 'Production Preset')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setApiBaseUrl('http://127.0.0.1:5001/rube-stock-pos/asia-southeast1');
-                      setWebPortalBaseUrl('http://127.0.0.1:5000');
-                    }}
-                    className={`h-8 rounded-[48px] border border-hairline bg-surface-1 px-3 text-[11px] font-medium text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
-                  >
-                    {pick('ใช้ Firebase Local Emulator', 'ໃຊ້ Firebase Local Emulator', 'Firebase Local Emulator Preset')}
-                  </button>
-                </div>
-              )}
-            </div>
-          }
-        />
-
-        <SettingsRow
-          labelFor={`${uid}-cloud-portal-url`}
-          label={pick('Web Portal URL สำหรับสร้างลิงก์ QR', 'Web Portal URL ສຳລັບສ້າງລິ້ງ QR', 'Web Portal Base URL (for QR Link)')}
-          control={
-            <input
-              id={`${uid}-cloud-portal-url`}
-              name="cloudWebPortalBaseUrl"
-              type="url"
-              disabled={!isOwner}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={webPortalBaseUrl}
-              onChange={(e) => setWebPortalBaseUrl(e.target.value)}
-              placeholder="https://rubepos.com"
-              className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
-            />
-          }
-        />
-
-        <SettingsRow
-          labelFor={`${uid}-sync-interval`}
-          label={pick('ความถี่ซิงก์คิว Outbox อัตโนมัติ', 'ຄວາມຖີ່ຊິງຄ໌ຄິວ Outbox ອັດຕະໂນມັດ', 'Outbox Sync Polling Interval')}
-          control={
-            <select
-              id={`${uid}-sync-interval`}
-              name="syncIntervalSeconds"
-              disabled={!isOwner}
-              value={syncIntervalSeconds}
-              onChange={(e) => setSyncIntervalSeconds(Number(e.target.value) || 30)}
-              className={`h-10 w-full sm:w-[200px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
-            >
-              <option value={15}>{pick('ทุก 15 วินาที', 'ທຸກ 15 ວິນາທີ', 'Every 15 seconds')}</option>
-              <option value={30}>{pick('ทุก 30 วินาที (แนะนำ)', 'ທຸກ 30 ວິນາທີ (ແນະນຳ)', 'Every 30 seconds (Recommended)')}</option>
-              <option value={60}>{pick('ทุก 1 นาที', 'ທຸກ 1 ນາທີ', 'Every 1 minute')}</option>
-              <option value={120}>{pick('ทุก 2 นาที', 'ທຸກ 2 ນາທີ', 'Every 2 minutes')}</option>
-              <option value={300}>{pick('ทุก 5 นาที', 'ທຸກ 5 ນາທີ', 'Every 5 minutes')}</option>
-            </select>
-          }
-        />
-
-        <SettingsRow
-          label={pick('คิวรอส่งใน SQLite Outbox', 'ຄິວລໍຖ້າສົ່ງໃນ SQLite Outbox', 'SQLite Durable Outbox Queue')}
-          description={
-            status.config.lastSyncError
-              ? `${pick('ข้อผิดพลาดล่าสุด:', 'ຂໍ້ຜິດພາດຫຼ້າສຸດ:', 'Last error:')} ${status.config.lastSyncError}`
-              : status.config.lastDeliveredAtIso
-                ? `${pick('ส่งสำเร็จล่าสุด:', 'ສົ່ງສຳເລັດຫຼ້າສຸດ:', 'Last delivered:')} ${dateTime(status.config.lastDeliveredAtIso)}`
-                : pick(
-                    'ทนอินเทอร์เน็ตหลุด 100% — ระบบจะพักคิวใน SQLite และส่งซ้ำอัตโนมัติพร้อม Idempotency Key',
-                    'ທົນອິນເຕີເນັດຫຼຸດ 100% — ລະບົບຈະພັກຄິວໃນ SQLite ແລະ ສົ່ງຊ້ຳອັດຕະໂນມັດພ້ອມ Idempotency Key',
-                    '100% offline resilient — events stay queued in SQLite and retry automatically with idempotency keys'
-                  )
-          }
-          control={
-            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums-google">
-              <span className="rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-1 text-ink">
-                {pick('รอส่ง', 'ລໍຖ້າສົ່ງ', 'Pending')}: <strong>{status.pendingOutboxCount}</strong>
-              </span>
-              <span className="rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-1 text-primary-dark">
-                {pick('ส่งแล้ว', 'ສົ່ງແລ້ວ', 'Delivered')}: <strong>{status.deliveredOutboxCount}</strong>
-              </span>
-              {status.pausedByUpsLowBattery && (
-                <span className="inline-flex items-center gap-1 rounded-[48px] border border-danger/40 bg-danger-soft px-2.5 py-1 text-danger font-medium">
-                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{pick('พักส่ง (UPS แบตต่ำ)', 'ພັກສົ່ງ (UPS ແບັດຕ່ຳ)', 'Paused (UPS Low Battery)')}</span>
-                </span>
-              )}
-            </div>
-          }
-        />
-
-        {/* FCM Alert Type Toggles */}
-        <div className="px-5 pt-4 pb-1 flex items-center gap-2 text-xs font-medium text-ink-muted">
+        {/* Alert Type Toggles (Plain Language) */}
+        <div className="px-5 pt-4 pb-1 flex items-center gap-2 text-xs font-semibold text-ink-muted">
           <Bell className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           <span>
             {pick(
-              'เลือกเหตุการณ์ที่ต้องการส่งแจ้งเตือนไปมือถือเจ้าของร้าน (FCM Web Push)',
-              'ເລືອກເຫດການທີ່ຕ້ອງການສົ່ງແຈ້ງເຕືອນໄປມືຖືເຈົ້າຂອງຮ້ານ (FCM Web Push)',
-              'Select Events to Push to Owner Mobile (FCM Web Push)'
+              'เลือกเรื่องที่ต้องการให้แจ้งเตือนไปยังมือถือเจ้าของร้าน',
+              'ເລືອກເຫດການທີ່ຕ້ອງການໃຫ້ແຈ້ງເຕືອນໄປມືຖືເຈົ້າຂອງຮ້ານ',
+              'Choose alerts to send to the owner phone'
             )}
           </span>
         </div>
 
         <SettingsRow
           labelId={`${uid}-alert-void`}
-          label={pick('แจ้งเตือนเมื่อมีการยกเลิกบิล (Void Order)', 'ແຈ້ງເຕືອນເມື່ອມີການຍົກເລີກບິນ (Void Order)', 'Voided Order Alert')}
+          label={pick('แจ้งเตือนเมื่อมีการยกเลิกบิล', 'ແຈ້ງເຕືອນເມື່ອມີການຍົກເລີກບິນ', 'Voided bill alert')}
           description={pick(
-            'ส่งเลขที่ใบเสร็จ ยอดเงิน เหตุผล และชื่อผู้อนุมัติทันทีที่ยกเลิกบิล',
-            'ສົ່ງເລກທີໃບບິນ, ຍອດເງິນ, ເຫດຜົນ ແລະ ຊື່ຜູ້ອະນຸມັດທັນທີທີ່ຍົກເລີກບິນ',
-            'Notifies receipt number, amount, reason, and approver immediately on void'
+            'แจ้งเลขที่ใบเสร็จ ยอดเงิน เหตุผล และชื่อผู้อนุมัติทันที',
+            'ແຈ້ງເລກທີໃບບິນ, ຍອດເງິນ, ເຫດຜົນ ແລະ ຊື່ຜູ້ອະນຸມັດທັນທີ',
+            'Notifies receipt number, amount, reason, and approver immediately'
           )}
           control={
             <GoogleSwitch
@@ -714,11 +591,11 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
 
         <SettingsRow
           labelId={`${uid}-alert-shift`}
-          label={pick('แจ้งเตือนสรุปยอดปิดกะ (Z-Report)', 'ແຈ້ງເຕືອນສະຫຼຸບຍອດປິດກະ (Z-Report)', 'Shift Closed Z-Report Alert')}
+          label={pick('แจ้งเตือนสรุปยอดตอนปิดกะ', 'ແຈ້ງເຕືອນສະຫຼຸບຍອດຕອນປິດກະ', 'Shift close summary')}
           description={pick(
-            'ส่งยอดขายสุทธิ เงินสด/QR/บัตร และส่วนต่างเงินทอน Blind Drop เมื่อปิดกะ',
-            'ສົ່ງຍອດຂາຍສຸດທິ, ເງິນສົດ/QR/ບັດ ແລະ ສ່ວນຕ່າງເງິນສົດ Blind Drop ເມື່ອປິດກະ',
-            'Sends net sales, payment breakdown, and Blind Drop cash variance on shift close'
+            'ส่งยอดขายสุทธิ เงินสด/โอน/บัตร และยอดเงินเกิน-ขาดเมื่อปิดกะ',
+            'ສົ່ງຍອດຂາຍສຸດທິ, ເງິນສົດ/ໂອນ/ບັດ ແລະ ຍອດເງິນເກີນ-ຂາດເມື່ອປິດກະ',
+            'Sends net sales, payment breakdown, and drawer variance on shift close'
           )}
           control={
             <GoogleSwitch
@@ -732,11 +609,11 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
 
         <SettingsRow
           labelId={`${uid}-alert-lowstock`}
-          label={pick('แจ้งเตือนสต็อกสินค้า / วัตถุดิบต่ำกว่าเกณฑ์', 'ແຈ້ງເຕືອນສະຕັອກສິນຄ້າ / ວັດຖຸດິບຕ່ຳກວ່າເກນ', 'Low Stock Threshold Alert')}
+          label={pick('แจ้งเตือนเมื่อสินค้าหรือวัตถุดิบใกล้หมด', 'ແຈ້ງເຕືອນເມື່ອສິນຄ້າ ຫຼື ວັດຖຸດິບໃກ້ໝົດ', 'Low stock alert')}
           description={pick(
-            'แจ้งเตือนเมื่อยอดคงเหลือลดต่ำกว่าจุดสั่งซื้อ (ไม่ส่งซ้ำถี่ภายใน 6 ชั่วโมง)',
-            'ແຈ້ງເຕືອນເມື່ອຍອດຄົງເຫຼືອຫຼຸດຕ່ຳກວ່າຈຸດສັ່ງຊື້ (ບໍ່ສົ່ງຊ້ຳຖີ່ພາຍໃນ 6 ຊົ່ວໂມງ)',
-            'Alerts when inventory drops below threshold (throttled per variant every 6 hours)'
+            'แจ้งเตือนเมื่อยอดคงเหลือลดต่ำกว่าที่ตั้งไว้',
+            'ແຈ້ງເຕືອນເມື່ອຍອດຄົງເຫຼືອຫຼຸດຕ່ຳກວ່າທີ່ຕັ້ງໄວ້',
+            'Alerts when stock drops below your reorder level'
           )}
           control={
             <GoogleSwitch
@@ -750,11 +627,11 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
 
         <SettingsRow
           labelId={`${uid}-alert-ups`}
-          label={pick('แจ้งเตือนไฟดับเข้าแบตเตอรี่สำรอง (UPS)', 'ແຈ້ງເຕືອນໄຟດັບເຂົ້າແບັດເຕີຣີສຳຮອງ (UPS)', 'UPS Power Loss Alert')}
+          label={pick('แจ้งเตือนเมื่อไฟดับและสลับใช้เครื่องสำรองไฟ', 'ແຈ້ງເຕືອນເມື່ອໄຟດັບ ແລະ ໃຊ້ເຄື່ອງສຳຮອງໄຟ', 'Power outage (UPS) alert')}
           description={pick(
-            'แจ้งเตือนทันทีเมื่อไฟหลักดับและเครื่องสำรองไฟ UPS สลับมาใช้แบตเตอรี่',
-            'ແຈ້ງເຕືອນທັນທີເມື່ອໄຟຫຼັກດັບ ແລະ ເຄື່ອງສຳຮອງໄຟ UPS ສະຫຼັບມາໃຊ້ແບັດເຕີຣີ',
-            'Alerts immediately when AC power fails and UPS switches to battery backup'
+            'แจ้งเตือนทันทีเมื่อไฟที่ร้านดับและเครื่องใช้แบตเตอรี่สำรอง',
+            'ແຈ້ງເຕືອນທັນທີເມື່ອໄຟທີ່ຮ້ານດັບ ແລະ ເຄື່ອງໃຊ້ແບັດເຕີຣີສຳຮອງ',
+            'Alerts immediately when store power fails and UPS battery takes over'
           )}
           control={
             <GoogleSwitch
@@ -765,6 +642,124 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
             />
           }
         />
+
+        {/* Advanced Server & Queue Details tucked cleanly for IT */}
+        <div className="px-5 py-3">
+          <details className="rube-disclosure">
+            <summary className="flex items-center justify-between gap-2 py-1 text-xs font-medium text-ink-muted hover:text-ink">
+              <span>{pick('ตั้งค่าเซิร์ฟเวอร์และคิวส่งข้อมูล (สำหรับช่าง)', 'ຕັ້ງຄ່າເຊີບເວີ ແລະ ຄິວສົ່ງຂໍ້ມູນ (ສຳລັບຊ່າງ)', 'Advanced server & sync queue (for IT)')}</span>
+              <ChevronDown className="rube-disclosure-chevron h-4 w-4 shrink-0" aria-hidden="true" />
+            </summary>
+            <div className="mt-3 space-y-4 rounded-xl bg-surface-1/75 p-4 border border-hairline/70">
+              <div className="space-y-1.5">
+                <label htmlFor={`${uid}-cloud-api-url`} className="block text-xs font-medium text-ink">
+                  Cloud API Endpoint (HTTPS)
+                </label>
+                <input
+                  id={`${uid}-cloud-api-url`}
+                  name="cloudApiBaseUrl"
+                  type="url"
+                  disabled={!isOwner}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={apiBaseUrl}
+                  onChange={(e) => setApiBaseUrl(e.target.value)}
+                  placeholder="https://rubepos.com/api/cloud"
+                  className={`h-10 w-full rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                />
+                {isOwner && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApiBaseUrl('https://rubepos.com/api/cloud');
+                        setWebPortalBaseUrl('https://rubepos.com');
+                      }}
+                      className={`h-8 rounded-full border border-hairline bg-canvas px-3 text-[11px] font-medium text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                    >
+                      {pick('ใช้เซิร์ฟเวอร์หลัก (rubepos.com)', 'ໃຊ້ເຊີບເວີຫຼັກ (rubepos.com)', 'Production Preset')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApiBaseUrl('http://127.0.0.1:5001/rube-stock-pos/asia-southeast1');
+                        setWebPortalBaseUrl('http://127.0.0.1:5000');
+                      }}
+                      className={`h-8 rounded-full border border-hairline bg-canvas px-3 text-[11px] font-medium text-ink-soft hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                    >
+                      {pick('ใช้เซิร์ฟเวอร์ทดสอบในเครื่อง', 'ໃຊ້ເຊີບເວີທົດສອບໃນເຄື່ອງ', 'Local Emulator Preset')}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label htmlFor={`${uid}-cloud-portal-url`} className="block text-xs font-medium text-ink">
+                    Web Portal URL
+                  </label>
+                  <input
+                    id={`${uid}-cloud-portal-url`}
+                    name="cloudWebPortalBaseUrl"
+                    type="url"
+                    disabled={!isOwner}
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={webPortalBaseUrl}
+                    onChange={(e) => setWebPortalBaseUrl(e.target.value)}
+                    placeholder="https://rubepos.com"
+                    className={`h-10 w-full rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor={`${uid}-sync-interval`} className="block text-xs font-medium text-ink">
+                    {pick('รอบเวลาซิงก์อัตโนมัติ', 'ຮອບເວລາຊິງຄ໌ອັດຕະໂນມັດ', 'Auto-sync interval')}
+                  </label>
+                  <select
+                    id={`${uid}-sync-interval`}
+                    name="syncIntervalSeconds"
+                    disabled={!isOwner}
+                    value={syncIntervalSeconds}
+                    onChange={(e) => setSyncIntervalSeconds(Number(e.target.value) || 30)}
+                    className={`h-10 w-full rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
+                  >
+                    <option value={15}>{pick('ทุก 15 วินาที', 'ທຸກ 15 ວິນາທີ', 'Every 15 seconds')}</option>
+                    <option value={30}>{pick('ทุก 30 วินาที (แนะนำ)', 'ທຸກ 30 ວິນາທີ (ແນະນຳ)', 'Every 30 seconds (Recommended)')}</option>
+                    <option value={60}>{pick('ทุก 1 นาที', 'ທຸກ 1 ນາທີ', 'Every 1 minute')}</option>
+                    <option value={120}>{pick('ทุก 2 นาที', 'ທຸກ 2 ນາທີ', 'Every 2 minutes')}</option>
+                    <option value={300}>{pick('ทุก 5 นาที', 'ທຸກ 5 ນາທີ', 'Every 5 minutes')}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-ink-muted tabular-nums-google">
+                <span>
+                  {status.config.lastSyncError
+                    ? `${pick('ข้อผิดพลาดล่าสุด:', 'ຂໍ້ຜິດພາດຫຼ້າສຸດ:', 'Last error:')} ${status.config.lastSyncError}`
+                    : status.config.lastDeliveredAtIso
+                      ? `${pick('ซิงก์ล่าสุด:', 'ຊິງຄ໌ຫຼ້າສຸດ:', 'Last synced:')} ${dateTime(status.config.lastDeliveredAtIso)}`
+                      : pick('เก็บคิวอัตโนมัติเมื่ออินเทอร์เน็ตหลุด', 'ເກັບຄິວອັດຕະໂນມັດເມື່ອອິນເຕີເນັດຫຼຸດ', 'Automatically queues updates while offline')}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full border border-hairline bg-canvas px-2.5 py-0.5 text-ink">
+                    {pick('รอส่ง', 'ລໍຖ້າສົ່ງ', 'Pending')}: <strong>{status.pendingOutboxCount}</strong>
+                  </span>
+                  <span className="rounded-full border border-hairline bg-canvas px-2.5 py-0.5 text-primary-dark">
+                    {pick('ส่งแล้ว', 'ສົ່ງແລ້ວ', 'Delivered')}: <strong>{status.deliveredOutboxCount}</strong>
+                  </span>
+                  {status.pausedByUpsLowBattery && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-danger/40 bg-danger-soft px-2.5 py-0.5 text-danger font-medium">
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{pick('พักส่ง (แบตสำรองต่ำ)', 'ພັກສົ່ງ (ແບັດສຳຮອງຕ່ຳ)', 'Paused (Low Battery)')}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
       </SettingsCard>
 
       {/* Native <dialog> Disconnect / Revoke Confirmation Modal (Modern Web Guidance) */}
@@ -1009,20 +1004,20 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
         categoryBreadcrumb={categoryBreadcrumb}
         icon={<Download className="h-4 w-4" aria-hidden="true" />}
         title={pick(
-          'การอัปเดตโปรแกรมอัตโนมัติ (Auto-Update · Ed25519 Verified)',
-          'ການອັບເດດໂປຣແກຣມອັດຕະໂນມັດ (Auto-Update · Ed25519 Verified)',
-          'Signed Auto-Update (Ed25519 + SHA-256 Verified)'
+          'อัปเดตโปรแกรมเป็นเวอร์ชันล่าสุด',
+          'ອັບເດດໂປຣແກຣມເປັນເວີຊັນຫຼ້າສຸດ',
+          'Software Updates'
         )}
         description={pick(
-          'ตรวจสอบลายเซ็น Ed25519 ออฟไลน์ + SHA-256 ของตัวติดตั้ง และสำรองฐานข้อมูล SQLite อัตโนมัติก่อนอัปเดตทุกครั้ง (ต้องยืนยัน Owner PIN)',
-          'ກວດສອບລາຍເຊັນ Ed25519 ອອບໄລນ໌ + SHA-256 ຂອງຕົວຕິດຕັ້ງ ແລະ ສຳຮອງຖານຂໍ້ມູນ SQLite ອັດຕະໂນມັດກ່ອນອັບເດດທຸກຄັ້ງ (ຕ້ອງຢືນຢັນ Owner PIN)',
-          'Verifies offline Ed25519 signature + byte-exact SHA-256 and creates an encrypted SQLite snapshot before upgrading (Owner PIN required)'
+          'ตรวจสอบความปลอดภัยของไฟล์และสำรองข้อมูลร้านให้อัตโนมัติก่อนอัปเดตทุกครั้ง (ต้องใช้รหัส PIN เจ้าของร้าน)',
+          'ກວດສອບຄວາມປອດໄພຂອງໄຟລ໌ ແລະ ສຳຮອງຂໍ້ມູນຮ້ານໃຫ້ອັດຕະໂນມັດກ່ອນອັບເດດທຸກຄັ້ງ (ຕ້ອງໃຊ້ລະຫັດ PIN ເຈົ້າຂອງຮ້ານ)',
+          'Automatically verifies package authenticity and backs up your store data before upgrading (Owner PIN required)'
         )}
         headerBadge={ownerLockBadge}
         headerAction={
-          <span className="inline-flex items-center gap-1.5 rounded-[48px] border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink tabular-nums-google">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink tabular-nums-google">
             <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>v{status.currentAppVersion} · Ed25519</span>
+            <span>v{status.currentAppVersion}</span>
           </span>
         }
         footer={
@@ -1032,19 +1027,19 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSaveAutoUpdateConfig()}
-                className={`h-[40px] rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
+                className={`h-[40px] rounded-full border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
               >
-                {pick('บันทึก URL อัปเดต', 'ບັນທຶກ URL ອັບເດດ', 'Save Feed Settings')}
+                {pick('บันทึกการตั้งค่า', 'ບັນທຶກການຕັ້ງຄ່າ', 'Save Settings')}
               </button>
             )}
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleCheckForUpdate()}
-              className={`inline-flex h-[40px] items-center gap-1.5 rounded-[48px] bg-primary px-5 font-google-display text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50 ${UI_INTERACTION.focusButtonPrimary}`}
+              className={`inline-flex h-[40px] items-center gap-1.5 rounded-full bg-primary px-5 font-google-display text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50 ${UI_INTERACTION.focusButtonPrimary}`}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>{pick('ตรวจสอบอัปเดต', 'ກວດສອບອັບເດດ', 'Check for Updates')}</span>
+              <span>{pick('ตรวจสอบเวอร์ชันใหม่', 'ກວດສອບເວີຊັນໃໝ່', 'Check for Updates')}</span>
             </button>
           </>
         }
@@ -1052,17 +1047,17 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
         <SettingsRow
           labelId={`${uid}-autoupdate-toggle`}
           label={pick(
-            'เปิดตรวจสอบเวอร์ชันใหม่อัตโนมัติ (Opt-In)',
-            'ເປີດກວດສອບເວີຊັນໃໝ່ອັດຕະໂນມັດ (Opt-In)',
-            'Enable Opt-In Automatic Update Checks'
+            'แจ้งเตือนอัตโนมัติเมื่อมีเวอร์ชันใหม่',
+            'ແຈ້ງເຕືອນອັດຕະໂນມັດເມື່ອມີເວີຊັນໃໝ່',
+            'Automatically check for new versions'
           )}
           description={
             status.config.lastCheckedUpdateAtIso
               ? `${pick('ตรวจสอบล่าสุด:', 'ກວດສອບຫຼ້າສຸດ:', 'Last checked:')} ${dateTime(status.config.lastCheckedUpdateAtIso)}`
               : pick(
-                  'ปิดเป็นค่าเริ่มต้นเพื่อคงความปลอดภัยโหมดออฟไลน์ 100%',
-                  'ປິດເປັນຄ່າເລີ່ມຕົ້ນເພື່ອຄົງຄວາມປອດໄພໂໝດອອບໄລນ໌ 100%',
-                  'Disabled by default to preserve 100% air-gapped operation'
+                  'ปิดเป็นค่าเริ่มต้นเพื่อให้ร้านทำงานแบบออฟไลน์ 100%',
+                  'ປິດເປັນຄ່າເລີ່ມຕົ້ນເພື່ອໃຫ້ຮ້ານເຮັດວຽກແບບອອບໄລນ໌ 100%',
+                  'Off by default to keep your store 100% offline'
                 )
           }
           control={
@@ -1078,31 +1073,32 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
           }
         />
 
-        <SettingsRow
-          labelFor={`${uid}-release-feed-url`}
-          label={pick('Release Feed URL (latest.json)', 'Release Feed URL (latest.json)', 'Signed Release Feed URL (latest.json)')}
-          description={pick(
-            'อนุญาตเฉพาะ HTTPS จากโดเมนที่เชื่อถือได้ (Host Allowlist) และปฏิเสธการ Redirect ข้ามโดเมน',
-            'ອະນຸຍາດສະເພາະ HTTPS ຈາກໂດເມນທີ່ເຊື່ອຖືໄດ້ (Host Allowlist) ແລະ ປະຕິເສດການ Redirect ຂ້າມໂດເມນ',
-            'HTTPS host allowlist enforced with redirect blocking and anti-downgrade verification'
-          )}
-          vertical
-          control={
-            <input
-              id={`${uid}-release-feed-url`}
-              name="releaseFeedUrl"
-              type="url"
-              disabled={!isOwner}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={releaseFeedUrl}
-              onChange={(e) => setReleaseFeedUrl(e.target.value)}
-              placeholder="https://rubepos.com/releases/latest.json"
-              className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
-            />
-          }
-        />
+        <div className="px-5 py-3">
+          <details className="rube-disclosure">
+            <summary className="flex items-center justify-between gap-2 py-1 text-xs font-medium text-ink-muted hover:text-ink">
+              <span>{pick('ตั้งค่าลิงก์เซิร์ฟเวอร์อัปเดต (สำหรับช่าง)', 'ຕັ້ງຄ່າລິ້ງເຊີບເວີອັບເດດ (ສຳລັບຊ່າງ)', 'Update server address (for IT)')}</span>
+              <ChevronDown className="rube-disclosure-chevron h-4 w-4 shrink-0" aria-hidden="true" />
+            </summary>
+            <div className="mt-3 space-y-1.5 rounded-xl bg-surface-1/75 p-4 border border-hairline/70">
+              <label htmlFor={`${uid}-release-feed-url`} className="block text-xs font-medium text-ink">
+                Release Feed URL (latest.json)
+              </label>
+              <input
+                id={`${uid}-release-feed-url`}
+                name="releaseFeedUrl"
+                type="url"
+                disabled={!isOwner}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={releaseFeedUrl}
+                onChange={(e) => setReleaseFeedUrl(e.target.value)}
+                placeholder="https://rubepos.com/releases/latest.json"
+                className={`h-10 w-full rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+          </details>
+        </div>
 
         {checkResult && (
           <div className="p-5 bg-surface-1/60">
@@ -1238,9 +1234,9 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
               </h1>
               <p className="text-xs text-ink-muted leading-relaxed">
                 {pick(
-                  'ระบบจะสำรองฐานข้อมูล SQLite เข้ารหัสลง usb-backups/ ตรวจสอบ SHA-256 ของไฟล์ Setup.exe แล้วเริ่มติดตั้งอัตโนมัติ',
-                  'ລະບົບຈະສຳຮອງຖານຂໍ້ມູນ SQLite ເຂົ້າລະຫັດລົງ usb-backups/, ກວດສອບ SHA-256 ຂອງໄຟລ໌ Setup.exe ແລ້ວເລີ່ມຕິດຕັ້ງອັດຕະໂນມັດ',
-                  'Creates an encrypted SQLite snapshot in usb-backups/, verifies Setup.exe SHA-256 byte-for-byte, and launches the silent updater.'
+                  'ระบบจะสำรองข้อมูลร้านไว้ให้อัตโนมัติก่อนเริ่มติดตั้งเวอร์ชันใหม่ ข้อมูลสินค้าและยอดขายทั้งหมดจะยังอยู่ครบ',
+                  'ລະບົບຈະສຳຮອງຂໍ້ມູນຮ້ານໄວ້ໃຫ້ອັດຕະໂນມັດກ່ອນເລີ່ມຕິດຕັ້ງເວີຊັນໃໝ່ ຂໍ້ມູນສິນຄ້າ ແລະ ຍອດຂາຍທັງໝົດຈະຍັງຢູ່ຄົບ',
+                  'Your store data will be backed up automatically before installing the update.'
                 )}
               </p>
             </div>

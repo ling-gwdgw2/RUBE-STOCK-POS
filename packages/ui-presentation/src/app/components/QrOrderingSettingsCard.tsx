@@ -515,41 +515,41 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
   };
 
   return (
-    <section className="rounded-[8px] border border-hairline bg-canvas p-6 space-y-5">
+    <section className="rube-card-elevated rounded-xl p-6 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <h3 className="font-google-display text-[17px] font-medium text-ink flex items-center gap-2.5">
+          <h3 className="font-google-display text-[17px] font-semibold text-ink flex items-center gap-2.5">
             <Wifi className="h-5 w-5 text-primary" />
             <span>
               {pick(
-                'ระบบสแกนสั่งอาหารผ่าน Wi-Fi วง LAN (Local QR Table Ordering & Captive Portal)',
-                'ລະບົບສະແກນສັ່ງອາຫານຜ່ານ Wi-Fi ວົງ LAN (Local QR Table Ordering & Captive Portal)',
-                'Local LAN QR Table Ordering & Captive Portal'
+                'สแกนสั่งอาหารจากโต๊ะผ่าน Wi-Fi ร้าน',
+                'ສະແກນສັ່ງອາຫານຈາກໂຕະຜ່ານ Wi-Fi ຮ້ານ',
+                'Table QR Self-Ordering (Store Wi-Fi)'
               )}
             </span>
           </h3>
-          <p className="text-xs text-ink-muted max-w-3xl">
+          <p className="text-xs text-ink-muted max-w-3xl leading-relaxed">
             {pick(
-              'แยกพอร์ตลูกค้าอิสระ (Port 4174) ออกจากระบบ POS หลัก (127.0.0.1:4173) แบบ Zero-Trust 100% ออฟไลน์ ไม่ต้องเช่า Cloud — ลูกค้าสแกน Wi-Fi QR / QR โต๊ะ สั่งเมนูผ่านมือถือแล้วยิงเข้าคิวแคชเชียร์ + บิลโต๊ะ + จอครัว KDS ทันที',
-              'ແຍກພອດລູກຄ້າອິດສະຫຼະ (Port 4174) ອອກຈາກລະບົບ POS ຫຼັກ (127.0.0.1:4173) ແບບ Zero-Trust 100% ອອບລາຍ ບໍ່ຕ້ອງເຊົ່າ Cloud',
-              'Zero-Trust isolated Guest LAN server (Port 4174) completely separated from loopback POS core (127.0.0.1:4173). 100% offline with Captive Portal probe redirect.'
+              'ให้ลูกค้าสแกน QR บนโต๊ะด้วยมือถือเพื่อดูเมนูและสั่งอาหารได้เองผ่าน Wi-Fi ในร้าน โดยไม่ต้องต่ออินเทอร์เน็ตและไม่มีค่าบริการรายเดือน',
+              'ໃຫ້ລູກຄ້າສະແກນ QR ເທິງໂຕະດ້ວຍມືຖືເພື່ອເບິ່ງເມນູ ແລະ ສັ່ງອາຫານເອງຜ່ານ Wi-Fi ໃນຮ້ານ ໂດຍບໍ່ຕ້ອງຕໍ່ອິນເຕີເນັດ',
+              'Let customers scan a table QR code on your store Wi-Fi to browse your menu and order straight to the register — 100% offline with zero monthly fees.'
             )}
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-[48px] border px-3 py-1 text-xs font-medium ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
               runtimeStatus?.running
-                ? 'border-primary bg-primary-soft text-primary-dark'
+                ? 'border-success/30 bg-success-soft text-success'
                 : 'border-hairline bg-surface-1 text-ink-muted'
             }`}
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             <span>
               {runtimeStatus?.running
-                ? pick('กำลังทำงาน (LIVE)', 'ກຳລັງເຮັດວຽກ (LIVE)', 'RUNNING (LIVE)')
-                : pick('ปิดอยู่ (OFF)', 'ປິດຢູ່ (OFF)', 'STOPPED (OFF)')}
+                ? pick('เปิดใช้งานอยู่', 'ເປີດໃຊ້ງານຢູ່', 'Active')
+                : pick('ปิดอยู่', 'ປິດຢູ່', 'Off')}
             </span>
           </span>
 
@@ -625,11 +625,11 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
       {/* Config Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
         {/* Wi-Fi QR & Network Settings */}
-        <div className="lg:col-span-6 space-y-3 rounded-[4px] border border-hairline p-4">
-          <div className="font-medium text-ink flex items-center gap-2">
+        <div className="lg:col-span-6 space-y-3 rounded-xl border border-hairline/80 p-4">
+          <div className="font-semibold text-ink flex items-center gap-2">
             <QrCode className="h-4 w-4 text-primary" />
             <span>
-              {pick('1. ข้อมูล Guest Wi-Fi & พอร์ตวง LAN', '1. ຂໍ້ມູນ Guest Wi-Fi & ພອດວົງ LAN', '1. Guest Wi-Fi & LAN Port')}
+              {pick('1. ข้อมูล Wi-Fi ของร้านสำหรับลูกค้า', '1. ຂໍ້ມູນ Wi-Fi ຂອງຮ້ານສຳລັບລູກຄ້າ', '1. Customer Wi-Fi Details')}
             </span>
           </div>
 
@@ -746,35 +746,35 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
         </div>
 
         {/* Approval Mode & Tables */}
-        <div className="lg:col-span-6 space-y-3 rounded-[4px] border border-hairline p-4">
-          <div className="font-medium text-ink">
-            {pick('2. โหมดรับออเดอร์ & รายชื่อโต๊ะในร้าน', '2. ໂໝດຮັບອໍເດີ & ລາຍຊື່ໂຕະໃນຮ້ານ', '2. Order Approval & Table Labels')}
+        <div className="lg:col-span-6 space-y-3 rounded-xl border border-hairline/80 p-4">
+          <div className="font-semibold text-ink">
+            {pick('2. วิธีรับออเดอร์และรายชื่อโต๊ะ', '2. ວິທີຮັບອໍເດີ ແລະ ລາຍຊື່ໂຕະ', '2. Order Confirmation & Tables')}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label htmlFor={`${uid}-approval-mode`} className="block text-ink-muted mb-1">
-                {pick('โหมดการรับออเดอร์ QR', 'ໂໝດການຮັບອໍເດີ QR', 'Order Approval Policy')}
+                {pick('วิธีรับออเดอร์เมื่อลูกค้ากดสั่ง', 'ວິທີຮັບອໍເດີເມື່ອລູກຄ້າກົດສັ່ງ', 'When a customer places an order')}
               </label>
               <select
                 id={`${uid}-approval-mode`}
                 disabled={!canManage}
                 value={approvalMode}
                 onChange={(e) => setApprovalMode(e.target.value as QrOrderApprovalMode)}
-                className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
+                className={`h-10 w-full rounded-xl border border-hairline bg-canvas px-3 text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
               >
                 <option value="CASHIER_CONFIRM">
                   {pick(
-                    'รอแคชเชียร์กดยืนยันก่อนส่งครัว (แนะนำ — ปลอดภัยสุด)',
-                    'ລໍຖ້າແຄັດເຊຍກົດຢືນຢັນກ່ອນສົ່ງຄົວ (ແນະນຳ)',
-                    'Cashier Confirm Before KDS (Recommended)'
+                    'ให้พนักงานกดรับออเดอร์ก่อนส่งเข้าครัว (แนะนำ)',
+                    'ໃຫ້ພະນັກງານກົດຮັບອໍເດີກ່ອນສົ່ງເຂົ້າຄົວ (ແນະນຳ)',
+                    'Staff reviews & confirms before sending to kitchen (Recommended)'
                   )}
                 </option>
                 <option value="AUTO_ACCEPT_SIGNED_TABLE">
                   {pick(
-                    'รับเข้าบิลโต๊ะ + ยิง KDS อัตโนมัติ (เฉพาะ Signed Table QR เท่านั้น)',
-                    'ຮັບເຂົ້າບິນໂຕະ + ສົ່ງ KDS ອັດຕະໂນມັດ (ສະເພາະ Signed Table QR)',
-                    'Auto-Accept into Table Bill + KDS (Signed Table QR Only)'
+                    'รับออเดอร์และส่งเข้าครัวอัตโนมัติ (เฉพาะโต๊ะที่เปิดบิลแล้ว)',
+                    'ຮັບອໍເດີ ແລະ ສົ່ງເຂົ້າຄົວອັດຕະໂນມັດ (ສະເພາະໂຕະທີ່ເປີດບິນແລ້ວ)',
+                    'Auto-accept straight to kitchen (opened table QRs only)'
                   )}
                 </option>
               </select>
@@ -782,7 +782,7 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
 
             <div>
               <label htmlFor={`${uid}-max-qty`} className="block text-ink-muted mb-1">
-                {pick('จำกัดจำนวนสูงสุดต่อเมนู', 'ຈຳກັດຈຳນວນສູງສຸດຕໍ່ເມນູ', 'Max Qty / Item')}
+                {pick('จำกัดจำนวนสูงสุดต่อเมนู', 'ຈຳກັດຈຳນວນສູງສຸດຕໍ່ເມນູ', 'Max qty per item')}
               </label>
               <input
                 id={`${uid}-max-qty`}
@@ -791,16 +791,16 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
                 disabled={!canManage}
                 value={maxQtyPerItem}
                 onChange={(e) => setMaxQtyPerItem(e.target.value.replace(/\D/g, '').slice(0, 2))}
-                className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink tabular-nums-google disabled:bg-surface-1 ${UI_INTERACTION.focusControl}`}
+                className={`h-10 w-full rounded-xl border border-hairline bg-canvas px-3 text-ink tabular-nums-google disabled:bg-surface-1 ${UI_INTERACTION.focusControl}`}
               />
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-3 sm:pt-5">
               <span id={`${uid}-open-table-label`} className="text-xs text-ink leading-snug">
                 {pick(
-                  'เปิดรับ Walk-in Captive Portal (เลือกโต๊ะเอง + รอแคชเชียร์รับ)',
-                  'ເປີດຮັບ Walk-in Captive Portal (ເລືອກໂຕະເອງ + ລໍຖ້າຮັບ)',
-                  'Allow Walk-in Captive Portal table picker'
+                  'อนุญาตให้ลูกค้าเลือกเลขโต๊ะเองได้',
+                  'ອະນຸຍາດໃຫ້ລູກຄ້າເລືອກເລກໂຕະເອງໄດ້',
+                  'Allow customers to pick their own table'
                 )}
               </span>
               <GoogleSwitch
@@ -832,25 +832,25 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
         </div>
       </div>
 
-      {/* NFC Tag Support & NDEF Programmer Section */}
-      <div className="rounded-[4px] border border-hairline bg-canvas p-4 space-y-4 text-xs">
+      {/* NFC Tag Support Section */}
+      <div className="rounded-xl border border-hairline/80 bg-canvas p-4 space-y-4 text-xs">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <div className="font-medium text-ink flex items-center gap-2 text-sm">
+            <div className="font-semibold text-ink flex items-center gap-2 text-sm">
               <Nfc className="h-4 w-4 text-primary" />
               <span>
                 {pick(
-                  '3. ระบบแท็ก NFC ประจำโต๊ะ (NTAG213 / NTAG215 / NTAG216 · NDEF URI & Wi-Fi WSC)',
-                  '3. ລະບົບແທັກ NFC ປະຈຳໂຕະ (NTAG213 / NTAG215 / NTAG216 · NDEF URI & Wi-Fi WSC)',
-                  '3. NFC Table Tags (NTAG213 / 215 / 216 · NDEF URI & Android Wi-Fi WSC)'
+                  '3. สติกเกอร์แตะมือถือสั่งอาหาร (NFC ประจำโต๊ะ)',
+                  '3. ສະຕິກເກີແຕະມືຖືສັ່ງອາຫານ (NFC ປະຈຳໂຕະ)',
+                  '3. Tap-to-Order NFC Table Stickers'
                 )}
               </span>
             </div>
             <p className="text-ink-muted max-w-3xl">
               {pick(
-                'รองรับการแตะสมาร์ตโฟน (iOS & Android) บนโต๊ะเพื่อเปิดหน้าเมนู Local LAN (&via=nfc) ควบคู่กับ QR Code และสร้าง Wi-Fi WSC NDEF สำหรับ Android Auto-Join + ปุ่มเตรียม/เขียนแท็กจาก POS',
-                'ຮອງຮັບການແຕະມືຖື (iOS & Android) ເພື່ອເປີດເມນູ Local LAN ຄູ່ກັບ QR Code ແລະ ສ້າງ Wi-Fi WSC ສຳລັບ Android',
-                'Supports iOS & Android tap-to-menu NDEF URIs alongside QR codes, plus offline WFA WSC Wi-Fi credentials for Android.'
+                'ให้ลูกค้าแตะมือถือ iPhone หรือ Android บนป้ายโต๊ะเพื่อเปิดหน้าเมนูได้ทันทีโดยไม่ต้องสแกนกล้อง',
+                'ໃຫ້ລູກຄ້າແຕະມືຖື iPhone ຫຼື Android ເທິງປ້າຍໂຕະເພື່ອເປີດໜ້າເມນູໄດ້ທັນທີ',
+                'Let customers tap their iPhone or Android on the table sticker to open your menu instantly.'
               )}
             </p>
           </div>

@@ -1,14 +1,26 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
-  Building2,
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Coffee,
   Download,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
+  Layers,
+  Monitor,
+  Network,
   Printer,
   QrCode,
   ShieldCheck,
+  ShoppingBag,
+  Sparkles,
   Store,
+  Usb,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import {
@@ -43,12 +55,17 @@ interface FirstRunWizardModalProps {
 }
 
 const DEFAULT_WIZARD_STORE_NAMES = new Set([
+  'ร้านค้าของฉัน',
   'ร้านค้าของฉัน (My Store)',
+  'ร้านค้าของฉัน (สปป.ลาว)',
+  'ຮ້ານຄ້າຂອງຂ້ອຍ',
   'ຮ້ານຄ້າຂອງຂ້ອຍ (My Lao Store)',
   'My Store',
 ]);
 const DEFAULT_WIZARD_OWNER_NAMES = new Set([
+  'เจ้าของร้าน',
   'เจ้าของร้าน (Owner)',
+  'ເຈົ້າຂອງຮ້ານ',
   'ເຈົ້າຂອງຮ້ານ (Owner)',
   'Store Owner',
 ]);
@@ -56,14 +73,14 @@ const DEFAULT_WIZARD_OWNER_NAMES = new Set([
 function defaultStoreNameForLocale(locale: LocaleCode, country: CountryCode): string {
   return pickLocaleText(
     locale,
-    country === 'LA' ? 'ร้านค้าของฉัน (สปป.ลาว)' : 'ร้านค้าของฉัน (My Store)',
-    'ຮ້ານຄ້າຂອງຂ້ອຍ (My Lao Store)',
+    country === 'LA' ? 'ร้านค้าของฉัน' : 'ร้านค้าของฉัน',
+    'ຮ້ານຄ້າຂອງຂ້ອຍ',
     'My Store'
   );
 }
 
 function defaultOwnerNameForLocale(locale: LocaleCode): string {
-  return pickLocaleText(locale, 'เจ้าของร้าน (Owner)', 'ເຈົ້າຂອງຮ້ານ (Owner)', 'Store Owner');
+  return pickLocaleText(locale, 'เจ้าของร้าน', 'ເຈົ້າຂອງຮ້ານ', 'Store Owner');
 }
 
 export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
@@ -75,6 +92,7 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
   onCancelPreview,
 }) => {
   const uid = useId();
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const initialFiscal = initialStoreSettings?.fiscalConfig;
   const initialUiLocale: LocaleCode = initialFiscal?.uiLocale ?? 'th';
   const initialCountry: CountryCode = initialFiscal?.countryCode ?? 'TH';
@@ -84,9 +102,7 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
   const [receiptLocale, setReceiptLocale] = useState<LocaleCode>(
     initialFiscal?.receiptLocale ?? 'th'
   );
-  const [vatRateBps, setVatRateBps] = useState<number>(
-    initialFiscal?.vatRateBps ?? 700
-  );
+  const [vatRateBps, setVatRateBps] = useState<number>(initialFiscal?.vatRateBps ?? 700);
   const [defaultTaxMode, setDefaultTaxMode] = useState<TaxMode>(
     initialFiscal?.defaultTaxMode ?? 'INCLUSIVE'
   );
@@ -133,6 +149,7 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
   const [ownerUsername, setOwnerUsername] = useState('owner');
   const [ownerPin, setOwnerPin] = useState('');
   const [ownerPinConfirm, setOwnerPinConfirm] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [recoveryPassphrase, setRecoveryPassphrase] = useState('RUBE-RECOVERY-2026-SAFE');
 
   // Step 3: Printer & Initial Opening Float
@@ -167,6 +184,11 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
   const pick = (thText: string, loText: string, enText: string) =>
     pickLocaleText(uiLocale, thText, loText, enText);
 
+  useEffect(() => {
+    if (!open) return;
+    stepHeadingRef.current?.focus({ preventScroll: true });
+  }, [open, step]);
+
   const handleSelectCountry = (nextCountry: CountryCode) => {
     setCountryCode(nextCountry);
     setErrorMsg(null);
@@ -177,7 +199,7 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
       setVatRateBps(DEFAULT_LA_FISCAL_CONFIG.vatRateBps);
       setDefaultTaxMode('INCLUSIVE');
       setCashRoundingStepMajor(500);
-      if (!storeName || DEFAULT_WIZARD_STORE_NAMES.has(storeName) || storeName === 'ร้านค้าของฉัน (สปป.ลาว)') {
+      if (!storeName || DEFAULT_WIZARD_STORE_NAMES.has(storeName)) {
         setStoreName(defaultStoreNameForLocale(nextLoc, 'LA'));
       }
       if (!taxId || taxId === '0105566009999') {
@@ -199,7 +221,7 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
       setVatRateBps(DEFAULT_TH_FISCAL_CONFIG.vatRateBps);
       setDefaultTaxMode('INCLUSIVE');
       setCashRoundingStepMajor(0);
-      if (!storeName || DEFAULT_WIZARD_STORE_NAMES.has(storeName) || storeName === 'ร้านค้าของฉัน (สปป.ลาว)') {
+      if (!storeName || DEFAULT_WIZARD_STORE_NAMES.has(storeName)) {
         setStoreName(defaultStoreNameForLocale(nextLoc, 'TH'));
       }
       if (!taxId || taxId === '123456789012') {
@@ -237,18 +259,25 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
       if (!res.valid || !res.normalizedTemplate || !res.previewPayload) {
         setLaoQrPreviewUrl(null);
         setLaoQrPreviewMeta(null);
-        setErrorMsg(res.errorReason || 'LAOQR template is invalid');
+        setErrorMsg(
+          res.errorReason ||
+            pick(
+              'รหัส QR ร้านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
+              'ລະຫັດ QR ຮ້ານບໍ່ຖືກຕ້ອງ ກະລຸນາກວດສອບອີກຄັ້ງ',
+              'Store QR code format is invalid'
+            )
+        );
         return;
       }
       setLaoQrStaticTemplate(res.normalizedTemplate);
       const url = await QRCode.toDataURL(res.previewPayload, {
         width: 176,
         margin: 1,
-        color: { dark: '#202124', light: '#ffffff' },
+        color: { dark: '#181a1f', light: '#ffffff' },
       });
       setLaoQrPreviewUrl(url);
       setLaoQrPreviewMeta(
-        `Tag ${res.merchantAccountTag} · ${res.merchantName || 'LAOQR'} · Dynamic 35,000 ₭ (CRC ${res.previewCrcHex})`
+        `${res.merchantName || 'LAOQR'} · ${pick('ตัวอย่างยอดโอน 35,000 ₭', 'ຕົວຢ່າງຍອດໂອນ 35,000 ₭', 'Sample 35,000 ₭')}`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -261,7 +290,9 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
     if (!open || !initialStoreSettings?.storeName) return;
     setBusinessProfile(initialStoreSettings.businessProfile);
     setStoreName(initialStoreSettings.storeName);
-    setStoreAddress(initialStoreSettings.storeAddress ?? initialStoreSettings.fiscalConfig?.storeAddress ?? '');
+    setStoreAddress(
+      initialStoreSettings.storeAddress ?? initialStoreSettings.fiscalConfig?.storeAddress ?? ''
+    );
     setTaxId(initialStoreSettings.taxId);
     setBranchCode(initialStoreSettings.branchCode);
     setRdPosRegNo(initialStoreSettings.rdPosRegNo);
@@ -312,7 +343,9 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
 
   const handleStep1Next = async () => {
     if (!storeName.trim()) {
-      setErrorMsg(pick('กรุณากรอกชื่อร้านค้า', 'ກະລຸນາປ້ອນຊື່ຮ້ານຄ້າ', 'Please enter your store name'));
+      setErrorMsg(
+        pick('กรุณากรอกชื่อร้านของคุณ', 'ກະລຸນາປ້ອນຊື່ຮ້ານຂອງທ່ານ', 'Please enter your store name')
+      );
       return;
     }
     if (countryCode === 'TH') {
@@ -320,9 +353,9 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
       if (cleanPp.length !== 10 && cleanPp.length !== 13 && cleanPp.length !== 15) {
         setErrorMsg(
           pick(
-            'หมายเลข PromptPay ต้องเป็นเบอร์มือถือ 10 หลัก หรือเลขผู้เสียภาษี 13 หลัก',
+            'หมายเลขพร้อมเพย์ต้องเป็นเบอร์มือถือ 10 หลัก หรือเลขประจำตัวผู้เสียภาษี 13 หลัก',
             'ໝາຍເລກ PromptPay ຕ້ອງມີ 10 ຫຼື 13 ຫຼັກ',
-            'PromptPay ID must be 10, 13, or 15 digits'
+            'PromptPay ID must be a 10-digit mobile number or 13-digit Tax ID'
           )
         );
         return;
@@ -335,9 +368,9 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
         setErrorMsg(
           check.errorReason ||
             pick(
-              'แม่แบบ LAOQR ไม่ถูกต้อง (ตรวจ CRC16 ไม่ผ่าน)',
-              'ແມ່ແບບ LAOQR ບໍ່ຖືກຕ້ອງ (ກວດ CRC16 ບໍ່ຜ່ານ)',
-              'Invalid LAOQR static template'
+              'รหัส QR รับโอนไม่ถูกต้อง กรุณาตรวจสอบหรือเว้นว่างไว้ก่อน',
+              'ລະຫັດ QR ຮັບໂອນບໍ່ຖືກຕ້ອງ ກະລຸນາກວດສອບ ຫຼື ປະວ່າງໄວ້ກ່ອນ',
+              'LAOQR template is invalid — please check or leave blank for now'
             )
         );
         return;
@@ -361,9 +394,9 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
     if (ownerPin !== ownerPinConfirm) {
       setErrorMsg(
         pick(
-          'รหัส PIN ทั้งสองช่องไม่ตรงกัน',
-          'ລະຫັດ PIN ທັງສອງຊ່ອງບໍ່ຕົງກັນ',
-          'PIN confirmation does not match'
+          'รหัส PIN ทั้งสองช่องไม่ตรงกัน กรุณากรอกใหม่',
+          'ລະຫັດ PIN ທັງສອງຊ່ອງບໍ່ຕົງກັນ ກະລຸນາປ້ອນໃໝ່',
+          'Both PIN fields must match'
         )
       );
       return;
@@ -371,9 +404,9 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
     if (recoveryPassphrase.trim().length < 12) {
       setErrorMsg(
         pick(
-          'รหัสวลีกู้คืนฉุกเฉิน (Recovery Passphrase) ต้องยาวอย่างน้อย 12 ตัวอักษร',
-          'ລະຫັດກູ້ຄືນສຸກເສີນ (Recovery Passphrase) ຕ້ອງຍາວຢ່າງໜ້ອຍ 12 ຕົວອັກສອນ',
-          'Recovery Passphrase must be at least 12 characters'
+          'รหัสลับกู้คืนข้อมูลต้องยาวอย่างน้อย 12 ตัวอักษร',
+          'ລະຫັດລັບກູ້ຄືນຂໍ້ມູນຕ້ອງຍາວຢ່າງໜ້ອຍ 12 ຕົວອັກສອນ',
+          'Backup recovery password must be at least 12 characters'
         )
       );
       return;
@@ -460,919 +493,1270 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
     setDownloadedKit(true);
   };
 
+  const wizardSteps = [
+    { n: 1 as const, label: pick('ข้อมูลร้าน', 'ຂໍ້ມູນຮ້ານ', 'Store') },
+    { n: 2 as const, label: pick('รหัสผ่าน', 'ລະຫັດຜ່ານ', 'Owner PIN') },
+    { n: 3 as const, label: pick('เครื่องพิมพ์', 'ເຄື່ອງພິມ', 'Printer') },
+    { n: 4 as const, label: pick('พร้อมใช้งาน', 'ພ້ອມໃຊ້ງານ', 'Ready') },
+  ];
+
+  const inputClass = `h-11 w-full rounded-xl border border-hairline bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`;
+  const selectClass = `h-11 w-full rounded-xl border border-hairline bg-canvas px-3.5 text-sm text-ink ${UI_INTERACTION.focusSelect}`;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby={`${uid}-wizard-title`}
-      className="fixed inset-0 z-50 overflow-y-auto bg-canvas text-ink"
+      className="fixed inset-0 z-50 overflow-y-auto bg-app-bg text-ink"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse 80% 50% at 50% -10%, rgba(26, 115, 232, 0.09), transparent 65%)',
+      }}
     >
-      {/* Near-Black Hero Header (`google.design.md` hero-section) */}
-      <div className="bg-hero text-white px-6 py-10">
-        <div className="max-w-3xl mx-auto">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs uppercase tracking-[0.5px] text-white/75">
-              {isPreviewMode
-                ? 'RUBE-STOCK-POS v3.1 · Re-Configure Store & Export .recovery-kit'
-                : 'RUBE-STOCK-POS v3.1 · Production Clean-Start Setup'}
+      <div className="mx-auto max-w-[760px] px-4 sm:px-6 py-4 sm:py-6 space-y-4">
+        {/* Clean Top Brand & Language Bar */}
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#1a73e8] to-[#1557b0] text-white font-google-display text-lg font-bold shadow-sm"
+              aria-hidden="true"
+            >
+              R
             </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-google-display text-[15px] font-semibold tracking-[-0.01em] text-ink">
+                  RUBE POS
+                </span>
+                <span className="rounded-full bg-primary-soft px-2.5 py-0.5 text-[11px] font-medium text-primary-dark">
+                  {isPreviewMode
+                    ? pick('ตั้งค่าร้านใหม่', 'ຕັ້ງຄ່າຮ້ານໃໝ່', 'Store Setup')
+                    : pick('เริ่มต้นใช้งาน', 'ເລີ່ມຕົ້ນໃຊ້ງານ', 'Welcome Setup')}
+                </span>
+              </div>
+              <p className="text-xs text-ink-muted">
+                {pick(
+                  'ใช้งานง่าย พร้อมขายได้แม้ไม่มีอินเทอร์เน็ต',
+                  'ໃຊ້ງານງ່າຍ ພ້ອມຂາຍໄດ້ແມ້ບໍ່ມີອິນເຕີເນັດ',
+                  'Simple offline-ready point of sale'
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div
+              className="inline-flex items-center rounded-xl bg-surface-2 p-1 text-xs"
+              role="group"
+              aria-label={pick('เลือกภาษา', 'ເລືອກພາສາ', 'Select language')}
+            >
+              {(['lo', 'th', 'en'] as const).map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => {
+                    setUiLocale(loc);
+                    setReceiptLocale(loc);
+                    if (DEFAULT_WIZARD_STORE_NAMES.has(storeName)) {
+                      setStoreName(defaultStoreNameForLocale(loc, countryCode));
+                    }
+                    if (DEFAULT_WIZARD_OWNER_NAMES.has(ownerDisplayName)) {
+                      setOwnerDisplayName(defaultOwnerNameForLocale(loc));
+                    }
+                  }}
+                  className={`h-8 rounded-lg px-3 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${
+                    uiLocale === loc
+                      ? 'bg-canvas text-ink shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {loc === 'lo' ? 'ລາວ' : loc === 'th' ? 'ไทย' : 'EN'}
+                </button>
+              ))}
+            </div>
+
             {onCancelPreview && (
               <button
                 type="button"
                 onClick={() => void onCancelPreview()}
-                className={`rounded-[48px] border border-white/25 bg-white/10 px-4 py-1.5 font-google-display text-xs font-medium text-white hover:bg-white/20 ${UI_INTERACTION.focusButton}`}
+                className={`h-10 rounded-full border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-soft hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
               >
-                {pick('ยกเลิก / กลับสู่หน้าขาย', 'ຍົກເລີກ / ກັບໄປໜ້າຂາຍ', 'Cancel / Back to POS')}
+                {pick('กลับหน้าขาย', 'ກັບໜ້າຂາຍ', 'Back to POS')}
               </button>
             )}
           </div>
-          <h1
-            id={`${uid}-wizard-title`}
-            className="mt-2 font-google-display text-[30px] sm:text-[44px] font-normal leading-[38px] sm:leading-[48px] tracking-[-0.5px]"
-          >
-            {pick(
-              'ตั้งค่าเริ่มต้นสำหรับเครื่องจุดขายจริง',
-              'ຕັ້ງຄ່າເລີ່ມຕົ້ນສຳລັບເຄື່ອງ POS ໃຊ້ງານຈິງ',
-              'First-Run Production POS Setup'
-            )}
-          </h1>
-          <p className="mt-2 text-sm text-white/75 max-w-xl">
-            {pick(
-              'กำหนดประเทศ สกุลเงิน ข้อมูลกิจการ รหัส PIN เจ้าของร้าน เครื่องพิมพ์ใบเสร็จ และกุญแจกู้คืนออฟไลน์ 100%',
-              'ກຳນົດປະເທດ, ສະກຸນເງິນ, ຂໍ້ມູນຮ້ານ, ລະຫັດ PIN ເຈົ້າຂອງຮ້ານ, ເຄື່ອງພິມໃບບິນ ແລະ ກະແຈກູ້ຄືນອອບໄລນ໌ 100%',
-              'Configure country, currency, store profile, owner PIN, thermal printer and offline recovery key.'
-            )}
-          </p>
+        </header>
 
-          <div className="mt-6 flex flex-wrap items-center gap-2 text-xs">
-            {[
-              { n: 1, label: pick('1. ประเทศ & ร้านค้า', '1. ປະເທດ & ຮ້ານຄ້າ', '1. Country & Store') },
-              { n: 2, label: pick('2. รหัสเจ้าของร้าน', '2. ລະຫັດເຈົ້າຂອງຮ້ານ', '2. Owner PIN') },
-              { n: 3, label: pick('3. เครื่องพิมพ์ & กะแรก', '3. ເຄື່ອງພິມ & ກະທຳອິດ', '3. Printer & Float') },
-              { n: 4, label: pick('4. ไฟล์กู้คืน .recovery-kit', '4. ໄຟລ໌ກູ້ຄືນ .recovery-kit', '4. Recovery Kit') },
-            ].map((s) => (
-              <span
-                key={s.n}
-                className={`rounded-[48px] px-3.5 py-1.5 font-google-display font-medium ${
-                  step === s.n
-                    ? 'bg-primary text-white'
-                    : step > s.n
-                      ? 'bg-white/15 text-white'
-                      : 'border border-white/25 text-white/70'
-                }`}
-              >
-                {s.label}
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Body Content on Pure White Canvas */}
-      <div className="max-w-3xl mx-auto px-6 py-10">
-        {errorMsg && (
-          <div role="alert" className="mb-6 rounded-[4px] border border-ink bg-surface-1 px-4 py-3 text-sm text-ink">
-            {errorMsg}
-          </div>
-        )}
-
-        {step === 1 && (
-          <div className="space-y-6">
-            {/* Country, Currency & Language Selector */}
-            <div className="rounded-[8px] border border-hairline bg-surface-1 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Globe className="h-5 w-5 text-primary shrink-0" />
-                  <h2 className="font-google-display text-[18px] font-medium text-ink">
-                    {pick(
-                      'เลือกประเทศ สกุลเงิน และภาษาเริ่มต้น',
-                      'ເລືອກປະເທດ, ສະກຸນເງິນ ແລະ ພາສາເລີ່ມຕົ້ນ',
-                      'Select Country, Currency & Default Language'
-                    )}
-                  </h2>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs">
-                  {(['lo', 'th', 'en'] as const).map((loc) => (
-                    <button
-                      key={loc}
-                      type="button"
-                      onClick={() => {
-                        setUiLocale(loc);
-                        setReceiptLocale(loc);
-                        if (DEFAULT_WIZARD_STORE_NAMES.has(storeName) || storeName === 'ร้านค้าของฉัน (สปป.ลาว)') {
-                          setStoreName(defaultStoreNameForLocale(loc, countryCode));
-                        }
-                        if (DEFAULT_WIZARD_OWNER_NAMES.has(ownerDisplayName)) {
-                          setOwnerDisplayName(defaultOwnerNameForLocale(loc));
-                        }
-                      }}
-                      className={`h-8 rounded-[48px] border px-3 font-google-display font-medium ${UI_INTERACTION.focusButton} ${
-                        uiLocale === loc
-                          ? 'border-primary bg-primary text-white'
-                          : 'border-hairline bg-canvas text-ink-soft hover:border-primary'
+        {/* Accessible Progress Stepper */}
+        <nav
+          aria-label={pick('ขั้นตอนการตั้งค่าร้าน', 'ຂັ້ນຕອນການຕັ້ງຄ່າຮ້ານ', 'Setup progress')}
+          className="px-1"
+        >
+          <ol className="grid grid-cols-4 gap-2 sm:gap-3">
+            {wizardSteps.map((s) => {
+              const isCurrent = step === s.n;
+              const isDone = step > s.n;
+              return (
+                <li
+                  key={s.n}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  className="space-y-2"
+                >
+                  <div
+                    className={`h-1.5 rounded-full transition-colors duration-200 ${
+                      isDone || isCurrent ? 'bg-primary' : 'bg-hairline/80'
+                    }`}
+                  />
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                        isDone
+                          ? 'bg-success-soft text-success'
+                          : isCurrent
+                            ? 'bg-primary text-white'
+                            : 'bg-surface-2 text-ink-muted'
                       }`}
                     >
-                      {loc === 'lo' ? 'ລາວ' : loc === 'th' ? 'ไทย' : 'EN'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleSelectCountry('TH')}
-                  className={`rounded-[4px] border p-4 text-left ${UI_INTERACTION.focusButton} ${
-                    countryCode === 'TH'
-                      ? 'border-primary bg-primary-soft/60'
-                      : 'border-hairline bg-canvas hover:border-primary'
-                  }`}
-                >
-                  <div className="font-google-display text-base font-medium text-ink">
-                    {pick('ประเทศไทย · THB (฿)', 'ປະເທດໄທ · THB (฿)', 'Thailand · THB (฿)')}
-                  </div>
-                  <div className="text-xs text-ink-muted mt-1">
-                    {pick(
-                      'VAT 7% · ใบกำกับภาษี ABB · PromptPay QR & BOT Slip',
-                      'VAT 7% · ໃບກຳກັບພາສີ ABB · PromptPay QR & BOT Slip',
-                      'VAT 7% · ABB Tax Receipt · PromptPay QR & BOT Slip'
-                    )}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectCountry('LA')}
-                  className={`rounded-[4px] border p-4 text-left ${UI_INTERACTION.focusButton} ${
-                    countryCode === 'LA'
-                      ? 'border-primary bg-primary-soft/60'
-                      : 'border-hairline bg-canvas hover:border-primary'
-                  }`}
-                >
-                  <div className="font-google-display text-base font-medium text-ink">
-                    {pick('ສປປ.ລາວ (สปป.ลาว) · LAK (₭)', 'ສປປ.ລາວ (Lao PDR) · LAK (₭)', 'Lao PDR · LAK (₭)')}
-                  </div>
-                  <div className="text-xs text-ink-muted mt-1">
-                    {pick(
-                      'อพ./VAT 10% (หรือ 0%) · LAOQR / BCEL OnePay · ปัดเศษเงินสด 500 ₭',
-                      'ອມພ / VAT 10% (ຫຼື 0%) · LAOQR / BCEL OnePay · ພາສາລາວ + ປັດເສດເງິນສົດ',
-                      'VAT 10% (or 0%) · LAOQR / BCEL OnePay · LAK Cash Rounding'
-                    )}
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <Store className="h-5 w-5 text-primary shrink-0" />
-              <h2 className="font-google-display text-[22px] sm:text-[24px] font-normal text-ink">
-                {pick(
-                  countryCode === 'LA'
-                    ? 'เลือกรูปแบบธุรกิจ & ข้อมูลร้านค้า (สปป.ลาว)'
-                    : 'เลือกรูปแบบธุรกิจ & ข้อมูลใบกำกับภาษีอย่างย่อ (ABB)',
-                  'ເລືອກຮູບແບບທຸລະກິດ & ຂໍ້ມູນໃບບິນຮ້ານຄ້າ (ສປປ.ລາວ)',
-                  'Business Profile & Fiscal Receipt Info'
-                )}
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {[
-                {
-                  id: 'RETAIL' as const,
-                  title: pick('ค้าปลีก / ซูเปอร์มาร์เก็ต', 'ຂາຍຍ່ອຍ / ຊູເປີມາເກັດ', 'Retail / Supermarket'),
-                  sub: pick('เน้นยิงบาร์โค้ดเร็ว & ตราชั่งสด', 'ເນັ້ນຍິງບາໂຄດໄວ & ຊິງຊັ່ງສົດ', 'Fast barcode & fresh scale'),
-                },
-                {
-                  id: 'HOSPITALITY' as const,
-                  title: pick('คาเฟ่ / ร้านอาหาร', 'ຄາເຟ່ / ຮ້ານອາຫານ', 'Café / Restaurant'),
-                  sub: pick('ปุ่มสัมผัส, สูตร BOM & จอครัว KDS', 'ປຸ່ມສຳຜັດ, ສູດ BOM & ຈໍຄົວ KDS', 'Touch tiles, BOM & KDS'),
-                },
-                {
-                  id: 'HYBRID' as const,
-                  title: pick('ไฮบริดครบวงจร', 'ໄຮບຣິດຄົບວົງຈອນ', 'All-in-One Hybrid'),
-                  sub: pick('เปิดใช้งานทุกระบบพร้อมกัน', 'ເປີດໃຊ້ງານທຸກລະບົບພ້ອມກັນ', 'All retail + café modules'),
-                },
-              ].map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setBusinessProfile(p.id)}
-                  className={`rounded-[4px] border p-4 text-left ${UI_INTERACTION.focusButton} ${
-                    businessProfile === p.id
-                      ? 'border-primary bg-primary-soft/50'
-                      : 'border-hairline bg-canvas hover:border-primary'
-                  }`}
-                >
-                  <div className="font-google-display text-base font-medium text-ink">
-                    {p.title}
-                  </div>
-                  <div className="text-xs text-ink-muted mt-1">{p.sub}</div>
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-              <div className="sm:col-span-2">
-                <label htmlFor={`${uid}-store-name`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {pick('ชื่อร้านค้า / ชื่อบริษัท (แสดงบนหัวใบเสร็จ)', 'ຊື່ຮ້ານຄ້າ / ຊື່ບໍລິສັດ (ສະແດງເທິງຫົວໃບບິນ)', 'Store / Company Name')}
-                </label>
-                <input
-                  id={`${uid}-store-name`}
-                  type="text"
-                  value={storeName}
-                  onChange={(e) => setStoreName(e.target.value)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-              {countryCode === 'LA' && (
-                <div className="sm:col-span-2">
-                  <label htmlFor={`${uid}-store-addr`} className="block text-xs font-medium text-ink-muted mb-1">
-                    {pick('ที่อยู่ร้าน (แสดงบนใบเสร็จ สปป.ลาว)', 'ທີ່ຢູ່ຮ້ານ (ສະແດງເທິງໃບບິນ — ບ້ານ / ເມືອງ / ແຂວງ)', 'Store Address (printed on receipt)')}
-                  </label>
-                  <input
-                    id={`${uid}-store-addr`}
-                    type="text"
-                    placeholder={pick('เช่น บ้านสีหอม เมืองจันทะบูลี นครหลวงเวียงจันทน์', 'ເຊັ່ນ ບ້ານສີຫອມ, ເມືອງຈັນທະບູລີ, ນະຄອນຫຼວງວຽງຈັນ', 'e.g. Chanthabouly, Vientiane')}
-                    value={storeAddress}
-                    onChange={(e) => setStoreAddress(e.target.value)}
-                    className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
-                  />
-                </div>
-              )}
-              <div>
-                <label htmlFor={`${uid}-tax-id`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {countryCode === 'LA'
-                    ? pick('เลขประจำตัวผู้เสียภาษี (TIN 12 หลัก / ไม่บังคับหากยกเว้น)', 'ເລກປະຈຳຕົວຜູ້ເສຍອາກອນ (TIN 12 ຫຼັກ)', 'Lao Tax ID (TIN)')
-                    : pick('เลขประจำตัวผู้เสียภาษี 13 หลัก', 'ເລກປະຈຳຕົວຜູ້ເສຍອາກອນ 13 ຫຼັກ', 'Thai Tax ID (13 digits)')}
-                </label>
-                <input
-                  id={`${uid}-tax-id`}
-                  type="text"
-                  value={taxId}
-                  onChange={(e) => setTaxId(e.target.value)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-              <div>
-                <label htmlFor={`${uid}-rd-reg`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {countryCode === 'LA'
-                    ? pick('เลขทะเบียนเครื่อง POS / TaxRIS', 'ເລກທະບຽນເຄື່ອງ POS / TaxRIS', 'POS / TaxRIS Terminal No.')
-                    : pick('เลขทะเบียนเครื่อง POS กรมสรรพากร', 'ເລກທະບຽນເຄື່ອງ POS', 'POS Terminal Registration No.')}
-                </label>
-                <input
-                  id={`${uid}-rd-reg`}
-                  type="text"
-                  value={rdPosRegNo}
-                  onChange={(e) => setRdPosRegNo(e.target.value)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-
-              {countryCode === 'TH' ? (
-                <>
-                  <div>
-                    <label htmlFor={`${uid}-branch-code`} className="block text-xs font-medium text-ink-muted mb-1">
-                      {pick('รหัสสาขา (00000 = สำนักงานใหญ่)', 'ລະຫັດສາຂາ (00000 = ສຳນັກງານໃຫຍ່)', 'Branch Code (00000 = HQ)')}
-                    </label>
-                    <input
-                      id={`${uid}-branch-code`}
-                      type="text"
-                      value={branchCode}
-                      onChange={(e) => setBranchCode(e.target.value)}
-                      className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor={`${uid}-promptpay`} className="block text-xs font-medium text-primary-hover mb-1">
-                      {pick(
-                        'เบอร์มือถือ / เลขนิติบุคคลรับเงิน PromptPay QR',
-                        'ເບີໂທ / ເລກນິຕິບຸກຄົນຮັບເງິນ PromptPay QR',
-                        'PromptPay QR Mobile / Tax ID'
-                      )}
-                    </label>
-                    <input
-                      id={`${uid}-promptpay`}
-                      type="text"
-                      value={promptPayId}
-                      onChange={(e) => setPromptPayId(e.target.value)}
-                      className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                    />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <label htmlFor={`${uid}-lao-vat`} className="block text-xs font-medium text-ink-muted mb-1">
-                      {pick('อัตราภาษีมูลค่าเพิ่ม (อพ. / VAT สปป.ลาว)', 'ອັດຕາອາກອນມູນຄ່າເພີ່ມ (ອມພ / VAT)', 'Laos VAT Rate')}
-                    </label>
-                    <select
-                      id={`${uid}-lao-vat`}
-                      value={defaultTaxMode === 'NONE' ? 'NONE' : `${vatRateBps}:${defaultTaxMode}`}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (val === 'NONE') {
-                          setDefaultTaxMode('NONE');
-                          setVatRateBps(0);
-                        } else {
-                          const [bpsStr, modeStr] = val.split(':');
-                          setVatRateBps(Number(bpsStr) || 1000);
-                          setDefaultTaxMode((modeStr as TaxMode) || 'INCLUSIVE');
-                        }
-                      }}
-                      className={`h-12 w-full rounded-[4px] border border-hairline bg-canvas px-4 text-ink ${UI_INTERACTION.focusSelect}`}
+                      {isDone ? <Check className="h-3 w-3" aria-hidden="true" /> : s.n}
+                    </span>
+                    <span
+                      className={`truncate font-google-display ${
+                        isCurrent
+                          ? 'font-semibold text-ink'
+                          : isDone
+                            ? 'font-medium text-ink-soft'
+                            : 'text-ink-muted'
+                      }`}
                     >
-                      <option value="1000:INCLUSIVE">
-                        {pick('VAT 10% รวมในราคา (มาตรฐาน สปป.ลาว)', 'ອມພ 10% ລວມໃນລາຄາ (ມາດຕະຖານ ສປປ.ລາວ)', 'VAT 10% Inclusive (Standard Laos)')}
-                      </option>
-                      <option value="1000:EXCLUSIVE">
-                        {pick('VAT 10% แยกนอก (+10% ท้ายบิล)', 'ອມພ 10% ແຍກນອກ (+10% ທ້າຍບິນ)', 'VAT 10% Exclusive')}
-                      </option>
-                      <option value="NONE">
-                        {pick('0% ยกเว้น / นอกระบบ VAT (ร้านเล็ก)', '0% ຍົກເວັ້ນ / ນອກລະບົບ ອມພ (ຮ້ານຂະໜາດນ້ອຍ)', '0% VAT Exempt (Small Shop)')}
-                      </option>
-                    </select>
+                      {s.label}
+                    </span>
                   </div>
-                  <div>
-                    <label htmlFor={`${uid}-lao-rounding`} className="block text-xs font-medium text-ink-muted mb-1">
-                      {pick('นโยบายปัดเศษเงินสด (LAK ไม่มีเหรียญ)', 'ນະໂຍບາຍປັດເສດເງິນສົດ (ເງິນກີບ LAK)', 'LAK Cash Rounding Policy')}
-                    </label>
-                    <select
-                      id={`${uid}-lao-rounding`}
-                      value={cashRoundingStepMajor}
-                      onChange={(e) =>
-                        setCashRoundingStepMajor(Number(e.target.value) as CashRoundingStepMajor)
-                      }
-                      className={`h-12 w-full rounded-[4px] border border-hairline bg-canvas px-4 text-ink ${UI_INTERACTION.focusSelect}`}
-                    >
-                      <option value={0}>{pick('ไม่ปัดเศษ (คิดตามจริง)', 'ບໍ່ປັດເສດ (ຄິດຕາມຈິງ)', 'No rounding')}</option>
-                      <option value={500}>{pick('ปัดเศษลงทุก 500 ₭ (แนะนำ)', 'ປັດເສດລົງທຸກ 500 ₭ (ແນະນຳ)', 'Round down to 500 ₭ (Recommended)')}</option>
-                      <option value={1000}>{pick('ปัดเศษลงทุก 1,000 ₭', 'ປັດເສດລົງທຸກ 1,000 ₭', 'Round down to 1,000 ₭')}</option>
-                    </select>
-                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
 
-                  {/* Static LAOQR / BCEL OnePay Import */}
-                  <div className="sm:col-span-2 rounded-[8px] border border-primary/40 bg-canvas p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-primary-dark font-medium text-xs">
-                        <QrCode className="h-4 w-4 shrink-0" />
-                        <span>
-                          {pick(
-                            'นำเข้าแม่แบบ Static LAOQR / BCEL OnePay (สแกนหรือวางข้อความจาก QR ร้าน — ตั้งทีหลังได้)',
-                            'ນຳເຂົ້າແມ່ແບບ Static LAOQR / BCEL OnePay (ສະແກນ ຫຼື ວາງຂໍ້ຄວາມ QR ຂອງຮ້ານ — ຕັ້ງພາຍຫຼັງໄດ້)',
-                            'Import Static LAOQR / BCEL OnePay Template (Optional now)'
-                          )}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={validatingLaoQr}
-                        onClick={() => void handleValidateOrSampleLaoQr(true)}
-                        className={`h-8 rounded-[48px] border border-hairline bg-surface-1 px-3 text-xs font-medium text-primary hover:border-primary ${UI_INTERACTION.focusButton}`}
-                      >
-                        {pick('สร้าง LAOQR ทดสอบ', 'ສ້າງ LAOQR ທົດສອບ', 'Generate Sample LAOQR')}
-                      </button>
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        id={`${uid}-laoqr-tpl`}
-                        type="text"
-                        placeholder="00020101021138...53034185802LA...6304XXXX"
-                        value={laoQrStaticTemplate}
-                        onChange={(e) => setLaoQrStaticTemplate(e.target.value)}
-                        className={`h-11 flex-1 rounded-[4px] border border-hairline px-3 text-xs text-ink font-mono-num placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
-                      />
-                      <button
-                        type="button"
-                        disabled={validatingLaoQr || !laoQrStaticTemplate.trim()}
-                        onClick={() => void handleValidateOrSampleLaoQr(false)}
-                        className={`h-11 rounded-[48px] border border-primary bg-primary-soft px-4 text-xs font-medium text-primary-dark hover:bg-primary hover:text-white disabled:opacity-45 ${UI_INTERACTION.focusButton}`}
-                      >
-                        {pick('ตรวจ & ทดสอบ Dynamic QR', 'ກວດ & ທົດສອບ Dynamic QR', 'Validate & Preview')}
-                      </button>
-                    </div>
-                    {laoQrPreviewUrl && (
-                      <div className="flex items-center gap-4 rounded-[4px] border border-hairline bg-surface-1 p-3">
-                        <img
-                          src={laoQrPreviewUrl}
-                          alt="Dynamic LAOQR Preview"
-                          className="h-20 w-20 rounded-[4px] border border-hairline bg-white p-1 shrink-0"
-                        />
-                        <div className="text-xs space-y-1">
-                          <div className="font-medium text-ink">
-                            {pick(
-                              'ผ่านการตรวจสอบ EMVCo LAOQR (พร้อมสร้างยอดอัตโนมัติแบบออฟไลน์ 100%)',
-                              'ຜ່ານການກວດສອບ EMVCo LAOQR (ພ້ອມສ້າງຍອດເງິນອັດຕະໂນມັດແບບອອບໄລນ໌ 100%)',
-                              'Valid EMVCo LAOQR Template (100% Offline Dynamic QR Ready)'
-                            )}
-                          </div>
-                          <div className="text-ink-muted tabular-nums-google">{laoQrPreviewMeta}</div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Optional Phase 5: Multi-Currency FX Cash Tender */}
-                  <div className="sm:col-span-2 rounded-[8px] border border-hairline bg-surface-1 p-4 space-y-3">
-                    <label className="flex items-center gap-2.5 text-xs font-medium text-ink cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={fxEnabled}
-                        onChange={(e) => setFxEnabled(e.target.checked)}
-                        className="accent-primary"
-                      />
-                      <span>
-                        {pick(
-                          'เปิดรับชำระเงินสดหลายสกุลเงิน (บาทไทย THB / ดอลลาร์ USD ทอนเป็นกีบ LAK)',
-                          'ເປີດຮັບຊຳລະເງິນສົດຫຼາຍສະກຸນເງິນ (ບາດໄທ THB / ໂດລາ USD ທອນເປັນກີບ LAK)',
-                          'Enable Multi-Currency Cash Tender (THB / USD -> Change in LAK)'
-                        )}
-                      </span>
-                    </label>
-                    {fxEnabled && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                        <div>
-                          <label htmlFor={`${uid}-wiz-fx-thb`} className="block text-ink-muted mb-1">
-                            {pick('1 บาทไทย (THB) = กี่กีบ (LAK)', '1 ບາດໄທ (THB) = ຈັກກີບ (LAK)', '1 THB = LAK')}
-                          </label>
-                          <input
-                            id={`${uid}-wiz-fx-thb`}
-                            type="text"
-                            inputMode="numeric"
-                            value={fxThbRateInput}
-                            onChange={(e) => setFxThbRateInput(e.target.value.replace(/\D/g, '').slice(0, 7))}
-                            className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                          />
-                        </div>
-                        <div>
-                          <label htmlFor={`${uid}-wiz-fx-usd`} className="block text-ink-muted mb-1">
-                            {pick('1 ดอลลาร์ (USD) = กี่กีบ (LAK)', '1 ໂດລາ (USD) = ຈັກກີບ (LAK)', '1 USD = LAK')}
-                          </label>
-                          <input
-                            id={`${uid}-wiz-fx-usd`}
-                            type="text"
-                            inputMode="numeric"
-                            value={fxUsdRateInput}
-                            onChange={(e) => setFxUsdRateInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                            className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+        {/* Main Elevated Light-Clean Card */}
+        <main className="rounded-2xl border border-black/[0.07] bg-canvas p-5 sm:p-7 shadow-[0_12px_36px_-12px_rgba(15,23,42,0.10),0_1px_3px_rgba(15,23,42,0.05)]">
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mb-6 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm font-medium text-danger"
+            >
+              {errorMsg}
             </div>
+          )}
 
-            {/* Clean DB vs Sample Data Selector */}
-            <div className="rounded-[8px] bg-primary-soft p-4 space-y-2">
-              <div className="font-google-display text-sm font-medium text-ink">
-                {pick('โหมดข้อมูลตั้งต้นในฐานข้อมูล', 'ໂໝດຂໍ້ມູນເລີ່ມຕົ້ນໃນຖານຂໍ້ມູນ', 'Initial Database Mode')}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <label className="flex items-start gap-2.5 rounded-[4px] border border-hairline bg-canvas p-3.5 cursor-pointer transition-colors duration-200 hover:border-primary focus-within:ring-2 focus-within:ring-primary/25">
-                  <input
-                    type="radio"
-                    name="seedMode"
-                    checked={!loadDemoSampleCatalog}
-                    onChange={() => setLoadDemoSampleCatalog(false)}
-                    className="mt-1 accent-primary focus-visible:ring-2 focus-visible:ring-primary"
-                  />
-                  <div>
-                    <div className="text-sm font-medium text-ink">
-                      {pick('ฐานข้อมูลเปล่าสำหรับเปิดร้านจริง (แนะนำ)', 'ຖານຂໍ້ມູນເປົ່າສຳລັບເປີດຮ້ານຈິງ (ແນະນຳ)', 'Clean Production Start (Recommended)')}
-                    </div>
-                    <div className="text-xs text-ink-muted">
-                      {pick('ไม่มีสินค้าตัวอย่างปะปน พร้อมให้คีย์สินค้าจริงทันที', 'ບໍ່ມີສິນຄ້າຕົວຢ່າງປົນ ພ້ອມເພີ່ມສິນຄ້າຈິງທັນທີ', 'No sample clutter; ready for real items')}
-                    </div>
-                  </div>
-                </label>
-                <label className="flex items-start gap-2.5 rounded-[4px] border border-hairline bg-canvas p-3.5 cursor-pointer transition-colors duration-200 hover:border-primary focus-within:ring-2 focus-within:ring-primary/25">
-                  <input
-                    type="radio"
-                    name="seedMode"
-                    checked={loadDemoSampleCatalog}
-                    onChange={() => setLoadDemoSampleCatalog(true)}
-                    className="mt-1 accent-primary focus-visible:ring-2 focus-visible:ring-primary"
-                  />
-                  <div>
-                    <div className="text-sm font-medium text-ink">
-                      {pick('โหลดชุดสินค้าตัวอย่างเพื่อฝึกใช้งาน', 'ໂຫຼດຊຸດສິນຄ້າຕົວຢ່າງເພື່ອທົດລອງ', 'Load Demo Sample Catalog')}
-                    </div>
-                    <div className="text-xs text-ink-muted">
-                      {countryCode === 'LA'
-                        ? pick('สร้างตัวอย่างกาแฟลาว 35,000 ₭, เบียร์ลาว, หมูสามชั้นชั่งกิโล', 'ສ້າງຕົວຢ່າງ ກາເຟເຢັນລາວ 35,000 ₭, ເບຍລາວ, ຊີ້ນໝູຊັ່ງກິໂລ', 'Creates Lao coffee 35,000 ₭, Beerlao & weighted pork')
-                        : pick(
-                            'สร้างเมนูชานมไข่มุก น้ำดื่ม และหมูสามชั้นชั่งกิโลสำหรับทดสอบ',
-                            'ສ້າງເມນູຊານົມໄຂ່ມຸກ, ນ້ຳດື່ມ ແລະ ຊີ້ນໝູຊັ່ງກິໂລສຳລັບທົດສອບ',
-                            'Creates boba tea, bottled water & weighted pork demo items'
-                          )}
-                    </div>
-                  </div>
-                </label>
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => void handleStep1Next()}
-                className={`h-[50px] rounded-[48px] bg-primary px-8 font-google-display text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-              >
-                {pick('ถัดไป: ตั้งรหัสผ่านเจ้าของร้าน', 'ຕໍ່ໄປ: ຕັ້ງລະຫັດ PIN ເຈົ້າຂອງຮ້ານ', 'Next: Owner PIN & Recovery')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="space-y-6">
-            <div className="flex items-center gap-2.5">
-              <KeyRound className="h-5 w-5 text-primary shrink-0" />
-              <h2 className="font-google-display text-[22px] sm:text-[24px] font-normal text-ink">
-                {pick(
-                  'ตั้งรหัส PIN เจ้าของร้าน & รหัสวลีกู้คืนฉุกเฉิน',
-                  'ຕັ້ງລະຫັດ PIN ເຈົ້າຂອງຮ້ານ & ລະຫັດກູ້ຄືນສຸກເສີນ',
-                  'Owner PIN & Emergency Recovery Passphrase'
-                )}
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          {/* ==================== STEP 1: STORE BASICS ==================== */}
+          {step === 1 && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleStep1Next();
+              }}
+              className="space-y-5"
+            >
               <div>
-                <label htmlFor={`${uid}-owner-display`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {pick('ชื่อที่แสดงของเจ้าของร้าน', 'ຊື່ທີ່ສະແດງຂອງເຈົ້າຂອງຮ້ານ', 'Owner Display Name')}
-                </label>
-                <input
-                  id={`${uid}-owner-display`}
-                  type="text"
-                  value={ownerDisplayName}
-                  onChange={(e) => setOwnerDisplayName(e.target.value)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-              <div>
-                <label htmlFor={`${uid}-owner-user`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {pick('ชื่อบัญชี (Username)', 'ຊື່ບັນຊີ (Username)', 'Username')}
-                </label>
-                <input
-                  id={`${uid}-owner-user`}
-                  type="text"
-                  value={ownerUsername}
-                  onChange={(e) => setOwnerUsername(e.target.value)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-              <div>
-                <label htmlFor={`${uid}-owner-pin`} className="block text-xs font-medium text-primary-hover mb-1">
-                  {pick('ตั้งรหัส PIN เจ้าของร้าน (ตัวเลข 4–8 หลัก)', 'ຕັ້ງລະຫັດ PIN ເຈົ້າຂອງຮ້ານ (4–8 ຫຼັກ)', 'Set Owner PIN (4–8 digits)')}
-                </label>
-                <input
-                  id={`${uid}-owner-pin`}
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={8}
-                  placeholder={pick('เช่น 258099', 'ເຊັ່ນ 258099', 'e.g. 258099')}
-                  value={ownerPin}
-                  onChange={(e) => setOwnerPin(sanitizePinInput(e.target.value))}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-              <div>
-                <label htmlFor={`${uid}-owner-pin-confirm`} className="block text-xs font-medium text-primary-hover mb-1">
-                  {pick('ยืนยันรหัส PIN อีกครั้ง', 'ຢືນຢັນລະຫັດ PIN ອີກຄັ້ງ', 'Confirm Owner PIN')}
-                </label>
-                <input
-                  id={`${uid}-owner-pin-confirm`}
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={8}
-                  placeholder={pick('พิมพ์รหัส PIN ซ้ำอีกครั้ง', 'ພິມລະຫັດ PIN ຊ້ຳອີກຄັ້ງ', 'Re-enter PIN')}
-                  value={ownerPinConfirm}
-                  onChange={(e) => setOwnerPinConfirm(sanitizePinInput(e.target.value))}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor={`${uid}-recovery-phrase`} className="block text-xs font-medium text-ink-muted mb-1">
+                <h1
+                  id={`${uid}-wizard-title`}
+                  ref={stepHeadingRef}
+                  tabIndex={-1}
+                  className="font-google-display text-2xl sm:text-[28px] font-semibold tracking-[-0.02em] text-ink focus:outline-none"
+                >
+                  {pick('เริ่มตั้งค่าร้านของคุณ', 'ເລີ່ມຕັ້ງຄ່າຮ້ານຂອງທ່ານ', 'Set up your store')}
+                </h1>
+                <p className="mt-1.5 text-sm text-ink-muted">
                   {pick(
-                    'รหัสวลีกู้คืนฐานข้อมูลข้ามเครื่อง (Owner Recovery Passphrase — อย่างน้อย 12 ตัวอักษร)',
-                    'ລະຫັດກູ້ຄືນຖານຂໍ້ມູນຂ້າມເຄື່ອງ (Owner Recovery Passphrase — ຢ່າງໜ້ອຍ 12 ຕົວອັກສອນ)',
-                    'Owner Recovery Passphrase (min 12 characters)'
-                  )}
-                </label>
-                <input
-                  id={`${uid}-recovery-phrase`}
-                  type="text"
-                  value={recoveryPassphrase}
-                  onChange={(e) => setRecoveryPassphrase(e.target.value)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-ink ${UI_INTERACTION.focusControl}`}
-                />
-                <p className="text-xs text-ink-muted mt-1">
-                  {pick(
-                    'ใช้สำหรับถอดรหัสไฟล์สำรองและย้ายฐานข้อมูลกรณีเมนบอร์ดเครื่องเดิมเสีย',
-                    'ໃຊ້ສຳລັບຖອດລະຫັດໄຟລ໌ສຳຮອງ ແລະ ຍ້າຍຖານຂໍ້ມູນກໍລະນີເມນບອດເຄື່ອງເດີມເສຍ',
-                    'Used to decrypt backup files and migrate the database if hardware fails'
+                    'กรอกข้อมูลพื้นฐานไม่กี่อย่างก็พร้อมขายได้เลย ตั้งค่าอื่นปรับเพิ่มทีหลังได้ทุกเมื่อ',
+                    'ປ້ອນຂໍ້ມູນພື້ນຖານບໍ່ເທົ່າໃດຢ່າງກໍພ້ອມຂາຍໄດ້ເລີຍ ຕັ້ງຄ່າອື່ນປັບເພີ່ມພາຍຫຼັງໄດ້ຕະຫຼອດ',
+                    'Just a few essentials to get started — you can adjust everything later in Settings.'
                   )}
                 </p>
               </div>
-            </div>
 
-            <div className="flex flex-wrap justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className={`h-[50px] rounded-[48px] border border-hairline bg-canvas px-6 font-google-display text-sm font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
-              >
-                {pick('ย้อนกลับ', 'ກັບຄືນ', 'Back')}
-              </button>
-              <button
-                type="button"
-                onClick={handleStep2Next}
-                className={`h-[50px] rounded-[48px] bg-primary px-8 font-google-display text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-              >
-                {pick('ถัดไป: ตั้งค่าเครื่องพิมพ์ใบเสร็จ', 'ຕໍ່ໄປ: ຕັ້ງຄ່າເຄື່ອງພິມໃບບິນ', 'Next: Thermal Printer')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="space-y-6">
-            <div className="flex items-center gap-2.5">
-              <Printer className="h-5 w-5 text-primary shrink-0" />
-              <h2 className="font-google-display text-[22px] sm:text-[24px] font-normal text-ink">
-                {pick(
-                  'เชื่อมต่อเครื่องพิมพ์ใบเสร็จความร้อน & เงินทอนเปิดกะแรก',
-                  'ເຊື່ອມຕໍ່ເຄື່ອງພິມໃບບິນຄວາມຮ້ອນ & ເງິນທອນເປີດກະທຳອິດ',
-                  'Thermal Receipt Printer & Initial Cash Float'
-                )}
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                {
-                  id: 'WINDOWS_RAW_USB' as const,
-                  title: pick('สาย USB (Windows Raw Spooler)', 'ສາຍ USB (Windows Raw Spooler)', 'USB Raw Spooler (Windows)'),
-                  sub: pick(
-                    'ส่งชุดคำสั่ง ESC/POS + เตะลิ้นชัก RJ11 ผ่านไดรเวอร์ USB โดยตรง',
-                    'ສົ່ງຄຳສັ່ງ ESC/POS + ເປີດລິ້ນຊັກ RJ11 ຜ່ານໄດຣເວີ USB ໂດຍກົງ',
-                    'Send ESC/POS + RJ11 drawer kick directly over USB driver'
-                  ),
-                },
-                {
-                  id: 'LAN_TCP_9100' as const,
-                  title: pick('สายแลน LAN (TCP Port 9100)', 'ສາຍແລນ LAN (TCP Port 9100)', 'LAN / Ethernet (TCP 9100)'),
-                  sub: pick(
-                    'ส่งตรงไปยัง IP ของเครื่องพิมพ์ความร้อนในวงแลน',
-                    'ສົ່ງກົງໄປຍັງ IP ຂອງເຄື່ອງພິມຄວາມຮ້ອນໃນວົງແລນ',
-                    'Send directly to network thermal printer IP address'
-                  ),
-                },
-                {
-                  id: 'BROWSER_PRINT_DIALOG' as const,
-                  title: 'Windows Print Dialog (@media print)',
-                  sub: pick(
-                    'พิมพ์ผ่านหน้าต่างพรินเตอร์มาตรฐานของ Windows',
-                    'ພິມຜ່ານໜ້າຕ່າງປຣິນເຕີມາດຕະຖານຂອງ Windows',
-                    'Print via standard Windows system print dialog'
-                  ),
-                },
-                {
-                  id: 'SIMULATED_MEMORY' as const,
-                  title: pick(
-                    'โหมดจำลองบนหน้าจอ (ยังไม่มีเครื่องพิมพ์)',
-                    'ໂໝດຈຳລອງເທິງໜ້າຈໍ (ຍັງບໍ່ມີເຄື່ອງພິມ)',
-                    'On-Screen Simulator (No Printer Connected)'
-                  ),
-                  sub: pick(
-                    'แสดงตัวอย่างใบเสร็จบนหน้าจอโดยไม่ส่งออกพอร์ต',
-                    'ສະແດງຕົວຢ່າງໃບບິນເທິງໜ້າຈໍໂດຍບໍ່ສົ່ງອອກພອດ',
-                    'Preview receipts on screen without hardware port output'
-                  ),
-                },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPrinterMode(m.id)}
-                  className={`rounded-[4px] border p-4 text-left ${UI_INTERACTION.focusButton} ${
-                    printerMode === m.id
-                      ? 'border-primary bg-primary-soft/50'
-                      : 'border-hairline bg-canvas hover:border-primary'
-                  }`}
-                >
-                  <div className="font-google-display text-sm font-medium text-ink">
-                    {m.title}
-                  </div>
-                  <div className="text-xs text-ink-muted mt-1">{m.sub}</div>
-                </button>
-              ))}
-            </div>
-
-            {printerMode === 'WINDOWS_RAW_USB' && (
-              <div>
-                <label htmlFor={`${uid}-wiz-winprn`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {pick(
-                    'เลือกชื่อเครื่องพิมพ์ใบเสร็จใน Windows',
-                    'ເລືອກຊື່ເຄື່ອງພິມໃບບິນໃນ Windows',
-                    'Select Windows Receipt Printer'
-                  )}
-                </label>
-                {discoveredPrinters.length > 0 ? (
-                  <select
-                    id={`${uid}-wiz-winprn`}
-                    value={windowsPrinterName}
-                    onChange={(e) => setWindowsPrinterName(e.target.value)}
-                    className={`h-12 w-full rounded-[4px] border border-hairline bg-canvas px-4 text-sm text-ink ${UI_INTERACTION.focusSelect}`}
+              {/* Country & Currency */}
+              <fieldset className="space-y-2.5">
+                <legend className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.04em] text-ink-muted">
+                  <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>{pick('ประเทศและสกุลเงิน', 'ປະເທດ ແລະ ສະກຸນເງິນ', 'Country & currency')}</span>
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    aria-pressed={countryCode === 'TH'}
+                    onClick={() => handleSelectCountry('TH')}
+                    className={`flex flex-col justify-start rounded-xl border p-4 text-left ${UI_INTERACTION.focusButton} ${
+                      countryCode === 'TH'
+                        ? 'border-primary bg-primary-soft/55 ring-1 ring-primary/30'
+                        : 'border-hairline bg-canvas hover:border-primary/60 hover:bg-surface-1/60'
+                    }`}
                   >
-                    {discoveredPrinters.map((p) => (
-                      <option key={p.name} value={p.name}>
-                        {p.name} ({p.portName})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    id={`${uid}-wiz-winprn`}
-                    type="text"
-                    placeholder={pick(
-                      'เช่น XP-80C หรือ EPSON TM-T82 Receipt',
-                      'ເຊັ່ນ XP-80C ຫຼື EPSON TM-T82 Receipt',
-                      'e.g. XP-80C or EPSON TM-T82 Receipt'
-                    )}
-                    value={windowsPrinterName}
-                    onChange={(e) => setWindowsPrinterName(e.target.value)}
-                    className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-sm text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
-                  />
-                )}
-              </div>
-            )}
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="font-google-display text-[15px] font-semibold text-ink">
+                        {pick('ประเทศไทย · บาท (฿)', 'ປະເທດໄທ · ບາດ (฿)', 'Thailand · THB (฿)')}
+                      </span>
+                      {countryCode === 'TH' && (
+                        <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      {pick(
+                        'ภาษี 7% · ใบเสร็จมาตรฐานไทย · รับโอนพร้อมเพย์',
+                        'ອາກອນ 7% · ໃບບິນມາດຕະຖານໄທ · ຮັບໂອນ PromptPay',
+                        '7% VAT · Thai receipts · PromptPay QR'
+                      )}
+                    </p>
+                  </button>
 
-            {printerMode === 'LAN_TCP_9100' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label htmlFor={`${uid}-wiz-tcphost`} className="block text-xs font-medium text-ink-muted mb-1">
-                    {pick('IP Address เครื่องพิมพ์', 'IP Address ເຄື່ອງພິມ', 'Printer IP Address')}
+                  <button
+                    type="button"
+                    aria-pressed={countryCode === 'LA'}
+                    onClick={() => handleSelectCountry('LA')}
+                    className={`flex flex-col justify-start rounded-xl border p-4 text-left ${UI_INTERACTION.focusButton} ${
+                      countryCode === 'LA'
+                        ? 'border-primary bg-primary-soft/55 ring-1 ring-primary/30'
+                        : 'border-hairline bg-canvas hover:border-primary/60 hover:bg-surface-1/60'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="font-google-display text-[15px] font-semibold text-ink">
+                        {pick('สปป.ลาว · กีบ (₭)', 'ສປປ.ລາວ · ກີບ (₭)', 'Lao PDR · LAK (₭)')}
+                      </span>
+                      {countryCode === 'LA' && (
+                        <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      {pick(
+                        'ภาษี 10% หรือ 0% · รับโอน LAOQR / OnePay · ปัดเศษเงินสด',
+                        'ອມພ 10% ຫຼື 0% · ຮັບໂອນ LAOQR / OnePay · ປັດເສດເງິນສົດ',
+                        '10% or 0% VAT · LAOQR / OnePay · Cash rounding'
+                      )}
+                    </p>
+                  </button>
+                </div>
+              </fieldset>
+
+              {/* Business Type */}
+              <fieldset className="space-y-2.5">
+                <legend className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.04em] text-ink-muted">
+                  <Store className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>{pick('ประเภทร้านค้าของคุณ', 'ປະເພດຮ້ານຄ້າຂອງທ່ານ', 'Store type')}</span>
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {[
+                    {
+                      id: 'HOSPITALITY' as const,
+                      icon: Coffee,
+                      title: pick('คาเฟ่ / ร้านอาหาร', 'ຄາເຟ່ / ຮ້ານອາຫານ', 'Café / Restaurant'),
+                      sub: pick(
+                        'ปุ่มเมนูภาพใหญ่ สั่งเข้าครัว และตัดสต็อกตามสูตร',
+                        'ປຸ່ມເມນູພາບໃຫຍ່ ສົ່ງເຂົ້າຄົວ ແລະ ຕັດສະຕັອກຕາມສູດ',
+                        'Visual menu tiles, kitchen screen & recipes'
+                      ),
+                    },
+                    {
+                      id: 'RETAIL' as const,
+                      icon: ShoppingBag,
+                      title: pick('ร้านค้าปลีก / มินิมาร์ท', 'ຮ້ານຂາຍຍ່ອຍ / ມິນິມາດ', 'Retail / Minimart'),
+                      sub: pick(
+                        'เน้นยิงบาร์โค้ดไว และชั่งน้ำหนักสินค้า',
+                        'ເນັ້ນຍິງບາໂຄດໄວ ແລະ ຊັ່ງນ້ຳໜັກສິນຄ້າ',
+                        'Fast barcode scanning & weighted items'
+                      ),
+                    },
+                    {
+                      id: 'HYBRID' as const,
+                      icon: Layers,
+                      title: pick('ร้านผสมครบวงจร', 'ຮ້ານປະສົມຄົບວົງຈອນ', 'All-in-One'),
+                      sub: pick(
+                        'เปิดใช้ครบทุกฟีเจอร์ สลับหน้าจอขายได้อิสระ',
+                        'ເປີດໃຊ້ຄົບທຸກຟີເຈີ ສະຫຼັບໜ້າຂາຍໄດ້ອິດສະຫຼະ',
+                        'Every retail & restaurant feature enabled'
+                      ),
+                    },
+                  ].map((p) => {
+                    const Icon = p.icon;
+                    const active = businessProfile === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setBusinessProfile(p.id)}
+                        className={`flex flex-col justify-start rounded-xl border p-4 text-left space-y-2 ${UI_INTERACTION.focusButton} ${
+                          active
+                            ? 'border-primary bg-primary-soft/55 ring-1 ring-primary/30'
+                            : 'border-hairline bg-canvas hover:border-primary/60 hover:bg-surface-1/60'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span
+                            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${
+                              active ? 'bg-primary text-white' : 'bg-surface-2 text-ink-soft'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                          {active && (
+                            <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div>
+                          <div className="font-google-display text-sm font-semibold text-ink">
+                            {p.title}
+                          </div>
+                          <div className="mt-0.5 text-xs text-ink-muted leading-relaxed">
+                            {p.sub}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Essential Store Name & Quick Payment Field */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className={countryCode === 'LA' ? 'sm:col-span-2' : ''}>
+                  <label
+                    htmlFor={`${uid}-store-name`}
+                    className="block text-xs font-semibold text-ink mb-1.5"
+                  >
+                    {pick('ชื่อร้านของคุณ', 'ຊື່ຮ້ານຂອງທ່ານ', 'Store name')}{' '}
+                    <span className="text-danger" aria-hidden="true">
+                      *
+                    </span>
                   </label>
                   <input
-                    id={`${uid}-wiz-tcphost`}
+                    id={`${uid}-store-name`}
+                    name="storeName"
                     type="text"
-                    value={tcpHost}
-                    onChange={(e) => setTcpHost(e.target.value)}
-                    className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-sm text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                    required
+                    enterKeyHint="next"
+                    value={storeName}
+                    onChange={(e) => {
+                      setStoreName(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder={pick('เช่น คาเฟ่บ้านสวน', 'ເຊັ່ນ ຄາເຟ່ບ້ານສວນ', 'e.g. Garden Café')}
+                    className={inputClass}
+                  />
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    {pick(
+                      'จะแสดงบนหัวใบเสร็จให้ลูกค้าเห็น',
+                      'ຈະສະແດງເທິງຫົວໃບບິນໃຫ້ລູກຄ້າເຫັນ',
+                      'Printed at the top of customer receipts'
+                    )}
+                  </p>
+                </div>
+
+                {countryCode === 'TH' && (
+                  <div>
+                    <label
+                      htmlFor={`${uid}-promptpay`}
+                      className="block text-xs font-semibold text-ink mb-1.5"
+                    >
+                      {pick('เบอร์มือถือ / เลขพร้อมเพย์รับเงิน', 'ເບີໂທ / ເລກ PromptPay ຮັບເງິນ', 'PromptPay ID')}
+                    </label>
+                    <input
+                      id={`${uid}-promptpay`}
+                      name="promptPayId"
+                      type="text"
+                      inputMode="numeric"
+                      enterKeyHint="next"
+                      value={promptPayId}
+                      onChange={(e) => {
+                        setPromptPayId(e.target.value);
+                        if (errorMsg) setErrorMsg(null);
+                      }}
+                      placeholder="0812345678"
+                      className={`${inputClass} tabular-nums-google`}
+                    />
+                    <p className="mt-1 text-[11px] text-ink-muted">
+                      {pick(
+                        'ใช้สร้าง QR รับเงินโอนตรงยอดอัตโนมัติ',
+                        'ໃຊ້ສ້າງ QR ຮັບເງິນໂອນອັດຕະໂນມັດ',
+                        'Generates exact-amount QR codes at checkout'
+                      )}
+                    </p>
+                  </div>
+                )}
+
+                {countryCode === 'LA' && (
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor={`${uid}-store-addr`}
+                      className="block text-xs font-semibold text-ink mb-1.5"
+                    >
+                      {pick(
+                        'ที่อยู่ร้านบนใบเสร็จ (ใส่ทีหลังได้)',
+                        'ທີ່ຢູ່ຮ້ານເທິງໃບບິນ (ໃສ່ພາຍຫຼັງໄດ້)',
+                        'Store address on receipt (optional)'
+                      )}
+                    </label>
+                    <input
+                      id={`${uid}-store-addr`}
+                      name="storeAddress"
+                      type="text"
+                      autoComplete="street-address"
+                      placeholder={pick(
+                        'เช่น บ้านสีหอม เมืองจันทะบูลี นครหลวงเวียงจันทน์',
+                        'ເຊັ່ນ ບ້ານສີຫອມ, ເມືອງຈັນທະບູລີ, ນະຄອນຫຼວງວຽງຈັນ',
+                        'e.g. Chanthabouly, Vientiane'
+                      )}
+                      value={storeAddress}
+                      onChange={(e) => setStoreAddress(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Clean DB vs Sample Data */}
+              <fieldset className="space-y-2.5">
+                <legend className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.04em] text-ink-muted">
+                  <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>
+                    {pick('ต้องการเริ่มร้านแบบไหน?', 'ຕ້ອງການເລີ່ມຮ້ານແບບໃດ?', 'How would you like to start?')}
+                  </span>
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label
+                    className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition-colors duration-150 ${
+                      !loadDemoSampleCatalog
+                        ? 'border-primary bg-primary-soft/50'
+                        : 'border-hairline bg-canvas hover:border-primary/60'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="seedMode"
+                      checked={!loadDemoSampleCatalog}
+                      onChange={() => setLoadDemoSampleCatalog(false)}
+                      className="mt-1 h-4 w-4 accent-primary"
+                    />
+                    <div>
+                      <div className="text-sm font-semibold text-ink">
+                        {pick('เริ่มร้านใหม่แบบว่างเปล่า (แนะนำ)', 'ເລີ່ມຮ້ານໃໝ່ແບບວ່າງເປົ່າ (ແນະນຳ)', 'Start fresh & clean (Recommended)')}
+                      </div>
+                      <div className="mt-0.5 text-xs text-ink-muted">
+                        {pick(
+                          'ไม่มีสินค้าตัวอย่างปะปน พร้อมเพิ่มสินค้าจริงของร้านทันที',
+                          'ບໍ່ມີສິນຄ້າຕົວຢ່າງປົນ ພ້ອມເພີ່ມສິນຄ້າຈິງຂອງຮ້ານທັນທີ',
+                          'Empty catalog ready for your real products'
+                        )}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition-colors duration-150 ${
+                      loadDemoSampleCatalog
+                        ? 'border-primary bg-primary-soft/50'
+                        : 'border-hairline bg-canvas hover:border-primary/60'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="seedMode"
+                      checked={loadDemoSampleCatalog}
+                      onChange={() => setLoadDemoSampleCatalog(true)}
+                      className="mt-1 h-4 w-4 accent-primary"
+                    />
+                    <div>
+                      <div className="text-sm font-semibold text-ink">
+                        {pick('ใส่สินค้าตัวอย่างให้ลองกดเล่นก่อน', 'ໃສ່ສິນຄ້າຕົວຢ່າງໃຫ້ລອງກົດຫຼິ້ນກ່ອນ', 'Include sample items to try out')}
+                      </div>
+                      <div className="mt-0.5 text-xs text-ink-muted">
+                        {countryCode === 'LA'
+                          ? pick(
+                              'มีกาแฟลาว 35,000 ₭, เบียร์ลาว และสินค้าชั่งกิโลให้ทดลอง',
+                              'ມີກາເຟລາວ 35,000 ₭, ເບຍລາວ ແລະ ສິນຄ້າຊັ່ງກິໂລໃຫ້ທົດລອງ',
+                              'Adds sample Lao coffee, Beerlao & weighted items'
+                            )
+                          : pick(
+                              'มีชานมไข่มุก น้ำดื่ม และหมูสามชั้นชั่งกิโลให้ทดลองขาย',
+                              'ມີຊານົມໄຂ່ມຸກ, ນ້ຳດື່ມ ແລະ ຊີ້ນໝູຊັ່ງກິໂລໃຫ້ທົດລອງຂາຍ',
+                              'Adds sample tea, bottled water & weighted items'
+                            )}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              </fieldset>
+
+              {/* Progressive Disclosure: Optional Tax, Receipt & QR Settings */}
+              <details className="rube-disclosure rounded-xl border border-hairline bg-surface-1/70">
+                <summary className="flex items-center justify-between gap-3 px-4 py-3.5 text-xs font-semibold text-ink-soft hover:text-ink rounded-xl">
+                  <span>
+                    {pick(
+                      'ตั้งค่าเพิ่มเติม: ภาษี เลขผู้เสียภาษี และ QR ธนาคาร (ใส่ทีหลังได้)',
+                      'ຕັ້ງຄ່າເພີ່ມເຕີມ: ອາກອນ, ເລກຜູ້ເສຍອາກອນ ແລະ QR ທະນາຄານ (ໃສ່ພາຍຫຼັງໄດ້)',
+                      'Optional details: Tax ID, VAT & Bank QR (can set up later)'
+                    )}
+                  </span>
+                  <ChevronDown
+                    className="rube-disclosure-chevron h-4 w-4 shrink-0 text-ink-muted"
+                    aria-hidden="true"
+                  />
+                </summary>
+
+                <div className="border-t border-hairline/70 px-4 py-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <label htmlFor={`${uid}-tax-id`} className="block text-xs font-medium text-ink-muted mb-1">
+                      {countryCode === 'LA'
+                        ? pick('เลขประจำตัวผู้เสียภาษี (ถ้ามี)', 'ເລກປະຈຳຕົວຜູ້ເສຍອາກອນ TIN (ຖ້າມີ)', 'Tax ID / TIN (optional)')
+                        : pick('เลขประจำตัวผู้เสียภาษี 13 หลัก (ถ้ามี)', 'ເລກປະຈຳຕົວຜູ້ເສຍອາກອນ 13 ຫຼັກ (ຖ້າມີ)', 'Thai Tax ID (optional)')}
+                    </label>
+                    <input
+                      id={`${uid}-tax-id`}
+                      name="taxId"
+                      type="text"
+                      value={taxId}
+                      onChange={(e) => setTaxId(e.target.value)}
+                      className={`${inputClass} tabular-nums-google`}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor={`${uid}-rd-reg`} className="block text-xs font-medium text-ink-muted mb-1">
+                      {pick('รหัสเครื่องเก็บเงิน (ถ้ามี)', 'ລະຫັດເຄື່ອງເກັບເງິນ (ຖ້າມີ)', 'Register ID (optional)')}
+                    </label>
+                    <input
+                      id={`${uid}-rd-reg`}
+                      name="rdPosRegNo"
+                      type="text"
+                      value={rdPosRegNo}
+                      onChange={(e) => setRdPosRegNo(e.target.value)}
+                      className={`${inputClass} tabular-nums-google`}
+                    />
+                  </div>
+
+                  {countryCode === 'TH' ? (
+                    <div>
+                      <label htmlFor={`${uid}-branch-code`} className="block text-xs font-medium text-ink-muted mb-1">
+                        {pick('รหัสสาขา (00000 = สำนักงานใหญ่)', 'ລະຫັດສາຂາ (00000 = ສຳນັກງານໃຫຍ່)', 'Branch Code (00000 = HQ)')}
+                      </label>
+                      <input
+                        id={`${uid}-branch-code`}
+                        name="branchCode"
+                        type="text"
+                        value={branchCode}
+                        onChange={(e) => setBranchCode(e.target.value)}
+                        className={`${inputClass} tabular-nums-google`}
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label htmlFor={`${uid}-lao-vat`} className="block text-xs font-medium text-ink-muted mb-1">
+                          {pick('ภาษีมูลค่าเพิ่ม (VAT)', 'ອາກອນມູນຄ່າເພີ່ມ (ອມພ / VAT)', 'VAT rate')}
+                        </label>
+                        <select
+                          id={`${uid}-lao-vat`}
+                          name="laoVat"
+                          value={defaultTaxMode === 'NONE' ? 'NONE' : `${vatRateBps}:${defaultTaxMode}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'NONE') {
+                              setDefaultTaxMode('NONE');
+                              setVatRateBps(0);
+                            } else {
+                              const [bpsStr, modeStr] = val.split(':');
+                              setVatRateBps(Number(bpsStr) || 1000);
+                              setDefaultTaxMode((modeStr as TaxMode) || 'INCLUSIVE');
+                            }
+                          }}
+                          className={selectClass}
+                        >
+                          <option value="1000:INCLUSIVE">
+                            {pick('รวมภาษี 10% ในราคาขายแล้ว', 'ລວມອາກອນ 10% ໃນລາຄາຂາຍແລ້ວ', '10% VAT included in price')}
+                          </option>
+                          <option value="1000:EXCLUSIVE">
+                            {pick('บวกภาษี 10% เพิ่มท้ายบิล', 'ບວກອາກອນ 10% ເພີ່ມທ້າຍບິນ', '+10% VAT added at checkout')}
+                          </option>
+                          <option value="NONE">
+                            {pick('ไม่คิดภาษี (ร้านค้าขนาดเล็ก)', 'ບໍ່ຄິດອາກອນ (ຮ້ານຂະໜາດນ້ອຍ)', 'No VAT (Small shop)')}
+                          </option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${uid}-lao-rounding`} className="block text-xs font-medium text-ink-muted mb-1">
+                          {pick('การปัดเศษเงินสด', 'ການປັດເສດເງິນສົດ', 'Cash rounding')}
+                        </label>
+                        <select
+                          id={`${uid}-lao-rounding`}
+                          name="cashRounding"
+                          value={cashRoundingStepMajor}
+                          onChange={(e) =>
+                            setCashRoundingStepMajor(Number(e.target.value) as CashRoundingStepMajor)
+                          }
+                          className={selectClass}
+                        >
+                          <option value={0}>{pick('ไม่ปัดเศษ (คิดตามจริง)', 'ບໍ່ປັດເສດ (ຄິດຕາມຈິງ)', 'No rounding')}</option>
+                          <option value={500}>
+                            {pick('ปัดเศษลงทุก 500 ₭ (แนะนำ)', 'ປັດເສດລົງທຸກ 500 ₭ (ແນະນຳ)', 'Round down to 500 ₭ (Recommended)')}
+                          </option>
+                          <option value={1000}>
+                            {pick('ปัดเศษลงทุก 1,000 ₭', 'ປັດເສດລົງທຸກ 1,000 ₭', 'Round down to 1,000 ₭')}
+                          </option>
+                        </select>
+                      </div>
+
+                      {/* Optional LAOQR / BCEL OnePay */}
+                      <div className="sm:col-span-2 rounded-xl border border-hairline bg-canvas p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                            <QrCode className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                            <span>
+                              {pick(
+                                'รับโอนผ่าน QR ธนาคาร (LAOQR / BCEL OnePay)',
+                                'ຮັບໂອນຜ່ານ QR ທະນາຄານ (LAOQR / BCEL OnePay)',
+                                'Bank QR Payments (LAOQR / BCEL OnePay)'
+                              )}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={validatingLaoQr}
+                            onClick={() => void handleValidateOrSampleLaoQr(true)}
+                            className={`h-8 rounded-full border border-hairline bg-surface-1 px-3 text-xs font-medium text-primary hover:border-primary ${UI_INTERACTION.focusButton}`}
+                          >
+                            {pick('ลองสร้าง QR ตัวอย่าง', 'ລອງສ້າງ QR ຕົວຢ່າງ', 'Try sample QR')}
+                          </button>
+                        </div>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            id={`${uid}-laoqr-tpl`}
+                            type="text"
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            placeholder={pick(
+                              'วางข้อความจากป้าย QR ร้าน (หรือข้ามไปตั้งทีหลังได้)',
+                              'ວາງຂໍ້ຄວາມຈາກປ້າຍ QR ຮ້ານ (ຫຼື ຂ້າມໄປຕັ້ງພາຍຫຼັງໄດ້)',
+                              'Paste your store QR text (or set up later)'
+                            )}
+                            value={laoQrStaticTemplate}
+                            onChange={(e) => setLaoQrStaticTemplate(e.target.value)}
+                            className={`h-10 flex-1 rounded-xl border border-hairline px-3 text-xs text-ink font-mono-num placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                          />
+                          <button
+                            type="button"
+                            disabled={validatingLaoQr || !laoQrStaticTemplate.trim()}
+                            onClick={() => void handleValidateOrSampleLaoQr(false)}
+                            className={`h-10 rounded-full border border-primary bg-primary-soft px-4 text-xs font-medium text-primary-dark hover:bg-primary hover:text-white disabled:opacity-45 ${UI_INTERACTION.focusButton}`}
+                          >
+                            {pick('ตรวจสอบ QR', 'ກວດສອບ QR', 'Verify QR')}
+                          </button>
+                        </div>
+                        {laoQrPreviewUrl && (
+                          <div className="flex items-center gap-4 rounded-xl border border-hairline bg-surface-1 p-3">
+                            <img
+                              src={laoQrPreviewUrl}
+                              alt="LAOQR Preview"
+                              className="h-18 w-18 rounded-lg border border-hairline bg-white p-1 shrink-0"
+                            />
+                            <div className="text-xs space-y-1">
+                              <div className="font-semibold text-success">
+                                {pick(
+                                  'QR ถูกต้อง พร้อมสร้างยอดโอนอัตโนมัติ',
+                                  'QR ຖືກຕ້ອງ ພ້ອມສ້າງຍອດໂອນອັດຕະໂນມັດ',
+                                  'Valid QR — ready to generate exact payment amounts'
+                                )}
+                              </div>
+                              <div className="text-ink-muted tabular-nums-google">{laoQrPreviewMeta}</div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Optional Multi-Currency Cash */}
+                      <div className="sm:col-span-2 rounded-xl border border-hairline bg-canvas p-4 space-y-3">
+                        <label className="flex items-center gap-2.5 text-xs font-semibold text-ink cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={fxEnabled}
+                            onChange={(e) => setFxEnabled(e.target.checked)}
+                            className="h-4 w-4 accent-primary"
+                          />
+                          <span>
+                            {pick(
+                              'รับเงินสดบาทไทย (THB) หรือดอลลาร์ (USD) และทอนเป็นกีบ (LAK)',
+                              'ຮັບເງິນສົດບາດໄທ (THB) ຫຼື ໂດລາ (USD) ແລະ ທອນເປັນກີບ (LAK)',
+                              'Accept Thai Baht (THB) / US Dollar (USD) cash and give change in LAK'
+                            )}
+                          </span>
+                        </label>
+                        {fxEnabled && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            <div>
+                              <label htmlFor={`${uid}-wiz-fx-thb`} className="block text-ink-muted mb-1">
+                                {pick('1 บาท (THB) = กี่กีบ (LAK)', '1 ບາດ (THB) = ຈັກກີບ (LAK)', '1 THB = LAK')}
+                              </label>
+                              <input
+                                id={`${uid}-wiz-fx-thb`}
+                                type="text"
+                                inputMode="numeric"
+                                value={fxThbRateInput}
+                                onChange={(e) => setFxThbRateInput(e.target.value.replace(/\D/g, '').slice(0, 7))}
+                                className={`${inputClass} h-10 tabular-nums-google`}
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor={`${uid}-wiz-fx-usd`} className="block text-ink-muted mb-1">
+                                {pick('1 ดอลลาร์ (USD) = กี่กีบ (LAK)', '1 ໂດລາ (USD) = ຈັກກີບ (LAK)', '1 USD = LAK')}
+                              </label>
+                              <input
+                                id={`${uid}-wiz-fx-usd`}
+                                type="text"
+                                inputMode="numeric"
+                                value={fxUsdRateInput}
+                                onChange={(e) => setFxUsdRateInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                                className={`${inputClass} h-10 tabular-nums-google`}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </details>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="submit"
+                  enterKeyHint="next"
+                  className={`inline-flex h-12 items-center gap-2 rounded-full bg-primary px-7 font-google-display text-sm font-semibold text-white shadow-sm hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                >
+                  <span>{pick('ถัดไป: ตั้งรหัสผ่าน', 'ຕໍ່ໄປ: ຕັ້ງລະຫັດຜ່ານ', 'Continue to Owner PIN')}</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ==================== STEP 2: OWNER PIN ==================== */}
+          {step === 2 && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleStep2Next();
+              }}
+              className="space-y-6"
+            >
+              <div>
+                <h1
+                  id={`${uid}-wizard-title`}
+                  ref={stepHeadingRef}
+                  tabIndex={-1}
+                  className="font-google-display text-2xl sm:text-[28px] font-semibold tracking-[-0.02em] text-ink focus:outline-none"
+                >
+                  {pick('ตั้งรหัสผ่านเจ้าของร้าน', 'ຕັ້ງລະຫັດຜ່ານເຈົ້າຂອງຮ້ານ', 'Create your owner PIN')}
+                </h1>
+                <p className="mt-1.5 text-sm text-ink-muted">
+                  {pick(
+                    'ใช้รหัส PIN นี้สำหรับเข้าจัดการตั้งค่าร้าน ดูรายงานยอดขาย และอนุมัติการยกเลิกบิล',
+                    'ໃຊ້ລະຫັດ PIN ນີ້ສຳລັບຈັດການຕັ້ງຄ່າຮ້ານ, ເບິ່ງລາຍງານຍອດຂາຍ ແລະ ອະນຸມັດການຍົກເລີກບິນ',
+                    'Use this PIN to manage settings, view profit reports, and approve voided bills.'
+                  )}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor={`${uid}-owner-display`} className="block text-xs font-semibold text-ink mb-1.5">
+                    {pick('ชื่อเจ้าของร้าน', 'ຊື່ເຈົ້າຂອງຮ້ານ', 'Owner name')}
+                  </label>
+                  <input
+                    id={`${uid}-owner-display`}
+                    name="ownerDisplayName"
+                    type="text"
+                    autoComplete="name"
+                    value={ownerDisplayName}
+                    onChange={(e) => setOwnerDisplayName(e.target.value)}
+                    className={inputClass}
                   />
                 </div>
                 <div>
-                  <label htmlFor={`${uid}-wiz-tcpport`} className="block text-xs font-medium text-ink-muted mb-1">
-                    TCP Port
+                  <label htmlFor={`${uid}-owner-user`} className="block text-xs font-semibold text-ink mb-1.5">
+                    {pick('ชื่อบัญชีผู้ใช้', 'ຊື່ບັນຊີຜູ້ໃຊ້', 'Username')}
                   </label>
                   <input
-                    id={`${uid}-wiz-tcpport`}
+                    id={`${uid}-owner-user`}
+                    name="ownerUsername"
                     type="text"
-                    value={tcpPort}
-                    onChange={(e) => setTcpPort(e.target.value)}
-                    className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-sm text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                    autoComplete="username"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={ownerUsername}
+                    onChange={(e) => setOwnerUsername(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor={`${uid}-owner-pin`} className="text-xs font-semibold text-ink">
+                      {pick('ตั้งรหัส PIN (ตัวเลข 4–8 หลัก)', 'ຕັ້ງລະຫັດ PIN (ຕົວເລກ 4–8 ຫຼັກ)', 'Owner PIN (4–8 digits)')}{' '}
+                      <span className="text-danger" aria-hidden="true">
+                        *
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      aria-pressed={showPin}
+                      onClick={() => setShowPin((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                    >
+                      {showPin ? (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{pick('ซ่อน', 'ເຊື່ອງ', 'Hide')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{pick('แสดง', 'ສະແດງ', 'Show')}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <input
+                    id={`${uid}-owner-pin`}
+                    name="ownerPin"
+                    type={showPin ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    placeholder={pick('เช่น 258099', 'ເຊັ່ນ 258099', 'e.g. 258099')}
+                    value={ownerPin}
+                    onChange={(e) => {
+                      setOwnerPin(sanitizePinInput(e.target.value));
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    className={`${inputClass} tabular-nums-google tracking-widest`}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor={`${uid}-owner-pin-confirm`} className="block text-xs font-semibold text-ink mb-1.5">
+                    {pick('ยืนยันรหัส PIN อีกครั้ง', 'ຢືນຢັນລະຫັດ PIN ອີກຄັ້ງ', 'Confirm PIN')}{' '}
+                    <span className="text-danger" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <input
+                    id={`${uid}-owner-pin-confirm`}
+                    name="ownerPinConfirm"
+                    type={showPin ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    placeholder={pick('พิมพ์รหัส PIN ซ้ำอีกครั้ง', 'ພິມລະຫັດ PIN ຊ້ຳອີກຄັ້ງ', 'Re-enter PIN')}
+                    value={ownerPinConfirm}
+                    onChange={(e) => {
+                      setOwnerPinConfirm(sanitizePinInput(e.target.value));
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    className={`${inputClass} tabular-nums-google tracking-widest`}
                   />
                 </div>
               </div>
-            )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor={`${uid}-wiz-width`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {pick('ขนาดหน้ากว้างกระดาษความร้อน', 'ຂະໜາດໜ້າກວ້າງກະດາດຄວາມຮ້ອນ', 'Thermal Paper Width')}
-                </label>
-                <select
-                  id={`${uid}-wiz-width`}
-                  value={paperWidthMm}
-                  onChange={(e) => setPaperWidthMm(Number(e.target.value) === 58 ? 58 : 80)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline bg-canvas px-4 text-sm text-ink ${UI_INTERACTION.focusSelect}`}
-                >
-                  <option value={80}>
+              {/* Friendly Recovery Password Box */}
+              <div className="rounded-xl border border-hairline bg-surface-1/75 p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                  <KeyRound className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                  <label htmlFor={`${uid}-recovery-phrase`}>
                     {pick(
-                      '80 มม. มาตรฐานเคาน์เตอร์ (576 dots @ 203-DPI)',
-                      '80 ມມ. ມາດຕະຖານເຄົາເຕີ (576 dots @ 203-DPI)',
-                      '80mm Standard Counter (576 dots @ 203-DPI)'
+                      'รหัสลับสำหรับกู้คืนข้อมูลร้าน (อย่างน้อย 12 ตัวอักษร)',
+                      'ລະຫັດລັບສຳລັບກູ້ຄືນຂໍ້ມູນຮ້ານ (ຢ່າງໜ້ອຍ 12 ຕົວອັກສອນ)',
+                      'Store backup password (at least 12 characters)'
                     )}
-                  </option>
-                  <option value={58}>
-                    {pick(
-                      '58 มม. เครื่องขนาดกะทัดรัด (384 dots @ 203-DPI)',
-                      '58 ມມ. ເຄື່ອງຂະໜາດກະທັດຮັດ (384 dots @ 203-DPI)',
-                      '58mm Compact Thermal (384 dots @ 203-DPI)'
-                    )}
-                  </option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor={`${uid}-wiz-open-cash`} className="block text-xs font-medium text-ink-muted mb-1">
-                  {countryCode === 'LA'
-                    ? pick('เงินสดทอนตั้งต้นในลิ้นชักกะแรก (กีบ ₭)', 'ເງິນສົດທອນຕັ້ງຕົ້ນໃນລິ້ນຊັກກະທຳອິດ (ກີບ ₭)', 'Initial Opening Cash Float (LAK ₭)')
-                    : pick('เงินสดทอนตั้งต้นในลิ้นชักกะแรก (บาท)', 'ເງິນສົດທອນຕັ້ງຕົ້ນໃນລິ້ນຊັກກະທຳອິດ (ບາດ)', 'Initial Opening Cash Float (THB ฿)')}
-                </label>
+                  </label>
+                </div>
                 <input
-                  id={`${uid}-wiz-open-cash`}
+                  id={`${uid}-recovery-phrase`}
+                  name="recoveryPassphrase"
                   type="text"
-                  value={openingCashBaht}
-                  onChange={(e) => setOpeningCashBaht(e.target.value)}
-                  className={`h-12 w-full rounded-[4px] border border-hairline px-4 text-sm text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-describedby={`${uid}-recovery-help`}
+                  value={recoveryPassphrase}
+                  onChange={(e) => {
+                    setRecoveryPassphrase(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className={inputClass}
                 />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className={`h-[50px] rounded-[48px] border border-hairline bg-canvas px-6 font-google-display text-sm font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
-              >
-                {pick('ย้อนกลับ', 'ກັບຄືນ', 'Back')}
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleCompleteSetup()}
-                className={`h-[50px] rounded-[48px] bg-primary px-8 font-google-display text-[15px] sm:text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-              >
-                {submitting
-                  ? pick(
-                      'กำลังสร้างฐานข้อมูล & กุญแจนิรภัย...',
-                      'ກຳລັງສ້າງຖານຂໍ້ມູນ & ກະແຈນິລະໄພ...',
-                      'Initializing Database & Security Keys...'
-                    )
-                  : pick(
-                      'ยืนยันตั้งค่าร้าน & สร้าง Recovery Kit',
-                      'ຢືນຢັນຕັ້ງຄ່າຮ້ານ & ສ້າງ Recovery Kit',
-                      'Finish Setup & Generate Recovery Kit'
-                    )}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 4 && completedData && (
-          <div className="space-y-6">
-            <div className="rounded-[8px] bg-primary-soft p-6 space-y-3">
-              <div className="flex items-center gap-2.5 text-primary-dark">
-                <CheckCircle2 className="h-6 w-6 shrink-0" />
-                <h2 className="font-google-display text-[22px] font-normal text-ink">
+                <p id={`${uid}-recovery-help`} className="text-xs text-ink-muted leading-relaxed">
                   {pick(
-                    'ตั้งค่าระบบและสร้างกุญแจ Dual-KEK สำเร็จแล้ว',
-                    'ຕັ້ງຄ່າລະບົບ ແລະ ສ້າງກະແຈ Dual-KEK ສຳເລັດແລ້ວ',
-                    'System Configured & Dual-KEK Keys Generated'
+                    'ใช้สำหรับกู้คืนข้อมูลร้านเมื่อย้ายไปคอมพิวเตอร์เครื่องใหม่หรือเครื่องเดิมชำรุด (สามารถใช้รหัสที่ระบบตั้งให้หรือเปลี่ยนเองได้)',
+                    'ໃຊ້ສຳລັບກູ້ຄືນຂໍ້ມູນຮ້ານເມື່ອຍ້າຍໄປຄອມພິວເຕີເຄື່ອງໃໝ່ ຫຼື ເຄື່ອງເດີມເສຍ (ໃຊ້ຄ່າທີ່ລະບົບຕັ້ງໃຫ້ ຫຼື ປ່ຽນເອງໄດ້)',
+                    'Used to restore your store data on a new computer if this PC is ever replaced.'
                   )}
-                </h2>
+                </p>
               </div>
-              <p className="text-sm text-ink-soft">
-                {pick('กรุณากดดาวน์โหลดไฟล์ ', 'ກະລຸນາກົດດາວໂຫຼດໄຟລ໌ ', 'Please download ')}
-                <strong>{completedData.recoveryKitFilename}</strong>
-                {pick(
-                  ' เก็บไว้ในแฟลชไดรฟ์ของเจ้าของร้าน ก่อนเข้าสู่หน้าจอขายจริง',
-                  ' ເກັບໄວ້ໃນແຟລຊໄດຣຟ໌ຂອງເຈົ້າຂອງຮ້ານ ກ່ອນເຂົ້າສູ່ໜ້າຈໍຂາຍຈິງ',
-                  ' onto the owner USB drive before launching live POS mode.'
-                )}
-              </p>
 
-              <button
-                type="button"
-                onClick={triggerDownloadRecoveryKit}
-                className={`inline-flex h-[50px] items-center gap-2 rounded-[48px] bg-canvas border border-hairline px-6 font-google-display text-sm font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
-              >
-                <Download className="h-4 w-4" />
-                {pick(
-                  'ดาวน์โหลดไฟล์กู้คืนฉุกเฉิน (.recovery-kit)',
-                  'ດາວໂຫຼດໄຟລ໌ກູ້ຄືນສຸກເສີນ (.recovery-kit)',
-                  'Download Emergency Recovery Kit (.recovery-kit)'
-                )}
-              </button>
-            </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep(1);
+                  }}
+                  className={`inline-flex h-12 items-center gap-2 rounded-full border border-hairline bg-canvas px-6 font-google-display text-sm font-medium text-ink-soft hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>{pick('ย้อนกลับ', 'ກັບຄືນ', 'Back')}</span>
+                </button>
+                <button
+                  type="submit"
+                  enterKeyHint="next"
+                  className={`inline-flex h-12 items-center gap-2 rounded-full bg-primary px-7 font-google-display text-sm font-semibold text-white shadow-sm hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                >
+                  <span>{pick('ถัดไป: เครื่องพิมพ์ใบเสร็จ', 'ຕໍ່ໄປ: ເຄື່ອງພິມໃບບິນ', 'Continue to Printer')}</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </form>
+          )}
 
-            <div className="rounded-[4px] border border-hairline p-4 text-xs text-ink-muted flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-primary shrink-0" />
-              <span>
-                {pick('ไฟล์ ', 'ໄຟລ໌ ', 'File ')}
-                <code>keystore.manifest.json</code>
-                {pick(' ถูกบันทึกแบบ Atomic (', ' ຖືກບັນທຶກແບບ Atomic (', ' saved atomically (')}
-                <code>.part + fsync</code>
-                {pick(') เรียบร้อยแล้ว', ') ຮຽບຮ້ອຍແລ້ວ', ') successfully.')}
-              </span>
-            </div>
+          {/* ==================== STEP 3: PRINTER & STARTING CASH ==================== */}
+          {step === 3 && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleCompleteSetup();
+              }}
+              className="space-y-6"
+            >
+              <div>
+                <h1
+                  id={`${uid}-wizard-title`}
+                  ref={stepHeadingRef}
+                  tabIndex={-1}
+                  className="font-google-display text-2xl sm:text-[28px] font-semibold tracking-[-0.02em] text-ink focus:outline-none"
+                >
+                  {pick(
+                    'เครื่องพิมพ์ใบเสร็จ & เงินทอนเริ่มต้น',
+                    'ເຄື່ອງພິມໃບບິນ & ເງິນທອນເລີ່ມຕົ້ນ',
+                    'Receipt printer & starting cash'
+                  )}
+                </h1>
+                <p className="mt-1.5 text-sm text-ink-muted">
+                  {pick(
+                    'หากยังไม่มีเครื่องพิมพ์สามารถเลือกดูบนหน้าจอก่อน และมาเชื่อมต่อเพิ่มทีหลังได้',
+                    'ຫາກຍັງບໍ່ມີເຄື່ອງພິມສາມາດເລືອກເບິ່ງເທິງໜ້າຈໍກ່ອນ ແລະ ມາເຊື່ອມຕໍ່ເພີ່ມພາຍຫຼັງໄດ້',
+                    'No printer yet? You can preview receipts on screen and connect a printer anytime.'
+                  )}
+                </p>
+              </div>
 
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => void onCompleted(completedData.ownerUser)}
-                className={`flex h-[50px] items-center gap-2 rounded-[48px] bg-primary px-8 font-google-display text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-              >
-                <Building2 className="h-4 w-4" />
-                {downloadedKit
-                  ? pick('เข้าสู่หน้าขายจริงทันที', 'ເຂົ້າສູ່ໜ້າຂາຍຈິງທັນທີ', 'Enter Live POS Now')
-                  : pick('รับทราบและเข้าสู่หน้าขายจริง', 'ຮັບຊາບ ແລະ ເຂົ້າສູ່ໜ້າຂາຍຈິງ', 'Acknowledge & Enter Live POS')}
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  {
+                    id: 'WINDOWS_RAW_USB' as const,
+                    icon: Usb,
+                    title: pick('เครื่องพิมพ์เสียบสาย USB', 'ເຄື່ອງພິມສຽບສາຍ USB', 'USB Receipt Printer'),
+                    sub: pick(
+                      'ต่อสาย USB เข้าเครื่องคอมพิวเตอร์ (เปิดลิ้นชักเก็บเงินอัตโนมัติ)',
+                      'ຕໍ່ສາຍ USB ເຂົ້າຄອມພິວເຕີ (ເປີດລິ້ນຊັກເກັບເງິນອັດຕະໂນມັດ)',
+                      'Connected via USB cable (auto-opens cash drawer)'
+                    ),
+                  },
+                  {
+                    id: 'LAN_TCP_9100' as const,
+                    icon: Network,
+                    title: pick('เครื่องพิมพ์ต่อสายแลน / Wi-Fi', 'ເຄື່ອງພິມຕໍ່ສາຍແລນ / Wi-Fi', 'Network Printer (LAN / Wi-Fi)'),
+                    sub: pick(
+                      'เชื่อมต่อผ่านเครือข่ายในร้านด้วยหมายเลขเครื่อง (IP)',
+                      'ເຊື່ອມຕໍ່ຜ່ານເຄືອຂ່າຍໃນຮ້ານດ້ວຍໝາຍເລກ IP',
+                      'Connect over your shop network via IP address'
+                    ),
+                  },
+                  {
+                    id: 'BROWSER_PRINT_DIALOG' as const,
+                    icon: Printer,
+                    title: pick('เครื่องพิมพ์ทั่วไปของ Windows', 'ເຄື່ອງພິມທົ່ວໄປຂອງ Windows', 'Standard Windows Printer'),
+                    sub: pick(
+                      'สั่งพิมพ์ผ่านหน้าต่างเลือกเครื่องพิมพ์ของ Windows',
+                      'ສັ່ງພິມຜ່ານໜ້າຕ່າງເລືອກເຄື່ອງພິມຂອງ Windows',
+                      'Print using the standard Windows print dialog'
+                    ),
+                  },
+                  {
+                    id: 'SIMULATED_MEMORY' as const,
+                    icon: Monitor,
+                    title: pick('ยังไม่มีเครื่องพิมพ์ (ดูบนหน้าจอ)', 'ຍັງບໍ່ມີເຄື່ອງພິມ (ເບິ່ງເທິງໜ້າຈໍ)', 'No Printer Yet (On-Screen)'),
+                    sub: pick(
+                      'แสดงใบเสร็จตัวอย่างบนหน้าจอ เริ่มขายได้ทันที',
+                      'ສະແດງໃບບິນຕົວຢ່າງເທິງໜ້າຈໍ ເລີ່ມຂາຍໄດ້ທັນທີ',
+                      'Preview receipts on screen and start selling right away'
+                    ),
+                  },
+                ].map((m) => {
+                  const Icon = m.icon;
+                  const active = printerMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setPrinterMode(m.id)}
+                      className={`rounded-xl border p-4 text-left flex items-start gap-3 ${UI_INTERACTION.focusButton} ${
+                        active
+                          ? 'border-primary bg-primary-soft/55 ring-1 ring-primary/30'
+                          : 'border-hairline bg-canvas hover:border-primary/60 hover:bg-surface-1/60'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                          active ? 'bg-primary text-white' : 'bg-surface-2 text-ink-soft'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-google-display text-sm font-semibold text-ink">
+                          {m.title}
+                        </div>
+                        <div className="mt-0.5 text-xs text-ink-muted leading-relaxed">
+                          {m.sub}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {printerMode === 'WINDOWS_RAW_USB' && (
+                <div>
+                  <label htmlFor={`${uid}-wiz-winprn`} className="block text-xs font-semibold text-ink mb-1.5">
+                    {pick('เลือกชื่อเครื่องพิมพ์ใบเสร็จ', 'ເລືອກຊື່ເຄື່ອງພິມໃບບິນ', 'Select receipt printer')}
+                  </label>
+                  {discoveredPrinters.length > 0 ? (
+                    <select
+                      id={`${uid}-wiz-winprn`}
+                      value={windowsPrinterName}
+                      onChange={(e) => setWindowsPrinterName(e.target.value)}
+                      className={selectClass}
+                    >
+                      {discoveredPrinters.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={`${uid}-wiz-winprn`}
+                      type="text"
+                      placeholder={pick(
+                        'เช่น XP-80C หรือ EPSON TM-T82 (เว้นว่างไว้ก่อนได้)',
+                        'ເຊັ່ນ XP-80C ຫຼື EPSON TM-T82 (ປະວ່າງໄວ້ກ່ອນໄດ້)',
+                        'e.g. XP-80C or EPSON TM-T82 (optional)'
+                      )}
+                      value={windowsPrinterName}
+                      onChange={(e) => setWindowsPrinterName(e.target.value)}
+                      className={inputClass}
+                    />
+                  )}
+                </div>
+              )}
+
+              {printerMode === 'LAN_TCP_9100' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor={`${uid}-wiz-tcphost`} className="block text-xs font-semibold text-ink mb-1.5">
+                      {pick('หมายเลข IP ของเครื่องพิมพ์', 'ໝາຍເລກ IP ຂອງເຄື່ອງພິມ', 'Printer IP address')}
+                    </label>
+                    <input
+                      id={`${uid}-wiz-tcphost`}
+                      type="text"
+                      value={tcpHost}
+                      onChange={(e) => setTcpHost(e.target.value)}
+                      className={`${inputClass} tabular-nums-google`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`${uid}-wiz-tcpport`} className="block text-xs font-semibold text-ink mb-1.5">
+                      {pick('พอร์ต (ค่าเริ่มต้น 9100)', 'ພອດ (ຄ່າເລີ່ມຕົ້ນ 9100)', 'Port (default 9100)')}
+                    </label>
+                    <input
+                      id={`${uid}-wiz-tcpport`}
+                      type="text"
+                      inputMode="numeric"
+                      value={tcpPort}
+                      onChange={(e) => setTcpPort(e.target.value)}
+                      className={`${inputClass} tabular-nums-google`}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor={`${uid}-wiz-width`} className="block text-xs font-semibold text-ink mb-1.5">
+                    {pick('ขนาดกระดาษใบเสร็จ', 'ຂະໜາດກະດາດໃບບິນ', 'Receipt paper width')}
+                  </label>
+                  <select
+                    id={`${uid}-wiz-width`}
+                    value={paperWidthMm}
+                    onChange={(e) => setPaperWidthMm(Number(e.target.value) === 58 ? 58 : 80)}
+                    className={selectClass}
+                  >
+                    <option value={80}>
+                      {pick('กว้าง 80 มม. (ขนาดมาตรฐานทั่วไป)', 'ກວ້າງ 80 ມມ. (ຂະໜາດມາດຕະຖານທົ່ວໄປ)', '80 mm (Standard counter size)')}
+                    </option>
+                    <option value={58}>
+                      {pick('กว้าง 58 มม. (ขนาดเล็ก / พกพา)', 'ກວ້າງ 58 ມມ. (ຂະໜາດນ້ອຍ / ພົກພາ)', '58 mm (Compact / portable)')}
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor={`${uid}-wiz-open-cash`} className="block text-xs font-semibold text-ink mb-1.5">
+                    {countryCode === 'LA'
+                      ? pick('เงินทอนเริ่มต้นในลิ้นชัก (กีบ ₭)', 'ເງິນທອນເລີ່ມຕົ້ນໃນລິ້ນຊັກ (ກີບ ₭)', 'Starting cash in drawer (LAK ₭)')
+                      : pick('เงินทอนเริ่มต้นในลิ้นชัก (บาท ฿)', 'ເງິນທອນເລີ່ມຕົ້ນໃນລິ້ນຊັກ (ບາດ ฿)', 'Starting cash in drawer (THB ฿)')}
+                  </label>
+                  <input
+                    id={`${uid}-wiz-open-cash`}
+                    type="text"
+                    inputMode="decimal"
+                    value={openingCashBaht}
+                    onChange={(e) => setOpeningCashBaht(e.target.value)}
+                    className={`${inputClass} tabular-nums-google`}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep(2);
+                  }}
+                  className={`inline-flex h-12 items-center gap-2 rounded-full border border-hairline bg-canvas px-6 font-google-display text-sm font-medium text-ink-soft hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>{pick('ย้อนกลับ', 'ກັບຄືນ', 'Back')}</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  enterKeyHint="done"
+                  className={`inline-flex h-12 items-center gap-2 rounded-full bg-primary px-8 font-google-display text-sm font-semibold text-white shadow-sm hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                >
+                  <span>
+                    {submitting
+                      ? pick('กำลังเตรียมร้านของคุณ...', 'ກຳລັງກຽມຮ້ານຂອງທ່ານ...', 'Preparing your store...')
+                      : pick('บันทึกและเปิดใช้งานร้าน', 'ບັນທຶກ ແລະ ເປີດໃຊ້ງານຮ້ານ', 'Finish & open store')}
+                  </span>
+                  {!submitting && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ==================== STEP 4: ALL SET ==================== */}
+          {step === 4 && completedData && (
+            <div className="space-y-6 text-center py-2">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success-soft text-success">
+                <CheckCircle2 className="h-9 w-9" aria-hidden="true" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h1
+                  id={`${uid}-wizard-title`}
+                  ref={stepHeadingRef}
+                  tabIndex={-1}
+                  className="font-google-display text-2xl sm:text-[28px] font-semibold tracking-[-0.02em] text-ink focus:outline-none"
+                >
+                  {pick(
+                    'ตั้งค่าร้านของคุณเรียบร้อยแล้ว!',
+                    'ຕັ້ງຄ່າຮ້ານຂອງທ່ານສຳເລັດແລ້ວ!',
+                    'Your store is ready!'
+                  )}
+                </h1>
+                <p className="text-sm text-ink-muted max-w-md mx-auto">
+                  {pick(
+                    'แนะนำให้ดาวน์โหลดไฟล์กู้คืนร้านค้าเก็บไว้ในแฟลชไดรฟ์ เผื่อกรณีย้ายเครื่องหรือคอมพิวเตอร์เสียในอนาคต',
+                    'ແນະນຳໃຫ້ດາວໂຫຼດໄຟລ໌ກູ້ຄືນຮ້ານຄ້າເກັບໄວ້ໃນແຟລຊໄດຣຟ໌ ເພື່ອກໍລະນີຍ້າຍເຄື່ອງ ຫຼື ຄອມພິວເຕີເສຍໃນອະນາຄົດ',
+                    'Save a copy of your store recovery file to a USB drive so you can always restore your data if this PC is replaced.'
+                  )}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-hairline bg-surface-1/80 p-5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-sm font-semibold text-ink">
+                    {pick('ไฟล์กู้คืนข้อมูลร้านค้า', 'ໄຟລ໌ກູ້ຄືນຂໍ້ມູນຮ້ານຄ້າ', 'Store recovery file')}
+                  </div>
+                  <div className="text-xs text-ink-muted truncate font-mono-num">
+                    {completedData.recoveryKitFilename}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={triggerDownloadRecoveryKit}
+                  className={`inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border px-5 font-google-display text-xs font-semibold ${UI_INTERACTION.focusButton} ${
+                    downloadedKit
+                      ? 'border-success/40 bg-success-soft text-success'
+                      : 'border-primary bg-canvas text-primary hover:bg-primary-soft/50'
+                  }`}
+                >
+                  {downloadedKit ? (
+                    <>
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      <span>{pick('ดาวน์โหลดเก็บไว้แล้ว', 'ດາວໂຫຼດເກັບໄວ້ແລ້ວ', 'Saved')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                      <span>{pick('ดาวน์โหลดไฟล์กู้คืน', 'ດາວໂຫຼດໄຟລ໌ກູ້ຄືນ', 'Download backup key')}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-center gap-2 text-xs text-ink-muted">
+                <ShieldCheck className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
+                <span>
+                  {pick(
+                    'ข้อมูลร้านค้าและรหัสผ่านของคุณถูกบันทึกและเข้ารหัสอย่างปลอดภัยเรียบร้อยแล้ว',
+                    'ຂໍ້ມູນຮ້ານຄ້າ ແລະ ລະຫັດຜ່ານຂອງທ່ານຖືກບັນທຶກ ແລະ ເຂົ້າລະຫັດຢ່າງປອດໄພຮຽບຮ້ອຍແລ້ວ',
+                    'Your store profile and owner PIN have been encrypted and saved securely.'
+                  )}
+                </span>
+              </div>
+
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => void onCompleted(completedData.ownerUser)}
+                  className={`inline-flex h-12 items-center gap-2 rounded-full bg-primary px-9 font-google-display text-sm font-semibold text-white shadow-sm hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                >
+                  <span>
+                    {pick('เข้าสู่หน้าขายเลย', 'ເຂົ້າສູ່ໜ້າຂາຍເລີຍ', 'Start selling now')}
+                  </span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </main>
       </div>
     </div>
   );

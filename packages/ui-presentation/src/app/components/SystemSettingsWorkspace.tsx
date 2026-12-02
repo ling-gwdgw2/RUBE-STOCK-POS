@@ -3,6 +3,7 @@ import {
   Barcode,
   Building2,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   Globe,
   HardDrive,
@@ -425,14 +426,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       onToast(
         res.outcome.dispatchedToHardware
           ? pick(
-              `ส่งสัญญาณเตะลิ้นชัก ESC p ออกพอร์ต ${res.outcome.transportMode} สำเร็จ`,
-              `ສົ່ງສັນຍານເປີດລິ້ນຊັກ ESC p ອອກພອດ ${res.outcome.transportMode} ສຳເລັດ`,
-              `Dispatched RJ11 cash drawer pulse via ${res.outcome.transportMode}`
+              'ส่งคำสั่งเปิดลิ้นชักเก็บเงินสำเร็จ',
+              'ສົ່ງຄຳສັ່ງເປີດລິ້ນຊັກເກັບເງິນສຳເລັດ',
+              'Cash drawer opened successfully'
             )
           : pick(
-              `จำลองสัญญาณเตะลิ้นชัก ESC p (${res.outcome.transportMode}) สำเร็จ`,
-              `ຈຳລອງສັນຍານເປີດລິ້ນຊັກ ESC p (${res.outcome.transportMode}) ສຳເລັດ`,
-              `Simulated RJ11 cash drawer pulse (${res.outcome.transportMode})`
+              'ทดสอบเปิดลิ้นชักเก็บเงินสำเร็จ (โหมดจำลอง)',
+              'ທົດສອບເປີດລິ້ນຊັກເກັບເງິນສຳເລັດ (ໂໝດຈຳລອງ)',
+              'Simulated cash drawer open succeeded'
             ),
         'success'
       );
@@ -462,9 +463,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       await onRefreshState();
       onToast(
         pick(
-          `สลับโหมดธุรกิจเป็น ${profile} พร้อมลงนาม HMAC-SHA256 สำเร็จ`,
-          `ສະຫຼັບໂໝດທຸລະກິດເປັນ ${profile} ພ້ອມລົງນາມ HMAC-SHA256 ສຳເລັດ`,
-          `Switched business profile to ${profile} (HMAC signed)`
+          'เปลี่ยนประเภทร้านค้าเรียบร้อยแล้ว',
+          'ປ່ຽນປະເພດຮ້ານຄ້າຮຽບຮ້ອຍແລ້ວ',
+          'Store mode updated'
         ),
         'success'
       );
@@ -527,13 +528,13 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       });
       setLaoQrPreviewUrl(url);
       setLaoQrPreviewInfo(
-        `Tag ${res.merchantAccountTag} · ${res.merchantName || 'LAOQR'} · Dynamic 35,000 ₭ (CRC ${res.previewCrcHex})`
+        `${res.merchantName || 'LAOQR'} · ${pick('ตัวอย่างยอดโอน 35,000 ₭', 'ຕົວຢ່າງຍອດໂອນ 35,000 ₭', 'Sample 35,000 ₭')}`
       );
       onToast(
         pick(
-          'ตรวจสอบแม่แบบ LAOQR สำเร็จ — กด "บันทึก" เพื่อลงลายเซ็น HMAC-SHA256',
-          'ກວດສອບແມ່ແບບ LAOQR ສຳເລັດ — ກົດ "ບັນທຶກ" ເພື່ອລົງລາຍເຊັນ HMAC-SHA256',
-          'LAOQR template validated — click Save to HMAC-sign it'
+          'ตรวจสอบ QR ธนาคารเรียบร้อย — กด "บันทึกการตั้งค่า" เพื่อยืนยัน',
+          'ກວດສອບ QR ທະນາຄານຮຽບຮ້ອຍ — ກົດ "ບັນທຶກການຕັ້ງຄ່າ" ເພື່ອຢືນຢັນ',
+          'Bank QR verified — click Save changes to apply'
         ),
         'success'
       );
@@ -577,9 +578,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       setAuditLogs(logs.auditLogs);
       onToast(
         pick(
-          'บันทึกข้อมูลร้านค้า ประเทศ สกุลเงิน ภาษี VAT และ QR (HMAC Guarded) สำเร็จ',
-          'ບັນທຶກຂໍ້ມູນຮ້ານ, ປະເທດ, ສະກຸນເງິນ, ອາກອນ ອມພ ແລະ QR (HMAC Guarded) ສຳເລັດ',
-          'Store identity, country, VAT and QR settings saved & HMAC-signed'
+          'บันทึกข้อมูลร้าน ภาษา ภาษี และระบบรับเงินเรียบร้อยแล้ว',
+          'ບັນທຶກຂໍ້ມູນຮ້ານ, ພາສາ, ອາກອນ ແລະ ລະບົບຮັບເງິນຮຽບຮ້ອຍແລ້ວ',
+          'Store details, tax, and payment settings saved'
         ),
         'success'
       );
@@ -719,9 +720,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       await onRefreshState();
       onToast(
         pick(
-          `เปิดหน้าต่างจับคู่เครื่องลูกข่าย mTLS PIN: ${res.pairingPin}`,
-          `ເປີດໜ້າຕ່າງຈັບຄູ່ເຄື່ອງລູກຂ່າຍ mTLS PIN: ${res.pairingPin}`,
-          `LAN Cluster pairing opened — mTLS PIN: ${res.pairingPin}`
+          `สร้างรหัสเชื่อมต่อเครื่องเสริมแล้ว: ${res.pairingPin}`,
+          `ສ້າງລະຫັດເຊື່ອມຕໍ່ເຄື່ອງເສີມແລ້ວ: ${res.pairingPin}`,
+          `Generated pairing PIN for additional device: ${res.pairingPin}`
         ),
         'success'
       );
@@ -781,14 +782,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('store_profile')}
             icon={<Sliders className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'โหมดรูปแบบธุรกิจอัจฉริยะ (Polymorphic Business Profile)',
-              'ໂໝດຮູບແບບທຸລະກິດອັດສະລິຍະ (Polymorphic Business Profile)',
-              'Business Profile Mode (HMAC Protected)'
+              'ประเภทร้านค้าและรูปแบบหน้าขาย',
+              'ປະເພດຮ້ານຄ້າ ແລະ ຮູບແບບໜ້າຂາຍ',
+              'Store Type & Register Layout'
             )}
             description={pick(
-              'ปรับเปลี่ยนหน้าจอขายและเปิด-ปิดโมดูลอัตโนมัติบนฐานข้อมูล SQLite ชุดเดียวกันโดยข้อมูลไม่สูญหาย',
-              'ປັບປ່ຽນໜ້າຈໍຂາຍ ແລະ ເປີດ-ປິດໂມດູນອັດຕະໂນມັດເທິງຖານຂໍ້ມູນ SQLite ຊຸດດຽວກັນໂດຍຂໍ້ມູນບໍ່ສູນຫາຍ',
-              'Switch POS register layout and active modules seamlessly on the same SQLite database'
+              'สลับรูปแบบหน้าจอขายได้ตลอดเวลา โดยข้อมูลสินค้าและประวัติยอดขายเดิมทั้งหมดไม่สูญหาย',
+              'ສະຫຼັບຮູບແບບໜ້າຈໍຂາຍໄດ້ຕະຫຼອດເວລາ ໂດຍຂໍ້ມູນສິນຄ້າ ແລະ ປະຫວັດຍອດຂາຍເດີມທັງໝົດບໍ່ສູນຫາຍ',
+              'Switch your register layout anytime without losing products or sales history'
             )}
             headerBadge={ownerLockBadge}
           >
@@ -797,40 +798,40 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                 {
                   id: 'RETAIL' as const,
                   title: pick(
-                    'RETAIL (ค้าปลีก / ซูเปอร์มาร์เก็ต)',
-                    'RETAIL (ຂາຍຍ່ອຍ / ຊູເປີມາເກັດ)',
-                    'RETAIL (Retail / Supermarket)'
+                    'ร้านค้าปลีก / มินิมาร์ท',
+                    'ຮ້ານຂາຍຍ່ອຍ / ມິນິມາດ',
+                    'Retail / Minimart'
                   ),
                   desc: pick(
-                    'เน้นตารางยิงบาร์โค้ดความเร็วสูง + บาร์โค้ดตราชั่งสด Prefix 20–29 ซ่อนหน้าจอครัว KDS และสูตร BOM',
-                    'ເນັ້ນຕາຕະລາງຍິງບາໂຄດຄວາມໄວສູງ + ບາໂຄດຊິງຊັ່ງສົດ Prefix 20–29 ຊ່ອນໜ້າຈໍຄົວ KDS ແລະ ສູດ BOM',
-                    'High-speed barcode scan grid + Prefix 20–29 scale support; hides KDS & BOM modules'
+                    'เน้นยิงบาร์โค้ดไวและชั่งน้ำหนักสินค้า ซ่อนหน้าจอครัวและเมนูสูตรอาหารให้หน้าจอโล่ง',
+                    'ເນັ້ນຍິງບາໂຄດໄວ ແລະ ຊັ່ງນ້ຳໜັກສິນຄ້າ ເຊື່ອງໜ້າຈໍຄົວ ແລະ ເມນູສູດອາຫານໃຫ້ໜ້າຈໍໂລ່ງ',
+                    'Fast barcode scanning & weighted items; hides kitchen screen and recipes'
                   ),
                 },
                 {
                   id: 'HOSPITALITY' as const,
                   title: pick(
-                    'HOSPITALITY (คาเฟ่ / ร้านอาหาร)',
-                    'HOSPITALITY (ຄາເຟ່ / ຮ້ານອາຫານ)',
-                    'HOSPITALITY (Café / Restaurant)'
+                    'คาเฟ่ / ร้านอาหาร',
+                    'ຄາເຟ່ / ຮ້ານອາຫານ',
+                    'Café / Restaurant'
                   ),
                   desc: pick(
-                    'เน้นปุ่มเมนูสัมผัส + เลือกความหวาน/ท็อปปิ้งตามบทบาท + ตัดสูตร Multi-Level BOM + ส่งออเดอร์เข้าจอครัว KDS',
-                    'ເນັ້ນປຸ່ມເມນູສຳຜັດ + ເລືອກຄວາມຫວານ/ທັອບປິ້ງ + ຕັດສູດ Multi-Level BOM + ສົ່ງອໍເດີ້ເຂົ້າຈໍຄົວ KDS',
-                    'Touch menu tiles + modifier roles + Multi-Level BOM deductions + Kitchen KDS sync'
+                    'เน้นปุ่มเมนูภาพใหญ่ เลือกระดับความหวาน/ท็อปปิ้ง ตัดสต็อกตามสูตร และส่งออเดอร์เข้าครัว',
+                    'ເນັ້ນປຸ່ມເມນູພາບໃຫຍ່ ເລືອກຄວາມຫວານ/ທັອບປິ້ງ ຕັດສະຕັອກຕາມສູດ ແລະ ສົ່ງອໍເດີເຂົ້າຄົວ',
+                    'Visual menu tiles, add-ons, automatic recipe deductions & kitchen display'
                   ),
                 },
                 {
                   id: 'HYBRID' as const,
                   title: pick(
-                    'HYBRID (ร้านค้าผสมครบวงจร)',
-                    'HYBRID (ຮ້ານຄ້າປະສົມຄົບວົງຈອນ)',
-                    'HYBRID (All-in-One Complete)'
+                    'ร้านผสมครบวงจร',
+                    'ຮ້ານປະສົມຄົບວົງຈອນ',
+                    'All-in-One Complete'
                   ),
                   desc: pick(
-                    'เปิดใช้งานครบทุกโมดูล สลับหน้าจอขายได้ทั้งโหมดตารางสแกนเร็วและปุ่มสัมผัสคาเฟ่ในคลิกเดียว',
-                    'ເປີດໃຊ້ງານຄົບທຸກໂມດູນ ສະຫຼັບໜ້າຈໍຂາຍໄດ້ທັງໂໝດສະແກນໄວ ແລະ ປຸ່ມສຳຜັດຄາເຟ່ໃນຄລິກດຽວ',
-                    'Enables every module — toggle between rapid retail scan and café touch mode in one click'
+                    'เปิดใช้งานครบทุกฟีเจอร์ สลับหน้าขายได้ทั้งแบบยิงบาร์โค้ดและแบบปุ่มภาพเมนูในคลิกเดียว',
+                    'ເປີດໃຊ້ງານຄົບທຸກຟີເຈີ ສະຫຼັບໜ້າຂາຍໄດ້ທັງແບບຍິງບາໂຄດ ແລະ ປຸ່ມພາບເມນູໃນຄລິກດຽວ',
+                    'Every feature enabled — toggle between barcode scan and visual menu in one click'
                   ),
                 },
               ].map((prof) => {
@@ -841,14 +842,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     type="button"
                     disabled={busy || !isOwner}
                     onClick={() => void handleSwitchProfile(prof.id)}
-                    className={`rounded-[8px] border p-4 text-left disabled:opacity-60 ${UI_INTERACTION.focusButton} ${
+                    className={`flex flex-col justify-start rounded-xl border p-4 text-left disabled:opacity-60 ${UI_INTERACTION.focusButton} ${
                       active
-                        ? 'border-primary bg-primary-soft/55'
-                        : 'border-hairline bg-canvas hover:border-primary hover:bg-surface-1/60'
+                        ? 'border-primary bg-primary-soft/55 ring-1 ring-primary/25'
+                        : 'border-hairline bg-canvas hover:border-primary/60 hover:bg-surface-1/60'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-google-display text-sm font-medium text-ink">
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="font-google-display text-sm font-semibold text-ink">
                         {prof.title}
                       </span>
                       {active && (
@@ -870,14 +871,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('store_profile')}
             icon={<Building2 className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'ข้อมูลร้านค้าและใบเสร็จ (Store Identity)',
-              'ຂໍ້ມູນຮ້ານຄ້າ ແລະ ຫົວໃບບິນ (Store Identity)',
-              'Store Identity & Receipt Header'
+              'ข้อมูลร้านค้าและหัวใบเสร็จ',
+              'ຂໍ້ມູນຮ້ານຄ້າ ແລະ ຫົວໃບບິນ',
+              'Store Details & Receipt Header'
             )}
             description={pick(
-              'ชื่อร้าน ที่อยู่ และเลขทะเบียนภาษีที่พิมพ์บนหัวใบเสร็จและรายงานภาษี (ลงนาม HMAC-SHA256)',
-              'ຊື່ຮ້ານ, ທີ່ຢູ່ ແລະ ເລກທະບຽນອາກອນທີ່ພິມເທິງຫົວໃບບິນ ແລະ ລາຍງານອາກອນ (ລົງນາມ HMAC-SHA256)',
-              'Store name, address, and fiscal registration printed on receipts and tax reports (HMAC-SHA256)'
+              'ชื่อร้าน ที่อยู่ และเลขผู้เสียภาษีที่จะพิมพ์บนหัวใบเสร็จให้ลูกค้า',
+              'ຊື່ຮ້ານ, ທີ່ຢູ່ ແລະ ເລກຜູ້ເສຍອາກອນທີ່ຈະພິມເທິງຫົວໃບບິນໃຫ້ລູກຄ້າ',
+              'Store name, address, and tax info printed at the top of customer receipts'
             )}
             headerBadge={ownerLockBadge}
             footer={
@@ -885,7 +886,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                 type="button"
                 disabled={busy || !isOwner}
                 onClick={() => void handleSaveStoreSettings()}
-                className={`h-[42px] rounded-[48px] bg-primary px-6 font-google-display text-xs font-medium tracking-[0.25px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                className={`h-[42px] rounded-full bg-primary px-6 font-google-display text-xs font-semibold tracking-[0.2px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
               >
                 {t('set.saveFiscal')}
               </button>
@@ -893,7 +894,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
           >
             <SettingsRow
               labelFor={`${uid}-store-name`}
-              label={pick('ชื่อร้านค้าบนหัวใบเสร็จ', 'ຊື່ຮ້ານຄ້າເທິງຫົວໃບບິນ', 'Store Name (Receipt Header)')}
+              label={pick('ชื่อร้านค้าบนหัวใบเสร็จ', 'ຊື່ຮ້ານຄ້າເທິງຫົວໃບບິນ', 'Store name on receipt')}
               control={
                 <input
                   id={`${uid}-store-name`}
@@ -901,7 +902,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   disabled={!isOwner}
                   value={storeName}
                   onChange={(e) => setStoreName(e.target.value)}
-                  className={`h-10 w-full sm:w-[300px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 w-full sm:w-[300px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
               }
             />
@@ -910,7 +911,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               label={pick(
                 'ที่อยู่ร้านค้า (พิมพ์บนใบเสร็จ)',
                 'ທີ່ຢູ່ຮ້ານຄ້າ (ພິມເທິງໃບບິນ)',
-                'Store Address (Printed on Receipt)'
+                'Store address (printed on receipt)'
               )}
               control={
                 <input
@@ -919,12 +920,12 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   disabled={!isOwner}
                   placeholder={
                     countryCode === 'LA'
-                      ? pick('ບ້ານ / ເມືອງ / ແຂວງ', 'ບ້ານ / ເມືອງ / ແຂວງ', 'Village / District / Province')
-                      : pick('ที่อยู่ร้าน (ไม่บังคับ)', 'ທີ່ຢູ່ຮ້ານ (ບໍ່ບັງຄັບ)', 'Store Address (Optional)')
+                      ? pick('บ้าน / เมือง / แขวง', 'ບ້ານ / ເມືອງ / ແຂວງ', 'Village / District / Province')
+                      : pick('ที่อยู่ร้าน (ไม่บังคับ)', 'ທີ່ຢູ່ຮ້ານ (ບໍ່ບັງຄັບ)', 'Store address (optional)')
                   }
                   value={storeAddress}
                   onChange={(e) => setStoreAddress(e.target.value)}
-                  className={`h-10 w-full sm:w-[300px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 w-full sm:w-[300px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
               }
             />
@@ -932,7 +933,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               labelFor={`${uid}-tax-id`}
               label={
                 countryCode === 'LA'
-                  ? pick('เลขผู้เสียภาษี สปป.ลาว (TIN 12 หลัก)', 'ເລກປະຈຳຕົວຜູ້ເສຍອາກອນ (TIN)', 'Lao TIN')
+                  ? pick('เลขประจำตัวผู้เสียภาษี (ถ้ามี)', 'ເລກປະຈຳຕົວຜູ້ເສຍອາກອນ (TIN)', 'Tax ID (TIN)')
                   : pick('เลขประจำตัวผู้เสียภาษี 13 หลัก', 'ເລກປະຈຳຕົວຜູ້ເສຍອາກອນ 13 ຫຼັກ', 'Thai Tax ID (13 digits)')
               }
               control={
@@ -942,7 +943,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   disabled={!isOwner}
                   value={taxId}
                   onChange={(e) => setTaxId(e.target.value)}
-                  className={`h-10 w-full sm:w-[260px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 w-full sm:w-[260px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
               }
             />
@@ -950,8 +951,8 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               labelFor={`${uid}-rd-reg`}
               label={
                 countryCode === 'LA'
-                  ? pick('เลขทะเบียนเครื่อง POS / TaxRIS', 'ເລກທະບຽນເຄື່ອງ POS / TaxRIS', 'POS / TaxRIS Reg No.')
-                  : pick('เลขทะเบียนเครื่องเก็บเงินกรมสรรพากร', 'ເລກທະບຽນເຄື່ອງ POS', 'POS Terminal Reg No.')
+                  ? pick('รหัสเครื่องเก็บเงิน / TaxRIS (ถ้ามี)', 'ລະຫັດເຄື່ອງເກັບເງິນ / TaxRIS (ຖ້າມີ)', 'Register / TaxRIS ID (optional)')
+                  : pick('รหัสเครื่องเก็บเงิน (ถ้ามี)', 'ລະຫັດເຄື່ອງເກັບເງິນ (ຖ້າມີ)', 'Register ID (optional)')
               }
               control={
                 <input
@@ -960,7 +961,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   disabled={!isOwner}
                   value={rdPosRegNo}
                   onChange={(e) => setRdPosRegNo(e.target.value)}
-                  className={`h-10 w-full sm:w-[260px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 w-full sm:w-[260px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
               }
             />
@@ -970,7 +971,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                 label={pick(
                   'รหัสสาขา (00000 = สำนักงานใหญ่)',
                   'ລະຫັດສາຂາ (00000 = ສຳນັກງານໃຫຍ່)',
-                  'Branch Code (00000 = HQ)'
+                  'Branch code (00000 = HQ)'
                 )}
                 control={
                   <input
@@ -979,7 +980,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     disabled={!isOwner}
                     value={branchCode}
                     onChange={(e) => setBranchCode(e.target.value)}
-                    className={`h-10 w-full sm:w-[200px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                    className={`h-10 w-full sm:w-[200px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                   />
                 }
               />
@@ -999,22 +1000,22 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               'Country, Currency & Languages'
             )}
             description={pick(
-              'กำหนดมาตรฐานประเทศ สกุลเงินหลัก และภาษาที่แสดงบนหน้าจอ POS กับใบเสร็จความร้อน 203-DPI',
-              'ກຳນົດມາດຕະຖານປະເທດ, ສະກຸນເງິນຫຼັກ ແລະ ພາສາທີ່ສະແດງເທິງໜ້າຈໍ POS ກັບໃບບິນຄວາມຮ້ອນ 203-DPI',
-              'Configure store country, primary currency, POS UI language, and 203-DPI thermal receipt language'
+              'เลือกประเทศ สกุลเงิน และภาษาที่แสดงบนหน้าจอและใบเสร็จของร้าน',
+              'ເລືອກປະເທດ, ສະກຸນເງິນ ແລະ ພາສາທີ່ສະແດງເທິງໜ້າຈໍ ແລະ ໃບບິນຂອງຮ້ານ',
+              'Choose store country, currency, screen language, and receipt language'
             )}
             headerBadge={ownerLockBadge}
           >
             <SettingsRow
               label={pick(
-                'ประเทศและระบบสกุลเงินหลักของร้าน',
+                'ประเทศและสกุลเงินหลักของร้าน',
                 'ປະເທດ ແລະ ສະກຸນເງິນຫຼັກຂອງຮ້ານ',
-                'Store Country & Primary Currency'
+                'Store country & currency'
               )}
               description={pick(
-                'สลับมาตรฐานภาษี VAT, สกุลเงิน และรูปแบบใบเสร็จอัตโนมัติ',
-                'ສະຫຼັບມາດຕະຖານອາກອນ ອມພ, ສະກຸນເງິນ ແລະ ຮູບແບບໃບບິນອັດຕະໂນມັດ',
-                'Automatically adjusts VAT rules, currency formatting, and receipt templates'
+                'ปรับอัตราภาษี สกุลเงิน และรูปแบบใบเสร็จให้ตรงกับประเทศที่เลือกโดยอัตโนมัติ',
+                'ປັບອັດຕາອາກອນ, ສະກຸນເງິນ ແລະ ຮູບແບບໃບບິນໃຫ້ຕົງກັບປະເທດທີ່ເລືອກໂດຍອັດຕະໂນມັດ',
+                'Automatically adjusts tax rules, currency, and receipt format'
               )}
               vertical
               control={
@@ -1025,7 +1026,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       type="button"
                       disabled={!isOwner}
                       onClick={() => handleCountryToggleInSettings(code)}
-                      className={`h-11 rounded-[8px] border px-4 text-left font-google-display text-xs font-medium flex items-center justify-between gap-2 disabled:opacity-60 ${UI_INTERACTION.focusButton} ${
+                      className={`h-11 rounded-xl border px-4 text-left font-google-display text-xs font-medium flex items-center justify-between gap-2 disabled:opacity-60 ${UI_INTERACTION.focusButton} ${
                         countryCode === code
                           ? 'border-primary bg-primary-soft text-primary-dark'
                           : 'border-hairline bg-canvas text-ink-soft hover:border-primary'
@@ -1034,14 +1035,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       <span>
                         {code === 'TH'
                           ? pick(
-                              'TH · ประเทศไทย (THB ฿)',
-                              'TH · ປະເທດໄທ (THB ฿)',
-                              'TH · Thailand (THB ฿)'
+                              'ประเทศไทย · บาท (฿)',
+                              'ປະເທດໄທ · ບາດ (฿)',
+                              'Thailand · THB (฿)'
                             )
                           : pick(
-                              'LA · ສປປ.ລາວ (LAK ₭)',
-                              'LA · ສປປ.ລາວ (LAK ₭)',
-                              'LA · Lao PDR (LAK ₭)'
+                              'สปป.ลาว · กีบ (₭)',
+                              'ສປປ.ລາວ · ກີບ (₭)',
+                              'Lao PDR · LAK (₭)'
                             )}
                       </span>
                       {countryCode === code && (
@@ -1054,14 +1055,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             />
             <SettingsRow
               labelFor={`${uid}-ui-locale`}
-              label={pick('ภาษาหน้าจอ POS (UI Language)', 'ພາສາໜ້າຈໍ POS (UI Language)', 'POS UI Language')}
+              label={pick('ภาษาบนหน้าจอโปรแกรม', 'ພາສາເທິງໜ້າຈໍໂປຣແກຣມ', 'App display language')}
               control={
                 <select
                   id={`${uid}-ui-locale`}
                   disabled={!isOwner}
                   value={uiLocale}
                   onChange={(e) => setUiLocale(e.target.value as LocaleCode)}
-                  className={`h-10 w-full sm:w-[240px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 w-full sm:w-[240px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                 >
                   <option value="lo">ພາສາລາວ (Lao)</option>
                   <option value="th">ภาษาไทย (Thai)</option>
@@ -1072,9 +1073,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             <SettingsRow
               labelFor={`${uid}-receipt-locale`}
               label={pick(
-                'ภาษาบนใบเสร็จความร้อน 203-DPI',
-                'ພາສາເທິງໃບບິນຄວາມຮ້ອນ 203-DPI',
-                'Thermal Receipt Language'
+                'ภาษาที่พิมพ์บนใบเสร็จ',
+                'ພາສາທີ່ພິມເທິງໃບບິນ',
+                'Printed receipt language'
               )}
               control={
                 <select
@@ -1082,9 +1083,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   disabled={!isOwner}
                   value={receiptLocale}
                   onChange={(e) => setReceiptLocale(e.target.value as LocaleCode)}
-                  className={`h-10 w-full sm:w-[240px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 w-full sm:w-[240px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                 >
-                  <option value="lo">ພາສາລາວ (Lao · ອມພ)</option>
+                  <option value="lo">ພາສາລາວ (Lao)</option>
                   <option value="th">ภาษาไทย (Thai)</option>
                   <option value="en">English</option>
                 </select>
@@ -1138,7 +1139,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       setDefaultTaxMode((modeStr as TaxMode) || 'INCLUSIVE');
                     }
                   }}
-                  className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
                 >
                   <option value="1000:INCLUSIVE">
                     VAT 10% Inclusive ({pick('มาตรฐาน สปป.ลาว', 'ມາດຕະຖານ ສປປ.ລາວ', 'Laos Standard')})
@@ -1167,7 +1168,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       onChange={(e) =>
                         setCashRoundingStepMajor(Number(e.target.value) as CashRoundingStepMajor)
                       }
-                      className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
+                      className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
                     >
                       <option value={0}>{t('set.cashRounding.0')}</option>
                       <option value={500}>{t('set.cashRounding.500')}</option>
@@ -1184,7 +1185,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       disabled={!isOwner}
                       value={scalePriceEmbeddedMultiplier}
                       onChange={(e) => setScalePriceEmbeddedMultiplier(Number(e.target.value))}
-                      className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
+                      className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
                     >
                       <option value={10_000}>
                         {pick(
@@ -1225,9 +1226,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               countryCode === 'LA'
                 ? t('set.laoQrTitle')
                 : pick(
-                    'ระบบชำระเงิน Thai QR / PromptPay (HMAC Locked)',
-                    'ລະບົບຊຳລະເງິນ Thai QR / PromptPay (HMAC Locked)',
-                    'Thai QR / PromptPay Configuration (HMAC Locked)'
+                    'รับโอนเงินผ่านพร้อมเพย์ (PromptPay QR)',
+                    'ຮັບໂອນເງິນຜ່ານ PromptPay QR',
+                    'PromptPay QR Payments'
                   )
             }
             headerBadge={ownerLockBadge}
@@ -1236,7 +1237,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                 type="button"
                 disabled={busy || !isOwner}
                 onClick={() => void handleSaveStoreSettings()}
-                className={`h-[42px] rounded-[48px] bg-primary px-6 font-google-display text-xs font-medium tracking-[0.25px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                className={`h-[42px] rounded-full bg-primary px-6 font-google-display text-xs font-semibold tracking-[0.2px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
               >
                 {t('set.saveFiscal')}
               </button>
@@ -1246,9 +1247,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               <SettingsRow
                 labelFor={`${uid}-promptpay`}
                 label={pick(
-                  'เบอร์ / เลขนิติบุคคล PromptPay (ล็อก HMAC)',
-                  'ເບີໂທ / ເລກນິຕິບຸກຄົນ PromptPay (ລັອກ HMAC)',
-                  'PromptPay ID / Tax ID (HMAC Locked)'
+                  'เบอร์มือถือ / เลขประจำตัวผู้เสียภาษีรับเงินพร้อมเพย์',
+                  'ເບີໂທ / ເລກນິຕິບຸກຄົນຮັບເງິນ PromptPay',
+                  'PromptPay mobile number or Tax ID'
                 )}
                 control={
                   <input
@@ -1257,7 +1258,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     disabled={!isOwner}
                     value={promptPayId}
                     onChange={(e) => setPromptPayId(e.target.value)}
-                    className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-primary bg-canvas px-3 text-xs font-medium text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                    className={`h-10 w-full sm:w-[280px] rounded-xl border border-primary/60 bg-canvas px-3 text-xs font-medium text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                   />
                 }
               />
@@ -1274,7 +1275,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       onChange={(e) =>
                         setLaoQrVerificationPolicy(e.target.value as LaoQrVerificationPolicy)
                       }
-                      className={`h-10 w-full sm:w-[300px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
+                      className={`h-10 w-full sm:w-[300px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
                     >
                       <option value="STRICT_REF">{t('set.laoQrPolicy.STRICT_REF')}</option>
                       <option value="VISUAL_CONFIRM_ALLOWED">
@@ -1285,7 +1286,16 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                 />
                 <SettingsRow
                   labelFor={`${uid}-laoqr-static`}
-                  label={t('set.laoQrTitle')}
+                  label={pick(
+                    'ข้อความจากป้าย QR รับเงินของร้าน',
+                    'ຂໍ້ຄວາມຈາກປ້າຍ QR ຮັບເງິນຂອງຮ້ານ',
+                    'Store bank QR text'
+                  )}
+                  description={pick(
+                    'วางข้อความที่สแกนได้จากป้าย QR ร้าน เพื่อให้เครื่องสร้าง QR พร้อมยอดเงินอัตโนมัติ',
+                    'ວາງຂໍ້ຄວາມທີ່ສະແກນໄດ້ຈາກປ້າຍ QR ຮ້ານ ເພື່ອໃຫ້ເຄື່ອງສ້າງ QR ພ້ອມຍອດເງິນອັດຕະໂນມັດ',
+                    'Paste the scanned text from your bank QR standee to generate exact-amount QR codes'
+                  )}
                   vertical
                   control={
                     <div className="space-y-2.5">
@@ -1297,33 +1307,33 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                           placeholder="00020101021138...53034185802LA...6304XXXX"
                           value={laoQrStaticTemplate}
                           onChange={(e) => setLaoQrStaticTemplate(e.target.value)}
-                          className={`h-10 flex-1 rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink font-mono-num disabled:bg-surface-1 ${UI_INTERACTION.focusControl}`}
+                          className={`h-10 flex-1 rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink font-mono-num disabled:bg-surface-1 ${UI_INTERACTION.focusControl}`}
                         />
                         <div className="flex flex-wrap gap-2 shrink-0">
                           <button
                             type="button"
                             disabled={busy || !isOwner}
                             onClick={() => void handleValidateOrSampleLaoQr(true)}
-                            className={`h-10 rounded-[48px] border border-hairline bg-canvas px-3.5 text-xs font-medium text-primary hover:border-primary ${UI_INTERACTION.focusButton}`}
+                            className={`h-10 rounded-full border border-hairline bg-canvas px-3.5 text-xs font-medium text-primary hover:border-primary ${UI_INTERACTION.focusButton}`}
                           >
-                            {pick('สร้าง LAOQR ตัวอย่าง', 'ສ້າງ LAOQR ຕົວຢ່າງ', 'Sample LAOQR')}
+                            {pick('สร้าง QR ตัวอย่าง', 'ສ້າງ QR ຕົວຢ່າງ', 'Sample QR')}
                           </button>
                           <button
                             type="button"
                             disabled={busy || !isOwner || !laoQrStaticTemplate.trim()}
                             onClick={() => void handleValidateOrSampleLaoQr(false)}
-                            className={`h-10 rounded-[48px] border border-primary bg-primary-soft px-4 text-xs font-medium text-primary-dark hover:bg-primary hover:text-white disabled:opacity-45 ${UI_INTERACTION.focusButton}`}
+                            className={`h-10 rounded-full border border-primary bg-primary-soft px-4 text-xs font-medium text-primary-dark hover:bg-primary hover:text-white disabled:opacity-45 ${UI_INTERACTION.focusButton}`}
                           >
-                            {pick('ทดสอบ Dynamic QR', 'ທົດສອບ Dynamic QR', 'Test QR')}
+                            {pick('ทดสอบ QR', 'ທົດສອບ QR', 'Test QR')}
                           </button>
                         </div>
                       </div>
                       {laoQrPreviewUrl && (
-                        <div className="flex items-center gap-3 rounded-[8px] border border-hairline bg-surface-1 p-3">
+                        <div className="flex items-center gap-3 rounded-xl border border-hairline bg-surface-1 p-3">
                           <img
                             src={laoQrPreviewUrl}
                             alt="LAOQR Preview"
-                            className="h-16 w-16 rounded-[4px] border border-hairline bg-white p-1 shrink-0"
+                            className="h-16 w-16 rounded-lg border border-hairline bg-white p-1 shrink-0"
                           />
                           <div className="text-xs text-ink-soft leading-relaxed">
                             <div className="font-medium text-ink">{laoQrPreviewInfo}</div>
@@ -1410,7 +1420,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   value={fxThbRateInput}
                   onChange={(e) => setFxThbRateInput(e.target.value.replace(/\D/g, '').slice(0, 7))}
                   placeholder="640"
-                  className={`h-10 w-full sm:w-[200px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 w-full sm:w-[200px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
               }
             />
@@ -1426,7 +1436,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   value={fxUsdRateInput}
                   onChange={(e) => setFxUsdRateInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
                   placeholder="21500"
-                  className={`h-10 w-full sm:w-[200px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 w-full sm:w-[200px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
               }
             />
@@ -1440,14 +1450,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('printers')}
             icon={<Printer className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'เครื่องพิมพ์ใบเสร็จความร้อน (TCP 9100 / Windows Raw USB) & ลิ้นชักเก็บเงิน RJ11',
-              'ເຄື່ອງພິມໃບບິນຄວາມຮ້ອນ (TCP 9100 / Windows Raw USB) & ລິ້ນຊັກເກັບເງິນ RJ11',
-              'Thermal Receipt Printer (TCP 9100 / Windows Raw USB) & RJ11 Drawer'
+              'เครื่องพิมพ์ใบเสร็จและลิ้นชักเก็บเงิน',
+              'ເຄື່ອງພິມໃບບິນ ແລະ ລິ້ນຊັກເກັບເງິນ',
+              'Receipt Printer & Cash Drawer'
             )}
             description={pick(
-              'รองรับการวาดฟอนต์ผ่าน HTML5 Canvas 203-DPI แปลงเป็น 1-Bit Monochrome Raster คมชัด 100%',
-              'ຮອງຮັບການແຕ້ມຟອນພາສາລາວ-ໄທ ຜ່ານ HTML5 Canvas 203-DPI ແປງເປັນ 1-Bit Monochrome Raster ຄົມຊັດ 100%',
-              '203-DPI HTML5 Canvas 1-Bit Monochrome Raster engine for crisp Unicode Lao/Thai/EN printing'
+              'รองรับเครื่องพิมพ์ความร้อนทุกยี่ห้อ พิมพ์ภาษาไทย ลาว และอังกฤษได้คมชัด พร้อมเปิดลิ้นชักอัตโนมัติ',
+              'ຮອງຮັບເຄື່ອງພິມຄວາມຮ້ອນທຸກຍີ່ຫໍ້ ພິມພາສາລາວ, ໄທ ແລະ ອັງກິດໄດ້ຄົມຊັດ ພ້ອມເປີດລິ້ນຊັກອັດຕະໂນມັດ',
+              'Works with standard thermal receipt printers in Lao, Thai & English with automatic cash drawer opening'
             )}
             footer={
               <>
@@ -1455,15 +1465,15 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   type="button"
                   disabled={busy}
                   onClick={() => void handleTestKickDrawer()}
-                  className={`h-[40px] rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`h-[40px] rounded-full border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
                 >
-                  {pick('ทดสอบเตะลิ้นชัก RJ11', 'ທົດສອບເປີດລິ້ນຊັກ RJ11', 'Test RJ11 Drawer Kick')}
+                  {pick('ทดสอบเปิดลิ้นชักเก็บเงิน', 'ທົດສອບເປີດລິ້ນຊັກເກັບເງິນ', 'Test Cash Drawer')}
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSavePrinterHardware()}
-                  className={`h-[40px] rounded-[48px] bg-primary px-5 font-google-display text-xs font-medium tracking-[0.25px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                  className={`h-[40px] rounded-full bg-primary px-5 font-google-display text-xs font-semibold tracking-[0.2px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
                 >
                   {pick('บันทึกตั้งค่าเครื่องพิมพ์', 'ບັນທຶກຕັ້ງຄ່າເຄື່ອງພິມ', 'Save Printer Settings')}
                 </button>
@@ -1472,31 +1482,33 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
           >
             <SettingsRow
               labelFor={`${uid}-prn-mode`}
-              label={pick('โหมดการเชื่อมต่อเครื่องพิมพ์', 'ໂໝດການເຊື່ອມຕໍ່ເຄື່ອງພິມ', 'Printer Connection Mode')}
+              label={pick('วิธีเชื่อมต่อเครื่องพิมพ์', 'ວິທີເຊື່ອມຕໍ່ເຄື່ອງພິມ', 'Printer connection type')}
               control={
                 <select
                   id={`${uid}-prn-mode`}
                   value={prnMode}
                   onChange={(e) => setPrnMode(e.target.value as PrinterTransportMode)}
-                  className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                 >
                   <option value="SIMULATED_MEMORY">
-                    {pick('จำลองในหน่วยความจำ (Preview)', 'ຈຳລອງໃນໜ່ວຍຄວາມຈຳ (Preview)', 'Simulated Memory Preview')}
+                    {pick('ยังไม่มีเครื่องพิมพ์ (ดูใบเสร็จบนหน้าจอ)', 'ຍັງບໍ່ມີເຄື່ອງພິມ (ເບິ່ງເທິງໜ້າຈໍ)', 'No printer yet (On-screen preview)')}
                   </option>
                   <option value="WINDOWS_RAW_USB">
-                    {pick('สาย USB (Windows Raw Spooler)', 'ສາຍ USB (Windows Raw Spooler)', 'USB Raw Spooler (Windows)')}
+                    {pick('เครื่องพิมพ์เสียบสาย USB', 'ເຄື່ອງພິມສຽບສາຍ USB', 'USB Receipt Printer')}
                   </option>
                   <option value="LAN_TCP_9100">
-                    {pick('สายแลน LAN (TCP Port 9100)', 'ສາຍແລນ LAN (TCP Port 9100)', 'LAN / Ethernet (TCP 9100)')}
+                    {pick('เครื่องพิมพ์ต่อสายแลน / Wi-Fi (IP)', 'ເຄື່ອງພິມຕໍ່ສາຍແລນ / Wi-Fi (IP)', 'Network Printer (LAN / Wi-Fi)')}
                   </option>
-                  <option value="BROWSER_PRINT_DIALOG">Windows Print Dialog (@media print)</option>
+                  <option value="BROWSER_PRINT_DIALOG">
+                    {pick('เครื่องพิมพ์ทั่วไปของ Windows', 'ເຄື່ອງພິມທົ່ວໄປຂອງ Windows', 'Standard Windows Printer')}
+                  </option>
                 </select>
               }
             />
             {prnMode === 'LAN_TCP_9100' && (
               <SettingsRow
                 labelFor={`${uid}-prn-host`}
-                label={pick('IP & พอร์ตเครื่องพิมพ์ LAN', 'IP & ພອດເຄື່ອງພິມ LAN', 'LAN Printer IP & TCP Port')}
+                label={pick('หมายเลข IP และพอร์ตเครื่องพิมพ์', 'ໝາຍເລກ IP ແລະ ພອດເຄື່ອງພິມ', 'Printer IP & Port')}
                 control={
                   <div className="flex gap-2 w-full sm:w-[280px]">
                     <input
@@ -1505,15 +1517,15 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       value={prnHost}
                       onChange={(e) => setPrnHost(e.target.value)}
                       placeholder="192.168.1.100"
-                      className={`h-10 flex-1 min-w-0 rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                      className={`h-10 flex-1 min-w-0 rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
                     />
                     <input
                       id={`${uid}-prn-port`}
                       type="text"
-                      aria-label={pick('พอร์ต TCP', 'ພອດ TCP', 'TCP Port')}
+                      aria-label={pick('พอร์ตเครื่องพิมพ์', 'ພອດເຄື່ອງພິມ', 'Printer Port')}
                       value={prnPort}
                       onChange={(e) => setPrnPort(e.target.value)}
-                      className={`h-10 w-20 rounded-[4px] border border-hairline bg-canvas px-2 text-center text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                      className={`h-10 w-20 rounded-xl border border-hairline bg-canvas px-2 text-center text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
                     />
                   </div>
                 }
@@ -1522,21 +1534,21 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             {prnMode === 'WINDOWS_RAW_USB' && (
               <SettingsRow
                 labelFor={`${uid}-prn-win`}
-                label={pick('เลือกเครื่องพิมพ์ USB ใน Windows', 'ເລືອກເຄື່ອງພິມ USB ໃນ Windows', 'Select Windows USB Printer')}
+                label={pick('เลือกชื่อเครื่องพิมพ์ USB', 'ເລືອກຊື່ເຄື່ອງພິມ USB', 'Select USB Printer')}
                 control={
                   winPrinters.length > 0 ? (
                     <select
                       id={`${uid}-prn-win`}
                       value={prnWinName}
                       onChange={(e) => setPrnWinName(e.target.value)}
-                      className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                      className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                     >
                       <option value="">
                         {pick('-- เลือกเครื่องพิมพ์ --', '-- ເລືອກເຄື່ອງພິມ --', '-- Select Printer --')}
                       </option>
                       {winPrinters.map((p) => (
                         <option key={p.name} value={p.name}>
-                          {p.name} ({p.portName})
+                          {p.name}
                         </option>
                       ))}
                     </select>
@@ -1547,7 +1559,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       placeholder={pick('เช่น XP-80C หรือ EPSON TM-T82', 'ເຊັ່ນ XP-80C ຫຼື EPSON TM-T82', 'e.g. XP-80C or EPSON TM-T82')}
                       value={prnWinName}
                       onChange={(e) => setPrnWinName(e.target.value)}
-                      className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                      className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
                     />
                   )
                 }
@@ -1555,23 +1567,31 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             )}
             <SettingsRow
               labelFor={`${uid}-prn-width`}
-              label={pick('ขนาดกระดาษความร้อน', 'ຂະໜາດກະດາດຄວາມຮ້ອນ', 'Thermal Paper Width')}
+              label={pick('ขนาดกระดาษใบเสร็จ', 'ຂະໜາດກະດາດໃບບິນ', 'Receipt paper width')}
               control={
                 <select
                   id={`${uid}-prn-width`}
                   value={prnWidthMm}
                   onChange={(e) => setPrnWidthMm(Number(e.target.value) === 58 ? 58 : 80)}
-                  className={`h-10 w-full sm:w-[280px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                 >
-                  <option value={80}>80mm (576 dots @ 203-DPI)</option>
-                  <option value={58}>58mm (384 dots @ 203-DPI)</option>
+                  <option value={80}>
+                    {pick('กว้าง 80 มม. (ขนาดมาตรฐานทั่วไป)', 'ກວ້າງ 80 ມມ. (ຂະໜາດມາດຕະຖານທົ່ວໄປ)', '80 mm (Standard)')}
+                  </option>
+                  <option value={58}>
+                    {pick('กว้าง 58 มม. (ขนาดเล็ก / พกพา)', 'ກວ້າງ 58 ມມ. (ຂະໜາດນ້ອຍ / ພົກພາ)', '58 mm (Compact)')}
+                  </option>
                 </select>
               }
             />
             <SettingsRow
               labelId={`${uid}-prn-drawer-label`}
-              label={pick('เปิดลิ้นชักเก็บเงิน RJ11 อัตโนมัติเมื่อรับเงินสด', 'ເປີດລິ້ນຊັກເກັບເງິນ RJ11 ອັດຕະໂນມັດເມື່ອຮັບເງິນສົດ', 'Auto-kick RJ11 cash drawer on cash payments')}
-              description="ESC p 0 25 250"
+              label={pick('เปิดลิ้นชักเก็บเงินอัตโนมัติเมื่อรับเงินสด', 'ເປີດລິ້ນຊັກເກັບເງິນອັດຕະໂນມັດເມື່ອຮັບເງິນສົດ', 'Auto-open cash drawer on cash sales')}
+              description={pick(
+                'ลิ้นชักจะเด้งเปิดเองทันทีที่กดรับชำระเงินสด',
+                'ລິ້ນຊັກຈະເປີດເອງທັນທີທີ່ກົດຮັບຊຳລະເງິນສົດ',
+                'Automatically opens the cash drawer right after a cash payment'
+              )}
               control={
                 <GoogleSwitch
                   checked={prnAutoDrawer}
@@ -1590,29 +1610,29 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('printers')}
             icon={<Barcode className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'เครื่องพิมพ์บาร์โค้ดสติกเกอร์สินค้า (A4 / TSPL / ZPL / ESC-POS)',
-              'ເຄື່ອງພິມບາໂຄດສະຕິກເກີສິນຄ້າ (A4 / TSPL / ZPL / ESC-POS)',
-              'Barcode Label Printer Defaults (A4 / TSPL / ZPL / ESC-POS)'
+              'เครื่องพิมพ์สติกเกอร์บาร์โค้ดและป้ายราคา',
+              'ເຄື່ອງພິມສະຕິກເກີບາໂຄດ ແລະ ປ້າຍລາຄາ',
+              'Barcode & Price Sticker Printer'
             )}
             description={pick(
-              'กำหนดค่าเริ่มต้นสำหรับแท็บ "พิมพ์บาร์โค้ดสินค้า" ในคลังสินค้า',
-              'ກຳນົດຄ່າເລີ່ມຕົ້ນສຳລັບແທັບ "ພິມບາໂຄດສິນຄ້າ" ໃນສາງສິນຄ້າ',
-              'Default settings for the "Barcode Labels" tab inside Inventory'
+              'ตั้งค่าเริ่มต้นสำหรับสั่งพิมพ์ป้ายบาร์โค้ดแปะสินค้าจากหน้าคลังสินค้า',
+              'ຕັ້ງຄ່າເລີ່ມຕົ້ນສຳລັບສັ່ງພິມປ້າຍບາໂຄດຕິດສິນຄ້າຈາກໜ້າສາງສິນຄ້າ',
+              'Default printer settings for printing product barcode stickers from Inventory'
             )}
             footer={
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSaveBarcodeLabelConfig()}
-                className={`h-[40px] rounded-[48px] bg-primary px-5 font-google-display text-xs font-medium tracking-[0.25px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                className={`h-[40px] rounded-full bg-primary px-5 font-google-display text-xs font-semibold tracking-[0.2px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
               >
-                {pick('บันทึกตั้งค่าเครื่องพิมพ์บาร์โค้ด', 'ບັນທຶກຕັ້ງຄ່າເຄື່ອງພິມບາໂຄດ', 'Save Label Printer Settings')}
+                {pick('บันทึกตั้งค่าเครื่องพิมพ์บาร์โค้ด', 'ບັນທຶກຕັ້ງຄ່າເຄື່ອງພິມບາໂຄດ', 'Save Label Printer')}
               </button>
             }
           >
             <SettingsRow
               labelFor={`${uid}-set-lbl-mode`}
-              label={pick('โหมดเครื่องพิมพ์บาร์โค้ดเริ่มต้น', 'ໂໝດເຄື່ອງພິມບາໂຄດເລີ່ມຕົ້ນ', 'Default Label Printer Mode')}
+              label={pick('ประเภทเครื่องพิมพ์สติกเกอร์', 'ປະເພດເຄື່ອງພິມສະຕິກເກີ', 'Label printer type')}
               control={
                 <select
                   id={`${uid}-set-lbl-mode`}
@@ -1633,20 +1653,28 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       defaultPresetId: nextPreset,
                     }));
                   }}
-                  className={`h-10 w-full sm:w-[300px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 w-full sm:w-[300px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                 >
                   <option value="A4_SHEET">
-                    {pick('กระดาษสติกเกอร์ A4 (Laser / Inkjet)', 'ກະດາດສະຕິກເກີ A4 (Laser / Inkjet)', 'A4 Sticker Sheet (Laser / Inkjet)')}
+                    {pick('กระดาษสติกเกอร์ A4 (เครื่องพิมพ์เอกสารทั่วไป)', 'ກະດາດສະຕິກເກີ A4 (ເຄື່ອງພິມເອກະສານທົ່ວໄປ)', 'A4 Sticker Sheet (Office Printer)')}
                   </option>
                   <option value="THERMAL_LABEL_DIALOG">
-                    {pick('สติกเกอร์ความร้อน (Windows Print Dialog)', 'ສະຕິກເກີຄວາມຮ້ອນ (Windows Print Dialog)', 'Thermal Roll Label (Windows Dialog)')}
+                    {pick('เครื่องพิมพ์สติกเกอร์ผ่าน Windows', 'ເຄື່ອງພິມສະຕິກເກີຜ່ານ Windows', 'Thermal Label Printer (Windows)')}
                   </option>
-                  <option value="TSPL_RAW_USB">TSPL USB Raw Spooler (Xprinter / TSC / Gprinter)</option>
-                  <option value="TSPL_LAN_9100">TSPL LAN (TCP Port 9100)</option>
-                  <option value="ZPL_RAW_USB">ZPL USB Raw Spooler (Zebra)</option>
-                  <option value="ZPL_LAN_9100">ZPL LAN (TCP Port 9100)</option>
+                  <option value="TSPL_RAW_USB">
+                    {pick('เครื่องพิมพ์สติกเกอร์สาย USB (Xprinter / TSC / Gprinter)', 'ເຄື່ອງພິມສະຕິກເກີ USB (Xprinter / TSC)', 'USB Sticker Printer (Xprinter / TSC)')}
+                  </option>
+                  <option value="TSPL_LAN_9100">
+                    {pick('เครื่องพิมพ์สติกเกอร์สายแลน (Xprinter / TSC)', 'ເຄື່ອງພິມສະຕິກເກີ LAN (Xprinter / TSC)', 'LAN Sticker Printer (Xprinter / TSC)')}
+                  </option>
+                  <option value="ZPL_RAW_USB">
+                    {pick('เครื่องพิมพ์สติกเกอร์ Zebra (สาย USB)', 'ເຄື່ອງພິມສະຕິກເກີ Zebra (USB)', 'Zebra Sticker Printer (USB)')}
+                  </option>
+                  <option value="ZPL_LAN_9100">
+                    {pick('เครื่องพิมพ์สติกเกอร์ Zebra (สายแลน)', 'ເຄື່ອງພິມສະຕິກເກີ Zebra (LAN)', 'Zebra Sticker Printer (LAN)')}
+                  </option>
                   <option value="ESCPOS_RECEIPT_PRINTER">
-                    {pick('พิมพ์ผ่านเครื่องพิมพ์ใบเสร็จ 80mm / 58mm', 'ພິມຜ່ານເຄື່ອງພິມໃບບິນ 80mm / 58mm', 'Thermal Receipt Printer (80mm / 58mm)')}
+                    {pick('พิมพ์ผ่านเครื่องพิมพ์ใบเสร็จ (80 มม. / 58 มม.)', 'ພິມຜ່ານເຄື່ອງພິມໃບບິນ (80 ມມ. / 58 ມມ.)', 'Print on Receipt Printer (80mm / 58mm)')}
                   </option>
                 </select>
               }
@@ -1664,7 +1692,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       defaultPresetId: e.target.value as BarcodeLabelSizePresetId,
                     }))
                   }
-                  className={`h-10 w-full sm:w-[300px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 w-full sm:w-[300px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                 >
                   {BARCODE_LABEL_SIZE_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -1686,7 +1714,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       onChange={(e) =>
                         setLblCfg((prev) => ({ ...prev, windowsPrinterName: e.target.value }))
                       }
-                      className={`h-10 w-full sm:w-[300px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                      className={`h-10 w-full sm:w-[300px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                     >
                       <option value="">
                         {pick('-- เลือกเครื่องพิมพ์ --', '-- ເລືອກເຄື່ອງພິມ --', '-- Select Printer --')}
@@ -1706,7 +1734,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       onChange={(e) =>
                         setLblCfg((prev) => ({ ...prev, windowsPrinterName: e.target.value }))
                       }
-                      className={`h-10 w-full sm:w-[300px] rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusControl}`}
+                      className={`h-10 w-full sm:w-[300px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusControl}`}
                     />
                   )
                 }
@@ -1723,7 +1751,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       type="text"
                       value={lblCfg.tcpHost}
                       onChange={(e) => setLblCfg((prev) => ({ ...prev, tcpHost: e.target.value }))}
-                      className={`h-10 flex-1 min-w-0 rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                      className={`h-10 flex-1 min-w-0 rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
                     />
                     <input
                       type="number"
@@ -1735,7 +1763,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                           tcpPort: Math.max(1, Math.min(65535, Number(e.target.value) || 9100)),
                         }))
                       }
-                      className={`h-10 w-20 rounded-[4px] border border-hairline bg-canvas px-2 text-center text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                      className={`h-10 w-20 rounded-xl border border-hairline bg-canvas px-2 text-center text-xs text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
                     />
                   </div>
                 }
@@ -1769,55 +1797,58 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('staff_security')}
             icon={<UserPlus className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'จัดการพนักงานและสิทธิ์การใช้งาน (RBAC & PIN)',
-              'ຈັດການພະນັກງານ ແລະ ສິດທິການໃຊ້ງານ (RBAC & PIN)',
-              'Staff Accounts & Permissions (RBAC & PIN)'
+              'พนักงานและรหัสเข้าใช้งาน',
+              'ພະນັກງານ ແລະ ລະຫັດເຂົ້າໃຊ້ງານ',
+              'Staff & Login PINs'
             )}
             description={pick(
-              'เพิ่ม แก้ไขบทบาท หรือเปลี่ยนรหัส PIN เข้ารหัสสำหรับแคชเชียร์ ผู้จัดการ คลังสินค้า และฝ่ายครัว',
-              'ເພີ່ມ, ແກ້ໄຂບົດບາດ ຫຼື ປ່ຽນລະຫັດ PIN ເຂົ້າລະຫັດສຳລັບພະນັກງານຂາຍ, ຜູ້ຈັດການ, ສາງ ແລະ ຄົວ',
-              'Create, edit roles, or rotate encrypted PINs for cashiers, managers, warehouse, and kitchen staff'
+              'เพิ่มรายชื่อพนักงาน กำหนดหน้าที่ หรือตั้งรหัส PIN สำหรับแคชเชียร์ ผู้จัดการ สต็อก และห้องครัว',
+              'ເພີ່ມລາຍຊື່ພະນັກງານ, ກຳນົດໜ້າທີ່ ຫຼື ຕັ້ງລະຫັດ PIN ສຳລັບພະນັກງານຂາຍ, ຜູ້ຈັດການ, ສາງ ແລະ ຄົວ',
+              'Add team members, assign roles, or update PINs for cashiers, managers, stock, and kitchen staff'
             )}
           >
             <div className="p-5 space-y-3 bg-surface-1/50">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
                 <input
                   type="text"
-                  aria-label={pick('Username พนักงาน', 'Username ພະນັກງານ', 'Staff Username')}
-                  placeholder="Username"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-label={pick('ชื่อบัญชีพนักงาน', 'ຊື່ບັນຊີພະນັກງານ', 'Staff username')}
+                  placeholder={pick('ชื่อบัญชี (เช่น cashier1)', 'ຊື່ບັນຊີ (ເຊັ່ນ cashier1)', 'Username (e.g. cashier1)')}
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
-                  className={`h-10 rounded-[4px] border border-hairline bg-canvas px-3 text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 rounded-xl border border-hairline bg-canvas px-3 text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
                 <input
                   type="text"
-                  aria-label={pick('ชื่อที่แสดงของพนักงาน', 'ຊື່ທີ່ສະແດງຂອງພະນັກງານ', 'Staff Display Name')}
-                  placeholder={pick('ชื่อที่แสดง', 'ຊື່ທີ່ສະແດງ', 'Display Name')}
+                  aria-label={pick('ชื่อพนักงาน', 'ຊື່ພະນັກງານ', 'Staff name')}
+                  placeholder={pick('ชื่อพนักงาน', 'ຊື່ພະນັກງານ', 'Full name')}
                   value={newDisplayName}
                   onChange={(e) => setNewDisplayName(e.target.value)}
-                  className={`h-10 rounded-[4px] border border-hairline bg-canvas px-3 text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 rounded-xl border border-hairline bg-canvas px-3 text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
                 <select
-                  aria-label={pick('บทบาทสิทธิ์พนักงาน', 'ບົດບາດສິດທິພະນັກງານ', 'Staff Role')}
+                  aria-label={pick('ตำแหน่งพนักงาน', 'ຕຳແໜ່ງພະນັກງານ', 'Staff role')}
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as UserRole)}
-                  className={`h-10 rounded-[4px] border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`h-10 rounded-xl border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
                 >
-                  <option value="CASHIER">CASHIER</option>
-                  <option value="MANAGER">MANAGER</option>
-                  <option value="WAREHOUSE">WAREHOUSE</option>
-                  <option value="KITCHEN">KITCHEN</option>
-                  {isOwner && <option value="OWNER">OWNER</option>}
+                  <option value="CASHIER">{t('role.CASHIER')}</option>
+                  <option value="MANAGER">{t('role.MANAGER')}</option>
+                  <option value="WAREHOUSE">{t('role.WAREHOUSE')}</option>
+                  <option value="KITCHEN">{t('role.KITCHEN')}</option>
+                  {isOwner && <option value="OWNER">{t('role.OWNER')}</option>}
                 </select>
                 <input
                   type="password"
                   inputMode="numeric"
                   maxLength={8}
-                  aria-label={pick('รหัส PIN พนักงาน 4 ถึง 8 หลัก', 'ລະຫັດ PIN ພະນັກງານ 4 ເຖິງ 8 ຫຼັກ', 'Staff PIN (4-8 digits)')}
-                  placeholder={pick('PIN (4–8 หลัก)', 'PIN (4–8 ຫຼັກ)', 'PIN (4-8 digits)')}
+                  aria-label={pick('รหัส PIN 4 ถึง 8 หลัก', 'ລະຫັດ PIN 4 ເຖິງ 8 ຫຼັກ', 'Staff PIN (4-8 digits)')}
+                  placeholder={pick('รหัส PIN (4–8 หลัก)', 'ລະຫັດ PIN (4–8 ຫຼັກ)', 'PIN (4-8 digits)')}
                   value={newPin}
                   onChange={(e) => setNewPin(sanitizePinInput(e.target.value))}
-                  className={`h-10 rounded-[4px] border border-hairline bg-canvas px-3 text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 rounded-xl border border-hairline bg-canvas px-3 text-ink placeholder:text-ink-muted tabular-nums-google ${UI_INTERACTION.focusControl}`}
                 />
               </div>
               <div className="flex flex-wrap justify-end gap-2">
@@ -1831,7 +1862,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       setNewRole('CASHIER');
                       setNewPin('');
                     }}
-                    className={`h-[40px] rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-muted hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
+                    className={`h-[40px] rounded-full border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-muted hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
                   >
                     {pick('ยกเลิกแก้ไข', 'ຍົກເລີກແກ້ໄຂ', 'Cancel Edit')}
                   </button>
@@ -1840,15 +1871,15 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   type="button"
                   disabled={busy}
                   onClick={() => void handleCreateOrUpdateStaff()}
-                  className={`h-[40px] rounded-[48px] bg-primary px-5 font-google-display text-xs font-medium tracking-[0.25px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                  className={`h-[40px] rounded-full bg-primary px-5 font-google-display text-xs font-semibold tracking-[0.2px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
                 >
                   {editingStaffId
                     ? pick(
-                        'บันทึกการแก้ไข / ตั้งรหัส PIN ใหม่',
-                        'ບັນທຶກການແກ້ໄຂ / ຕັ້ງລະຫັດ PIN ໃໝ່',
-                        'Save Changes / Update PIN'
+                        'บันทึกการแก้ไข',
+                        'ບັນທຶກການແກ້ໄຂ',
+                        'Save Changes'
                       )
-                    : pick('+ เพิ่มพนักงานใหม่', '+ ເພີ່ມພະນັກງານໃໝ່', '+ Add Staff Account')}
+                    : pick('+ เพิ่มพนักงานใหม่', '+ ເພີ່ມພະນັກງານໃໝ່', '+ Add Staff Member')}
                 </button>
               </div>
             </div>
@@ -1856,9 +1887,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             {bootstrap.staffUsers.length === 0 ? (
               <div className="py-8 text-center text-xs text-ink-muted">
                 {pick(
-                  'ยังไม่มีบัญชีผู้ใช้งานพนักงานในระบบ',
-                  'ຍັງບໍ່ມີບັນຊີພະນັກງານໃນລະບົບ',
-                  'No staff accounts configured yet'
+                  'ยังไม่มีรายชื่อพนักงานในระบบ',
+                  'ຍັງບໍ່ມີລາຍຊື່ພະນັກງານໃນລະບົບ',
+                  'No staff members added yet'
                 )}
               </div>
             ) : (
@@ -1872,8 +1903,8 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     <span className="text-ink-muted ml-2">@{u.username}</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-primary-dark">
-                      {u.role}
+                    <span className="rounded-full border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-primary-dark">
+                      {t(`role.${u.role}` as UiStringKey)}
                     </span>
                     {(isOwner || u.role !== 'OWNER') && (
                       <button
@@ -1885,9 +1916,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                           setNewRole(u.role);
                           setNewPin('');
                         }}
-                        className={`rounded-[48px] border border-hairline bg-canvas px-3 py-1.5 text-[11px] font-medium text-primary hover:border-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
+                        className={`rounded-full border border-hairline bg-canvas px-3 py-1.5 text-[11px] font-medium text-primary hover:border-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
                       >
-                        {pick('แก้ไข / PIN', 'ແກ້ໄຂ / PIN', 'Edit / PIN')}
+                        {pick('แก้ไข / เปลี่ยน PIN', 'ແກ້ໄຂ / ປ່ຽນ PIN', 'Edit / PIN')}
                       </button>
                     )}
                   </div>
@@ -1904,9 +1935,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('staff_security')}
             icon={<Shield className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'บันทึกเหตุการณ์ความปลอดภัยห้ามลบ/แก้ไข (security_audit_logs)',
-              'ບັນທຶກເຫດການຄວາມປອດໄພຫ້າມລຶບ/ແກ້ໄຂ (security_audit_logs)',
-              'Immutable Security Audit Trail (security_audit_logs)'
+              'ประวัติการใช้งานและการแก้ไขสำคัญ',
+              'ປະຫວັດການໃຊ້ງານ ແລະ ການແກ້ໄຂສຳຄັນ',
+              'Activity & Security History'
+            )}
+            description={pick(
+              'บันทึกอัตโนมัติทุกครั้งที่มีการเปลี่ยนตั้งค่าร้าน ยกเลิกบิล หรือแก้ไขสิทธิ์พนักงาน (ไม่สามารถลบได้)',
+              'ບັນທຶກອັດຕະໂນມັດທຸກຄັ້ງທີ່ມີການປ່ຽນຕັ້ງຄ່າຮ້ານ, ຍົກເລີກບິນ ຫຼື ແກ້ໄຂສິດພະນັກງານ (ບໍ່ສາມາດລຶບໄດ້)',
+              'Automatically logs important store changes, voided bills, and staff edits (tamper-proof)'
             )}
           >
             <div className="overflow-x-auto max-h-72">
@@ -1965,24 +2001,24 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('network_backup')}
             icon={<HardDrive className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'โฟลเดอร์ / แฟลชไดรฟ์ USB สำหรับสำรองฐานข้อมูลอัตโนมัติ (14-Shift Off-Disk Backup)',
-              'ໂຟນເດີ / ແຟລຊໄດຣຟ໌ USB ສຳລັບສຳຮອງຖານຂໍ້ມູນອັດຕະໂນມັດ (14-Shift Off-Disk Backup)',
-              'Automated Backup Folder / USB Drive (14-Shift Off-Disk Ring)'
+              'สำรองข้อมูลร้านลงแฟลชไดรฟ์ (USB)',
+              'ສຳຮອງຂໍ້ມູນຮ້ານລົງແຟລຊໄດຣຟ໌ (USB)',
+              'Automatic USB Drive Backups'
             )}
             description={pick(
-              'สำรองข้อมูลเข้ารหัส AES-256 อัตโนมัติทุกครั้งที่ปิดกะ — แนะนำให้เลือกแฟลชไดรฟ์ USB ภายนอกแยกจากดิสก์หลัก',
-              'ສຳຮອງຂໍ້ມູນເຂົ້າລະຫັດ AES-256 ອັດຕະໂນມັດທຸກຄັ້ງທີ່ປິດກະ — ແນະນຳໃຫ້ເລືອກແຟລຊໄດຣຟ໌ USB ພາຍນອກແຍກຈາກດິສກ໌ຫຼັກ',
-              'Auto-writes AES-256 encrypted backups on shift close — choose an external USB drive separate from the system disk'
+              'สำรองข้อมูลร้านแบบเข้ารหัสอัตโนมัติทุกครั้งที่ปิดกะ (เก็บย้อนหลัง 14 กะ) — แนะนำเสียบแฟลชไดรฟ์ไว้เพื่อความปลอดภัยสูงสุด',
+              'ສຳຮອງຂໍ້ມູນຮ້ານແບບເຂົ້າລະຫັດອັດຕະໂນມັດທຸກຄັ້ງທີ່ປິດກະ (ເກັບຍ້ອນຫຼັງ 14 ກະ) — ແນະນຳສຽບແຟລຊໄດຣຟ໌ໄວ້',
+              'Automatically saves encrypted backups every shift close (keeps last 14 shifts) — use an external USB drive for best safety'
             )}
             headerAction={
               <button
                 type="button"
                 disabled={scanningDrives}
                 onClick={() => void handleScanUsbDrives()}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full border border-hairline bg-canvas px-3.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${scanningDrives ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>{pick('ค้นหาไดรฟ์ใหม่', 'ຄົ້ນຫາໄດຣຟ໌ໃໝ່', 'Rescan Drives')}</span>
+                <span>{pick('ค้นหาแฟลชไดรฟ์', 'ຄົ້ນຫາແຟລຊໄດຣຟ໌', 'Rescan Drives')}</span>
               </button>
             }
             footer={
@@ -1993,17 +2029,17 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       type="button"
                       disabled={busy}
                       onClick={() => void handleSaveUsbBackupConfig('')}
-                      className={`h-[40px] rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-muted hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
+                      className={`h-[40px] rounded-full border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-muted hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
                     >
-                      {pick('รีเซ็ตเป็นค่าเริ่มต้น', 'ຣີເຊັດເປັນຄ່າເລີ່ມຕົ້ນ', 'Reset Default')}
+                      {pick('ใช้ค่าเริ่มต้น', 'ໃຊ້ຄ່າເລີ່ມຕົ້ນ', 'Reset Default')}
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleSaveUsbBackupConfig()}
-                      className={`h-[40px] rounded-[48px] bg-primary px-5 font-google-display text-xs font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                      className={`h-[40px] rounded-full bg-primary px-5 font-google-display text-xs font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
                     >
-                      {pick('บันทึกปลายทางสำรองข้อมูล', 'ບັນທຶກປາຍທາງສຳຮອງຂໍ້ມູນ', 'Save Backup Target')}
+                      {pick('บันทึกที่เก็บสำรอง', 'ບັນທຶກທີ່ເກັບສຳຮອງ', 'Save Backup Folder')}
                     </button>
                   </>
                 )}
@@ -2011,7 +2047,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   type="button"
                   disabled={busy}
                   onClick={() => void handleRunUsbBackupNow()}
-                  className={`h-[40px] rounded-[48px] border border-primary bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
+                  className={`h-[40px] rounded-full border border-primary bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
                 >
                   {pick('สำรองข้อมูลเดี๋ยวนี้', 'ສຳຮອງຂໍ້ມູນດຽວນີ້', 'Back Up Now')}
                 </button>
@@ -2100,13 +2136,13 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             <SettingsRow
               labelFor={`${uid}-usb-backup-dir`}
               label={pick(
-                'พาธโฟลเดอร์ปลายทางสำหรับไฟล์สำรอง .db.enc',
-                'ພາດໂຟນເດີປາຍທາງສຳລັບໄຟລ໌ສຳຮອງ .db.enc',
-                'Destination Folder Path for .db.enc Backups'
+                'โฟลเดอร์เก็บไฟล์สำรองข้อมูล',
+                'ໂຟນເດີເກັບໄຟລ໌ສຳຮອງຂໍ້ມູນ',
+                'Backup destination folder'
               )}
               description={pick(
-                'เว้นว่างเพื่อใช้โฟลเดอร์ในเครื่องเป็นค่าเริ่มต้น',
-                'ປະວ່າງເພື່ອໃຊ້ໂຟນເດີໃນເຄື່ອງເປັນຄ່າເລີ່ມຕົ້ນ',
+                'เว้นว่างเพื่อเก็บในโฟลเดอร์เริ่มต้นของเครื่อง',
+                'ປະວ່າງເພື່ອເກັບໃນໂຟນເດີເລີ່ມຕົ້ນຂອງເຄື່ອງ',
                 'Leave blank to use default local folder'
               )}
               vertical
@@ -2125,7 +2161,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       'e.g. E:\\RubePOS_Backups or D:\\Backups'
                     )
                   }
-                  className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                  className={`h-10 w-full rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted disabled:bg-surface-1 disabled:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
               }
             />
@@ -2133,11 +2169,10 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             <SettingsRow
               labelId={`${uid}-usb-mirror-label`}
               label={pick(
-                'สำรองคู่ขนานไว้ในเครื่องด้วยเสมอหากถอดแฟลชไดรฟ์',
-                'ສຳຮອງຄູ່ຂະໜານໄວ້ໃນເຄື່ອງນຳສະເໝີຫາກຖອດແຟລຊໄດຣຟ໌',
-                'Always keep local fallback mirror when USB drive is disconnected'
+                'เก็บสำเนาสำรองไว้ในเครื่องด้วยเสมอหากไม่ได้เสียบแฟลชไดรฟ์',
+                'ເກັບສຳເນົາສຳຮອງໄວ້ໃນເຄື່ອງນຳສະເໝີຫາກບໍ່ໄດ້ສຽບແຟລຊໄດຣຟ໌',
+                'Keep a backup copy on this computer if USB drive is unplugged'
               )}
-              description="Local Fallback Mirror"
               control={
                 <GoogleSwitch
                   checked={mirrorLocalFallback}
@@ -2170,71 +2205,82 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('network_backup')}
             icon={<Network className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'คลัสเตอร์วงแลน mDNS & mTLS Pairing',
-              'ຄລັສເຕີວົງແລນ mDNS & mTLS Pairing',
-              'LAN Cluster mDNS & mTLS Pairing'
+              'เชื่อมต่อหลายเครื่องในร้าน (Wi-Fi / LAN)',
+              'ເຊື່ອມຕໍ່ຫຼາຍເຄື່ອງໃນຮ້ານ (Wi-Fi / LAN)',
+              'Connect Multiple Devices in Store'
+            )}
+            description={pick(
+              'เชื่อมเครื่องแคชเชียร์เสริมหรือจอครัวในวง Wi-Fi เดียวกันให้ข้อมูลตรงกันแบบเรียลไทม์',
+              'ເຊື່ອມເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍຄົວໃນວົງ Wi-Fi ດຽວກັນໃຫ້ຂໍ້ມູນຕົງກັນແບບທັນທີ',
+              'Sync additional registers or kitchen displays over your local store Wi-Fi / LAN'
             )}
             footer={
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleOpenPairingPin()}
-                className={`inline-flex h-[42px] items-center gap-2 rounded-[48px] border border-hairline bg-canvas px-5 font-google-display text-xs font-medium tracking-[0.25px] text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                className={`inline-flex h-[42px] items-center gap-2 rounded-full border border-hairline bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
               >
                 <KeyRound className="h-4 w-4" aria-hidden="true" />
                 <span>
                   {pick(
-                    'เปิดโหมด LAN Cluster & สร้างรหัสจับคู่ 6-Digit mTLS PIN',
-                    'ເປີດໂໝດ LAN Cluster & ສ້າງລະຫັດຈັບຄູ່ 6-Digit mTLS PIN',
-                    'Enable LAN Cluster & Generate 6-Digit mTLS Pairing PIN'
+                    'สร้างรหัส 6 หลักเพื่อเชื่อมเครื่องเสริม',
+                    'ສ້າງລະຫັດ 6 ຫຼັກເພື່ອເຊື່ອມເຄື່ອງເສີມ',
+                    'Generate 6-Digit Device Pairing Code'
                   )}
                 </span>
               </button>
             }
           >
             <SettingsRow
-              label={pick('โหมดเครือข่าย', 'ໂໝດເຄືອຂ່າຍ', 'Network Mode')}
+              label={pick('สถานะการเชื่อมต่อหลายเครื่อง', 'ສະຖານະການເຊື່ອມຕໍ່ຫຼາຍເຄື່ອງ', 'Multi-device status')}
               control={
-                <span className="text-xs font-medium text-ink tabular-nums-google">
-                  {bootstrap.cluster.operatingMode}
-                </span>
-              }
-            />
-            <SettingsRow
-              label={pick('บทบาทโหนด / Epoch', 'ບົດບາດໂໜດ / Epoch', 'Node Role / Epoch')}
-              control={
-                <span className="text-xs font-medium text-primary-hover tabular-nums-google">
-                  {bootstrap.cluster.roleState} (epoch={bootstrap.cluster.currentEpoch})
-                </span>
-              }
-            />
-            <SettingsRow
-              label={pick('สถิติ IPC (Read / Write)', 'ສະຖິຕິ IPC (Read / Write)', 'IPC Stats (Read / Write)')}
-              control={
-                <span className="text-xs font-medium text-ink tabular-nums-google">
-                  {bootstrap.cluster.ipcStats.readsRouted} / {bootstrap.cluster.ipcStats.writesRouted}
+                <span className="rounded-full border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink">
+                  {bootstrap.cluster.operatingMode === 'STANDALONE_IPC_ONLY'
+                    ? pick('ใช้งานเครื่องเดียว', 'ໃຊ້ງານເຄື່ອງດຽວ', 'Single Device Mode')
+                    : pick('เชื่อมต่อหลายเครื่องในร้าน', 'ເຊື່ອມຕໍ່ຫຼາຍເຄື່ອງໃນຮ້ານ', 'Multi-Device Connected')}
                 </span>
               }
             />
             {pairingPinInfo && (
               <div className="p-5">
-                <div className="rounded-[8px] bg-primary-soft p-5 text-center space-y-1.5">
+                <div className="rounded-xl bg-primary-soft p-5 text-center space-y-1.5">
                   <div className="text-xs text-ink-soft">
                     {pick(
-                      'รหัสจับคู่เครื่องลูกข่าย / จอครัว KDS (ใช้ครั้งเดียว)',
-                      'ລະຫັດຈັບຄູ່ເຄື່ອງລູກຂ່າຍ / ຈໍຄົວ KDS (ໃຊ້ຄັ້ງດຽວ)',
-                      'Client / KDS Pairing PIN (Single Use)'
+                      'กรอกรหัส 6 หลักนี้บนเครื่องแคชเชียร์เสริมหรือจอครัว (ใช้ได้ครั้งเดียว)',
+                      'ປ້ອນລະຫັດ 6 ຫຼັກນີ້ເທິງເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍຄົວ (ໃຊ້ໄດ້ຄັ້ງດຽວ)',
+                      'Enter this 6-digit code on your secondary terminal or kitchen display'
                     )}
                   </div>
-                  <div className="font-google-display text-[36px] font-normal tracking-widest text-ink tabular-nums-google">
+                  <div className="font-google-display text-[36px] font-semibold tracking-widest text-ink tabular-nums-google">
                     {pairingPinInfo.pairingPin}
-                  </div>
-                  <div className="text-[11px] text-ink-muted tabular-nums-google">
-                    mDNS _rube-pos._tcp.local. · {pairingPinInfo.mdnsRecords.join(' | ')}
                   </div>
                 </div>
               </div>
             )}
+            <div className="px-5 py-3">
+              <details className="rube-disclosure">
+                <summary className="flex items-center justify-between gap-2 py-1 text-xs font-medium text-ink-muted hover:text-ink">
+                  <span>{pick('รายละเอียดเชิงเทคนิค (สำหรับช่าง)', 'ລາຍລະອຽດເຕັກນິກ (ສຳລັບຊ່າງ)', 'Technical details (for IT)')}</span>
+                  <ChevronDown className="rube-disclosure-chevron h-4 w-4 shrink-0" aria-hidden="true" />
+                </summary>
+                <div className="mt-2.5 space-y-1.5 rounded-xl bg-surface-1 p-3.5 text-[11px] text-ink-muted tabular-nums-google">
+                  <div>Mode: {bootstrap.cluster.operatingMode}</div>
+                  <div>
+                    Node Role: {bootstrap.cluster.roleState} (epoch={bootstrap.cluster.currentEpoch})
+                  </div>
+                  <div>
+                    IPC Reads / Writes: {bootstrap.cluster.ipcStats.readsRouted} /{' '}
+                    {bootstrap.cluster.ipcStats.writesRouted}
+                  </div>
+                  {pairingPinInfo && (
+                    <div className="break-all">
+                      mDNS: _rube-pos._tcp.local. · {pairingPinInfo.mdnsRecords.join(' | ')}
+                    </div>
+                  )}
+                </div>
+              </details>
+            </div>
           </SettingsCard>
         );
 
@@ -2259,31 +2305,31 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('system_advanced')}
             icon={<RotateCcw className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'ตัวช่วยตั้งค่าเริ่มต้น & ชุดกู้คืนระบบ',
-              'ຕົວຊ່ວຍຕັ້ງຄ່າເລີ່ມຕົ້ນ & ຊຸດກູ້ຄືນລະບົບ',
-              'Setup Wizard & Recovery Kit'
+              'ตั้งค่าร้านใหม่ & ดาวน์โหลดไฟล์กู้คืน',
+              'ຕັ້ງຄ່າຮ້ານໃໝ່ & ດາວໂຫຼດໄຟລ໌ກູ້ຄືນ',
+              'Store Setup Guide & Backup Recovery Key'
             )}
           >
             <SettingsRow
               label={pick(
-                'เปิดหน้า First-Run Setup Wizard / ส่งออก .recovery-kit',
-                'ເປີດໜ້າ First-Run Setup Wizard / ສົ່ງອອກ .recovery-kit',
-                'Open First-Run Setup Wizard / Export .recovery-kit'
+                'เปิดหน้าช่วยตั้งค่าร้านใหม่ / สำรองไฟล์กู้คืนข้อมูล',
+                'ເປີດໜ້າຊ່ວຍຕັ້ງຄ່າຮ້ານໃໝ່ / ສຳຮອງໄຟລ໌ກູ້ຄືນຂໍ້ມູນ',
+                'Re-open Store Setup Guide / Export Recovery File'
               )}
               description={pick(
-                'ใช้สำหรับตั้งค่าร้านใหม่เป็นขั้นตอน หรือส่งออกกุญแจกู้คืนฐานข้อมูลเข้ารหัส (.recovery-kit)',
-                'ໃຊ້ສຳລັບຕັ້ງຄ່າຮ້ານໃໝ່ເປັນຂັ້ນຕອນ ຫຼື ສົ່ງອອກກະແຈກູ້ຄືນຖານຂໍ້ມູນເຂົ້າລະຫັດ (.recovery-kit)',
-                'Re-run guided store onboarding or export your encrypted database recovery kit (.recovery-kit)'
+                'เหมาะสำหรับเปลี่ยนข้อมูลร้านทีละขั้นตอน หรือดาวน์โหลดไฟล์กู้คืนร้านค้าเก็บไว้ในแฟลชไดรฟ์',
+                'ເໝາະສຳລັບປ່ຽນຂໍ້ມູນຮ້ານເປັນຂັ້ນຕອນ ຫຼື ດາວໂຫຼດໄຟລ໌ກູ້ຄືນຮ້ານຄ້າເກັບໄວ້ໃນແຟລຊໄດຣຟ໌',
+                'Walk through store setup step by step or download a fresh copy of your store recovery file'
               )}
               control={
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleLaunchSetupWizard()}
-                  className={`inline-flex h-[40px] items-center gap-2 rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`inline-flex h-[40px] items-center gap-2 rounded-full border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{pick('เปิด Wizard', 'ເປີດ Wizard', 'Launch Wizard')}</span>
+                  <span>{pick('เปิดหน้าตั้งค่าร้าน', 'ເປີດໜ້າຕັ້ງຄ່າຮ້ານ', 'Open Setup Guide')}</span>
                 </button>
               }
             />
@@ -2298,22 +2344,22 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             categoryBreadcrumb={getCategoryBreadcrumb('system_advanced')}
             icon={<Cpu className="h-4 w-4" aria-hidden="true" />}
             title={pick(
-              'โหมดจำลองฮาร์ดแวร์และเครื่องมือนักพัฒนา',
-              'ໂໝດຈຳລອງຮາດແວ ແລະ ເຄື່ອງມືນັກພັດທະນາ',
-              'Hardware Simulation & Developer Tools'
+              'โหมดทดลองใช้งาน (สำหรับทดสอบระบบ)',
+              'ໂໝດທົດລອງໃຊ້ງານ (ສຳລັບທົດສອບລະບົບ)',
+              'Demo & Testing Tools'
             )}
           >
             <SettingsRow
               labelId={`${uid}-hil-toggle-label`}
               label={pick(
-                'เปิดโหมดจำลองฮาร์ดแวร์ (HIL & Demo Controls)',
-                'ເປີດໂໝດຈຳລອງຮາດແວ (HIL & Demo Controls)',
-                'Enable Hardware Simulation (HIL & Demo Controls)'
+                'เปิดปุ่มจำลองอุปกรณ์หน้าร้าน (สำหรับทดสอบเท่านั้น)',
+                'ເປີດປຸ່ມຈຳລອງອຸປະກອນໜ້າຮ້ານ (ສຳລັບທົດສອບເທົ່ານັ້ນ)',
+                'Enable hardware testing & demo buttons'
               )}
               description={pick(
-                'ปิดเป็นค่าเริ่มต้นในการขายหน้าร้านจริงเพื่อซ่อนปุ่ม HIL Bench, สลิปธนาคารตัวอย่าง, ปุ่มจำลองตราชั่ง และรหัส PIN ทดสอบ',
-                'ປິດເປັນຄ່າເລີ່ມຕົ້ນໃນການຂາຍໜ້າຮ້ານຈິງ ເພື່ອຊ່ອນປຸ່ມ HIL Bench, ສະລິບທະນາຄານຕົວຢ່າງ, ປຸ່ມຈຳລອງຊິງຊັ່ງ ແລະ PIN ທົດສອບ',
-                'Disabled by default in live store mode to hide HIL Bench, sample bank slips, test scale triggers, and demo PINs'
+                'แนะนำให้ปิดไว้ขณะเปิดขายจริง เพื่อซ่อนปุ่มจำลองสลิปโอนเงิน ปุ่มจำลองเครื่องชั่ง และรหัสทดสอบ',
+                'ແນະນຳໃຫ້ປິດໄວ້ຂະນະເປີດຂາຍຈິງ ເພື່ອເຊື່ອງປຸ່ມຈຳລອງສະລິບໂອນເງິນ, ປຸ່ມຊິງຊັ່ງ ແລະ ລະຫັດທົດສອບ',
+                'Keep off during live sales to hide test slips, simulated scale triggers, and demo PINs'
               )}
               control={
                 <GoogleSwitch
@@ -2324,14 +2370,14 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     onToast(
                       next
                         ? pick(
-                            'เปิดโหมดจำลองฮาร์ดแวร์ (HIL & Demo Controls) สำหรับทดสอบแล้ว',
-                            'ເປີດໂໝດຈຳລອງຮາດແວ (HIL & Demo Controls) ສຳລັບທົດສອບແລ້ວ',
-                            'Enabled Hardware Simulation & Demo Controls'
+                            'เปิดโหมดทดลองใช้งานแล้ว',
+                            'ເປີດໂໝດທົດລອງໃຊ້ງານແລ້ວ',
+                            'Demo & testing tools enabled'
                           )
                         : pick(
-                            'ปิดโหมดจำลองฮาร์ดแวร์แล้ว — หน้าจออยู่ในโหมดขายหน้าร้านจริง',
-                            'ປິດໂໝດຈຳລອງຮາດແວແລ້ວ — ໜ້າຈໍຢູ່ໃນໂໝດຂາຍໜ້າຮ້ານຈິງ',
-                            'Hardware Simulation disabled — live store mode active'
+                            'ปิดโหมดทดลองแล้ว — กลับสู่โหมดขายหน้าร้านจริง',
+                            'ປິດໂໝດທົດລອງແລ້ວ — ກັບສູ່ໂໝດຂາຍໜ້າຮ້ານຈິງ',
+                            'Demo mode disabled — live store mode active'
                           ),
                       next ? 'warn' : 'success'
                     );
@@ -2351,20 +2397,20 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             title={pick('เกี่ยวกับ RUBE POS', 'ກ່ຽວກັບ RUBE POS', 'About RUBE POS')}
           >
             <SettingsRow
-              label="RUBE-STOCK-POS"
+              label="RUBE POS"
               description={pick(
-                'ระบบขายหน้าร้านและคลังสินค้า Local-First (SQLite WAL)',
-                'ລະບົບຂາຍໜ້າຮ້ານ ແລະ ສາງສິນຄ້າ Local-First (SQLite WAL)',
-                'Unified Local-First Warehouse & POS System (SQLite WAL)'
+                'ระบบขายหน้าร้านและจัดการสต็อก ทำงานได้แม้ไม่มีอินเทอร์เน็ต',
+                'ລະບົບຂາຍໜ້າຮ້ານ ແລະ ຈັດການສະຕັອກ ເຮັດວຽກໄດ້ແມ້ບໍ່ມີອິນເຕີເນັດ',
+                'Offline-ready Point of Sale & Inventory System'
               )}
               control={
-                <span className="rounded-[48px] border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink tabular-nums-google">
+                <span className="rounded-full border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink tabular-nums-google">
                   v3.1.1
                 </span>
               }
             />
             <SettingsRow
-              label={pick('โปรไฟล์ร้านค้าและสกุลเงิน', 'ໂປຣໄຟລ໌ຮ້ານຄ້າ ແລະ ສະກຸນເງິນ', 'Active Profile & Currency')}
+              label={pick('รูปแบบร้านและสกุลเงินที่ใช้อยู่', 'ຮູບແບບຮ້ານ ແລະ ສະກຸນເງິນທີ່ໃຊ້ຢູ່', 'Active store mode & currency')}
               control={
                 <span className="text-xs font-medium text-ink">
                   {getProfileMeta(bootstrap.profile, locale).shortBadge} · {fiscal.countryCode}{' '}
@@ -2373,10 +2419,10 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               }
             />
             <SettingsRow
-              label={pick('ความถูกต้องบัญชีสต็อก (Ledger Invariant)', 'ຄວາມຖືກຕ້ອງບັນຊີສະຕັອກ (Ledger Invariant)', 'Stock Ledger Invariant')}
+              label={pick('ความถูกต้องยอดบัญชีและสต็อก', 'ຄວາມຖືກຕ້ອງຍອດບັນຊີ ແລະ ສະຕັອກ', 'Books & stock integrity')}
               control={
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-dark">
-                  <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
+                  <ShieldCheck className="h-4 w-4 text-success" aria-hidden="true" />
                   <span>
                     {bootstrap.ledgerInvariant.valid ? t('nav.ledgerOk') : t('nav.ledgerErr')}
                   </span>
@@ -2396,15 +2442,15 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       {/* =================================================================== */}
       {/* GOOGLE CHROME SETTINGS TOP SEARCH BAR                               */}
       {/* =================================================================== */}
-      <div className="sticky top-0 z-20 border-b border-hairline bg-canvas px-4 lg:px-6 h-16 flex items-center gap-4">
+      <div className="sticky top-0 z-20 border-b border-hairline/80 bg-canvas/95 backdrop-blur-sm px-4 lg:px-6 h-16 flex items-center gap-4">
         <div className="flex items-center gap-2.5 lg:w-[236px] shrink-0">
-          <h1 className="font-google-display text-[19px] font-normal tracking-[-0.25px] text-ink">
+          <h1 className="font-google-display text-[19px] font-semibold tracking-[-0.015em] text-ink">
             {t('set.title')}
           </h1>
         </div>
 
-        <div className="flex-1 flex justify-center">
-          <div className="relative w-full max-w-[640px]">
+        <search className="flex-1 flex justify-center">
+          <div className="relative w-full max-w-[600px]">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-muted"
@@ -2417,20 +2463,20 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               onChange={(e) => setSettingsSearch(e.target.value)}
               aria-label={t('set.searchPlaceholder')}
               placeholder={t('set.searchPlaceholder')}
-              className="h-11 w-full rounded-[48px] border border-transparent bg-surface-2 pl-11 pr-10 text-xs sm:text-sm text-ink placeholder:text-ink-muted focus:border-primary focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors duration-150 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
+              className="h-10 w-full rounded-full border border-hairline/70 bg-surface-1 pl-11 pr-10 text-xs sm:text-sm text-ink placeholder:text-ink-muted focus:border-primary focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors duration-150 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
             />
             {isSearching && (
               <button
                 type="button"
                 aria-label={t('set.searchClear')}
                 onClick={() => setSettingsSearch('')}
-                className={`absolute right-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
+                className={`absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-ink-muted hover:bg-surface-2 hover:text-ink ${UI_INTERACTION.focusButton}`}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
           </div>
-        </div>
+        </search>
 
         <div className="hidden xl:block xl:w-[140px] shrink-0" aria-hidden="true" />
       </div>
@@ -2472,8 +2518,8 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       {/* =================================================================== */}
       <div className="flex-1 flex min-w-0">
         {/* Left Category Navigation Rail (Desktop lg+) */}
-        <aside className="hidden lg:block w-[264px] shrink-0 border-r border-hairline bg-canvas py-4 pr-3">
-          <nav aria-label={t('set.navAria')} className="sticky top-[80px] space-y-0.5">
+        <aside className="hidden lg:block w-[264px] shrink-0 border-r border-hairline/80 bg-canvas py-4 px-3">
+          <nav aria-label={t('set.navAria')} className="sticky top-[80px] space-y-1">
             {SETTINGS_CATEGORIES.map((cat, index) => {
               const prevGroup = index > 0 ? SETTINGS_CATEGORIES[index - 1]!.group : cat.group;
               const showDivider = index > 0 && cat.group !== prevGroup;
@@ -2482,7 +2528,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
 
               return (
                 <React.Fragment key={cat.id}>
-                  {showDivider && <div className="my-2.5 ml-4 border-t border-hairline" />}
+                  {showDivider && <div className="my-2.5 mx-2 border-t border-hairline/70" />}
                   <button
                     type="button"
                     aria-current={active ? 'page' : undefined}
@@ -2491,21 +2537,15 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                       setSettingsSearch('');
                       setActiveCategory(cat.id);
                     }}
-                    className={`relative flex h-11 w-full items-center gap-3 rounded-r-[48px] pl-5 pr-4 text-left font-google-display text-[13px] ${UI_INTERACTION.focusButton} ${
+                    className={`flex h-10 w-full items-center gap-3 rounded-xl px-3.5 text-left font-google-display text-[13px] ${UI_INTERACTION.focusButton} ${
                       active
-                        ? 'bg-primary-soft text-primary-dark font-medium'
+                        ? 'bg-primary-soft text-primary-dark font-semibold'
                         : 'text-ink-soft hover:bg-surface-1 hover:text-ink font-normal'
                     }`}
                   >
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-[3px] rounded-r-full bg-primary"
-                      />
-                    )}
                     <Icon
                       aria-hidden="true"
-                      className={`h-[18px] w-[18px] shrink-0 ${
+                      className={`h-[17px] w-[17px] shrink-0 ${
                         active ? 'text-primary' : 'text-ink-muted'
                       }`}
                     />

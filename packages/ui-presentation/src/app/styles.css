@@ -100,6 +100,34 @@
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
 }
 
+/* Native <details> Progressive Disclosure (Modern Web Guidance) */
+details.rube-disclosure > summary {
+  list-style: none;
+  cursor: pointer;
+}
+details.rube-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+details.rube-disclosure > summary .rube-disclosure-chevron {
+  transition: transform 180ms ease;
+}
+details.rube-disclosure[open] > summary .rube-disclosure-chevron {
+  transform: rotate(180deg);
+}
+details.rube-disclosure::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+details.rube-disclosure:not([open])::details-content {
+  block-size: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  details.rube-disclosure::details-content {
+    transition: block-size 220ms ease, content-visibility 220ms ease allow-discrete;
+  }
+}
+
 /* Floating Cutout Product Card (POS Catalog Studio) */
 .rube-cutout-card {
   background-color: var(--color-canvas);
