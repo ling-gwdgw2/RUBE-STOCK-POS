@@ -42,7 +42,12 @@ export const PosSupermarketScanLedger: React.FC<PosSupermarketScanLedgerProps> =
   return (
 <>
         {posSubView === 'SCAN_LEDGER' && (
-          <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
+          <div
+            role="tabpanel"
+            id="pos-panel-SCAN_LEDGER"
+            aria-labelledby="pos-tab-SCAN_LEDGER"
+            className="rube-card-elevated rounded-2xl overflow-hidden"
+          >
             <div className="border-b border-hairline bg-surface-1 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm text-ink-soft">
                 <ScanBarcode className="h-4 w-4 text-primary shrink-0" />

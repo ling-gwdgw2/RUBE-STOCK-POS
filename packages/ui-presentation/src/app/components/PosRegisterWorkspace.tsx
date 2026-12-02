@@ -61,7 +61,7 @@ import {
   QrOrderingInboxPanel,
   TableQrSlipModal,
 } from './QrOrderingInboxPanel.tsx';
-import { ConfirmDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { ConfirmDialog, handleTabListKeyDown, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 import { VoidOrderAuthModal, type VoidTargetOrderSummary } from './VoidOrderAuthModal.tsx';
 import {
   applyManualQtyToCartLines,
@@ -2601,137 +2601,149 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     parseMoney,
   ]);
 
+  const categoriesById = useMemo(
+    () => new Map(bootstrap.categories.map((c) => [c.id, c.name])),
+    [bootstrap.categories]
+  );
+
+  const posVisibleTabIds = useMemo(
+    () =>
+      (
+        bootstrap.profile !== 'HOSPITALITY'
+          ? ['STUDIO_CARDS', 'SCAN_LEDGER', 'HELD_BILLS', 'QR_ORDERS', 'ORDER_HISTORY']
+          : ['STUDIO_CARDS', 'HELD_BILLS', 'QR_ORDERS', 'ORDER_HISTORY']
+      ) as ReadonlyArray<'STUDIO_CARDS' | 'SCAN_LEDGER' | 'HELD_BILLS' | 'QR_ORDERS' | 'ORDER_HISTORY'>,
+    [bootstrap.profile]
+  );
+
+  const isSellingCatalogView = posSubView === 'STUDIO_CARDS' || posSubView === 'SCAN_LEDGER';
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <h1 className="visually-hidden">{t('nav.pos')}</h1>
       {/* ==================================================================== */}
       {/* LEFT WORKSPACE (8 COLS): SEARCH, VIEW TABS & PRODUCT CANVAS          */}
       {/* ==================================================================== */}
-      <div className="lg:col-span-7 xl:col-span-8 space-y-5">
-        {/* Top Register Control Strip: Mode Underline Tabs + Smart Search Pill */}
-        <div className="border-b border-hairline bg-canvas">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            {/* Canonical Google Nav-Link Tabs (4px #1a73e8 bottom-rule indicator, 48px height, zero fill) */}
-            <div
-              className="flex items-center gap-1 overflow-x-auto"
-              role="tablist"
-              aria-label={pick('มุมมองหน้าขาย POS', 'ມຸມມອງໜ້າຂາຍ POS', 'POS register views')}
+      <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+        {/* Top Register Control Strip: Full-Width WAI-ARIA Underline Sub-Tabs */}
+        <div className="border-b border-hairline/80">
+          <div
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar"
+            role="tablist"
+            aria-label={pick('มุมมองหน้าขาย POS', 'ມຸມມອງໜ້າຂາຍ POS', 'POS register views')}
+            onKeyDown={(e) =>
+              handleTabListKeyDown(e, posVisibleTabIds, posSubView, setPosSubView, 'pos')
+            }
+          >
+            <button
+              id="pos-tab-STUDIO_CARDS"
+              type="button"
+              role="tab"
+              aria-selected={posSubView === 'STUDIO_CARDS'}
+              aria-controls="pos-panel-STUDIO_CARDS"
+              tabIndex={posSubView === 'STUDIO_CARDS' ? 0 : -1}
+              onClick={() => setPosSubView('STUDIO_CARDS')}
+              className={`relative flex h-11 items-center gap-2 px-3 font-google-display text-[14px] font-semibold tracking-[0.15px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'STUDIO_CARDS' ? 'text-primary' : 'text-ink-muted hover:text-ink'
+                }`}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={posSubView === 'STUDIO_CARDS'}
-                onClick={() => setPosSubView('STUDIO_CARDS')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'STUDIO_CARDS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                  }`}
-              >
-                <LayoutGrid className="h-4 w-4" />
-                <span>{t('pos.tab.catalog')}</span>
-                {posSubView === 'STUDIO_CARDS' && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
-                )}
-              </button>
-
-              {bootstrap.profile !== 'HOSPITALITY' && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={posSubView === 'SCAN_LEDGER'}
-                  onClick={() => setPosSubView('SCAN_LEDGER')}
-                  className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'SCAN_LEDGER' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                    }`}
-                >
-                  <List className="h-4 w-4" />
-                  <span>{t('pos.tab.retailTable')}</span>
-                  {posSubView === 'SCAN_LEDGER' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
-                  )}
-                </button>
+              <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+              <span>{t('pos.tab.catalog')}</span>
+              {posSubView === 'STUDIO_CARDS' && (
+                <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
               )}
+            </button>
 
+            {bootstrap.profile !== 'HOSPITALITY' && (
               <button
+                id="pos-tab-SCAN_LEDGER"
                 type="button"
                 role="tab"
-                aria-selected={posSubView === 'HELD_BILLS'}
-                onClick={() => setPosSubView('HELD_BILLS')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'HELD_BILLS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                aria-selected={posSubView === 'SCAN_LEDGER'}
+                aria-controls="pos-panel-SCAN_LEDGER"
+                tabIndex={posSubView === 'SCAN_LEDGER' ? 0 : -1}
+                onClick={() => setPosSubView('SCAN_LEDGER')}
+                className={`relative flex h-11 items-center gap-2 px-3 font-google-display text-[14px] font-semibold tracking-[0.15px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'SCAN_LEDGER' ? 'text-primary' : 'text-ink-muted hover:text-ink'
                   }`}
               >
-                <PauseCircle className="h-4 w-4" />
-                <span>{t('pos.tab.heldBills')}</span>
-                {heldBills.length > 0 && (
-                  <span className="rounded-[48px] bg-primary px-2 py-0.5 text-[11px] font-medium text-white tabular-nums-google">
-                    {heldBills.length}
-                  </span>
-                )}
-                {posSubView === 'HELD_BILLS' && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
+                <List className="h-4 w-4" aria-hidden="true" />
+                <span>{t('pos.tab.retailTable')}</span>
+                {posSubView === 'SCAN_LEDGER' && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
                 )}
               </button>
+            )}
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={posSubView === 'QR_ORDERS'}
-                onClick={() => setPosSubView('QR_ORDERS')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'QR_ORDERS' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                  }`}
-              >
-                <QrCode className="h-4 w-4" />
-                <span>{pick('ออเดอร์ QR', 'ອໍເດີ QR', 'QR Orders')}</span>
-                {pendingQrOrdersCount + pendingServiceCallsCount > 0 && (
-                  <span className="rounded-[48px] bg-primary px-2 py-0.5 text-[11px] font-medium text-white tabular-nums-google">
-                    {pendingQrOrdersCount + pendingServiceCallsCount}
-                  </span>
-                )}
-                {posSubView === 'QR_ORDERS' && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
-                )}
-              </button>
+            <button
+              id="pos-tab-HELD_BILLS"
+              type="button"
+              role="tab"
+              aria-selected={posSubView === 'HELD_BILLS'}
+              aria-controls="pos-panel-HELD_BILLS"
+              tabIndex={posSubView === 'HELD_BILLS' ? 0 : -1}
+              onClick={() => setPosSubView('HELD_BILLS')}
+              className={`relative flex h-11 items-center gap-2 px-3 font-google-display text-[14px] font-semibold tracking-[0.15px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'HELD_BILLS' ? 'text-primary' : 'text-ink-muted hover:text-ink'
+                }`}
+            >
+              <PauseCircle className="h-4 w-4" aria-hidden="true" />
+              <span>{t('pos.tab.heldBills')}</span>
+              {heldBills.length > 0 && (
+                <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-semibold text-primary-dark tabular-nums-google">
+                  {heldBills.length}
+                </span>
+              )}
+              {posSubView === 'HELD_BILLS' && (
+                <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
+              )}
+            </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={posSubView === 'ORDER_HISTORY'}
-                onClick={() => setPosSubView('ORDER_HISTORY')}
-                className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'ORDER_HISTORY' ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                  }`}
-              >
-                <History className="h-4 w-4" />
-                <span>{t('pos.tab.history')} ({bootstrap.recentOrders.length})</span>
-                {posSubView === 'ORDER_HISTORY' && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
-                )}
-              </button>
-            </div>
+            <button
+              id="pos-tab-QR_ORDERS"
+              type="button"
+              role="tab"
+              aria-selected={posSubView === 'QR_ORDERS'}
+              aria-controls="pos-panel-QR_ORDERS"
+              tabIndex={posSubView === 'QR_ORDERS' ? 0 : -1}
+              onClick={() => setPosSubView('QR_ORDERS')}
+              className={`relative flex h-11 items-center gap-2 px-3 font-google-display text-[14px] font-semibold tracking-[0.15px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'QR_ORDERS' ? 'text-primary' : 'text-ink-muted hover:text-ink'
+                }`}
+            >
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              <span>{pick('ออเดอร์ QR', 'ອໍເດີ QR', 'QR Orders')}</span>
+              {pendingQrOrdersCount + pendingServiceCallsCount > 0 && (
+                <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums-google">
+                  {pendingQrOrdersCount + pendingServiceCallsCount}
+                </span>
+              )}
+              {posSubView === 'QR_ORDERS' && (
+                <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
+              )}
+            </button>
 
-            {/* Pre-Scan Quantity Multiplier Pills (F4) */}
-            <div className="flex flex-wrap items-center gap-1.5 pb-2 sm:pb-0">
-              <span className="text-xs text-ink-muted mr-1">{t('pos.qtyMultiplier')}</span>
-              {MULTIPLIER_PRESETS.map((mult) => {
-                const active = scanMultiplier === mult;
-                return (
-                  <button
-                    key={mult}
-                    type="button"
-                    onClick={() => setScanMultiplier(mult)}
-                    className={`min-h-[36px] min-w-[44px] rounded-[48px] border px-3 font-google-display text-xs font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${active
-                      ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                      : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                      }`}
-                  >
-                    ×{mult}
-                  </button>
-                );
-              })}
-            </div>
+            <button
+              id="pos-tab-ORDER_HISTORY"
+              type="button"
+              role="tab"
+              aria-selected={posSubView === 'ORDER_HISTORY'}
+              aria-controls="pos-panel-ORDER_HISTORY"
+              tabIndex={posSubView === 'ORDER_HISTORY' ? 0 : -1}
+              onClick={() => setPosSubView('ORDER_HISTORY')}
+              className={`relative flex h-11 items-center gap-2 px-3 font-google-display text-[14px] font-semibold tracking-[0.15px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'ORDER_HISTORY' ? 'text-primary' : 'text-ink-muted hover:text-ink'
+                }`}
+            >
+              <History className="h-4 w-4" aria-hidden="true" />
+              <span>{t('pos.tab.history')} ({bootstrap.recentOrders.length})</span>
+              {posSubView === 'ORDER_HISTORY' && (
+                <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
+              )}
+            </button>
           </div>
         </div>
 
-        {/* Smart 48px-Pill Barcode & Product Search Input + Category Filter Pills */}
-        {posSubView !== 'ORDER_HISTORY' && posSubView !== 'HELD_BILLS' && (
-          <div className="space-y-3">
+        {/* Context-Scoped Search Input + Category Filter Pills + Right-Aligned Scan Multiplier (F4) */}
+        {isSellingCatalogView && (
+          <div className="space-y-2.5">
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-4 h-5 w-5 text-ink-muted" />
+              <Search className="pointer-events-none absolute left-4 h-4 w-4 text-ink-muted" aria-hidden="true" />
               <input
                 ref={searchInputRef}
                 data-scanner-allow="true"
@@ -2754,26 +2766,29 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                   }
                 }}
                 placeholder={t('pos.searchPlaceholder')}
-                className={`h-[50px] w-full rounded-[48px] border border-hairline bg-canvas pl-12 pr-32 sm:pr-48 text-[15px] sm:text-[16px] text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
+                className={`h-11 w-full rounded-full border border-hairline/90 bg-canvas pl-11 pr-36 sm:pr-52 text-[14px] sm:text-[15px] text-ink placeholder:text-ink-muted shadow-[0_1px_2px_rgba(16,24,40,0.03)] ${UI_INTERACTION.focusControl}`}
               />
-              <div className="absolute right-2 flex items-center gap-1.5 sm:gap-2">
+              <div className="absolute right-2 flex items-center gap-1.5">
                 {searchQuery && (
                   <button
                     type="button"
                     aria-label="Clear search"
                     onClick={() => setSearchQuery('')}
-                    className={`flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
+                <kbd className="hidden sm:inline-block rounded-md border border-hairline bg-surface-1 px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                  F2
+                </kbd>
                 <span
                   title={pick(
                     'จำนวนครั้งที่ระบบกันคีย์ไทย/ลาวหลุดจากปืนบาร์โค้ดอัตโนมัติ',
                     'ຈຳນວນຄັ້ງທີ່ລະບົບປ້ອງກັນຄີລາວ/ໄທຫຼຸດຈາກເຄື່ອງສະແກນ',
                     'Keyboard layout interference rollback count'
                   )}
-                  className="rounded-[48px] border border-hairline bg-surface-1 px-2.5 sm:px-3 py-1 text-xs text-ink-muted tabular-nums-google"
+                  className="rounded-full border border-hairline bg-surface-1 px-2.5 py-1 text-[11px] font-medium text-ink-muted tabular-nums-google"
                 >
                   <span className="hidden sm:inline">
                     {pick('กันคีย์ไทย/ลาว ', 'ກັນຄີລາວ/ໄທ ', 'Layout Guard ')}
@@ -2784,43 +2799,66 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Category Filter Pills (48px pill radius, minimum 44px touch height) */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryId('ALL')}
-                className={`min-h-[44px] shrink-0 rounded-[48px] border px-5 font-google-display text-sm font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${selectedCategoryId === 'ALL'
-                  ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                  : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                  }`}
-              >
-                {t('pos.allItems')}
-              </button>
-              {visibleCategories.map((cat) => {
-                const active = selectedCategoryId === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setSelectedCategoryId(cat.id)}
-                    className={`min-h-[44px] shrink-0 rounded-[48px] border px-5 font-google-display text-sm font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${active
-                      ? 'border-primary bg-primary text-white hover:bg-primary-hover'
-                      : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
-                      }`}
-                  >
-                    {cat.name}
-                  </button>
-                );
-              })}
+            {/* Category Filter Pills (Left) + Scan Multiplier F4 (Right) — zero clipping! */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategoryId('ALL')}
+                  className={`min-h-[38px] shrink-0 rounded-full border px-4 font-google-display text-xs font-semibold tracking-[0.15px] ${UI_INTERACTION.focusButton} ${selectedCategoryId === 'ALL'
+                    ? 'border-ink bg-ink text-white hover:bg-hero'
+                    : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                    }`}
+                >
+                  {t('pos.allItems')}
+                </button>
+                {visibleCategories.map((cat) => {
+                  const active = selectedCategoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategoryId(cat.id)}
+                      className={`min-h-[38px] shrink-0 rounded-full border px-4 font-google-display text-xs font-medium tracking-[0.15px] ${UI_INTERACTION.focusButton} ${active
+                        ? 'border-ink bg-ink text-white hover:bg-hero'
+                        : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                        }`}
+                    >
+                      {cat.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pre-Scan Quantity Multiplier Pills (F4) — Right-aligned on Category Bar */}
+              <div className="flex flex-wrap items-center gap-1 shrink-0">
+                <span className="text-[11px] font-medium text-ink-muted mr-1">{t('pos.qtyMultiplier')}</span>
+                {MULTIPLIER_PRESETS.map((mult) => {
+                  const active = scanMultiplier === mult;
+                  return (
+                    <button
+                      key={mult}
+                      type="button"
+                      onClick={() => setScanMultiplier(mult)}
+                      className={`min-h-[32px] min-w-[38px] rounded-full border px-2.5 font-google-display text-xs font-semibold tabular-nums-google ${UI_INTERACTION.focusButton} ${active
+                        ? 'border-primary bg-primary text-white hover:bg-primary-hover'
+                        : 'border-hairline bg-canvas text-ink-soft hover:border-primary hover:text-primary'
+                        }`}
+                    >
+                      ×{mult}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}
 
         {/* ================================================================== */}
-        {/* SUB-VIEW 1: CANONICAL GOOGLE `card-photo` STUDIO GRID              */}
-        {/* 4px Material rounding, 1px #dadce0 hairline, ZERO drop shadow      */}
+        {/* SUB-VIEW 1: FLOATING CUTOUT PRODUCT STUDIO GRID                    */}
         {/* ================================================================== */}
         <PosCatalogStudioGrid
+          categoriesById={categoriesById}
           handleProductSelect={handleProductSelect}
           inCartQtyByVariant={inCartQtyByVariant}
           posSubView={posSubView}

@@ -69,7 +69,6 @@ export const I18nProvider: React.FC<{
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = effectiveLocale;
-      document.title = translateKey('app.windowTitle', effectiveLocale);
     }
   }, [effectiveLocale]);
 

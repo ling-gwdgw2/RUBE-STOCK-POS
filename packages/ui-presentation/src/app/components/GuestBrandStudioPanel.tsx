@@ -83,6 +83,12 @@ export const GuestBrandStudioPanel: React.FC<GuestBrandStudioPanelProps> = ({
 }) => {
   const { locale, pick } = useI18n();
   const uid = useId();
+
+  // Lazily emit & load Brand Studio decorative offline fonts on client only (zero POS startup overhead, Node SSR safe)
+  useEffect(() => {
+    void import('../offline-fonts.ts');
+  }, []);
+
   const [previewLocale, setPreviewLocale] = useState<LocaleCode>(locale);
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [previewLoading, setPreviewLoading] = useState<boolean>(false);

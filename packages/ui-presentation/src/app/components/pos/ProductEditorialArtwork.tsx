@@ -1,150 +1,254 @@
 /**
- * RUBE-STOCK-POS v3.1 Product Editorial Studio Artwork Card
- * Extracted from PosRegisterWorkspace.tsx (Stage R4).
+ * RUBE-STOCK-POS v3.1 Floating Cutout Product Stage Artwork
+ * Renders user photos or clean floating studio cutout illustrations with
+ * soft ambient aura, elliptical ground shadow, bottom white feathering fade,
+ * and LCP-aware image fetch priority.
  */
 
-import React from 'react';
-import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src/fixed-point.ts';
+import React, { useId } from 'react';
 import { resolveBackendAssetUrl } from '../../api/pos-transport.ts';
-import { useI18n } from '../../i18n/index.tsx';
 import type { CatalogVariantDetailDto } from '../../types.ts';
+
+function detectIllustrationKind(
+  item: CatalogVariantDetailDto
+): 'MATCHA_TEA' | 'BOBA_LATTE' | 'FRESH_PLATE' | 'BOTTLE_RETAIL' {
+  if (item.isWeightedScale) return 'FRESH_PLATE';
+  const nameAndSku = `${item.itemName} ${item.sku}`.toLowerCase();
+  const isCafe =
+    item.categoryId === 'CAT-CAFE' ||
+    item.isComposite ||
+    item.kitchenStation === 'BAR' ||
+    item.kitchenStation === 'MAIN';
+  if (isCafe) {
+    if (
+      nameAndSku.includes('matcha') ||
+      nameAndSku.includes('green') ||
+      nameAndSku.includes('jasmine') ||
+      nameAndSku.includes('greentea') ||
+      nameAndSku.includes('honey') ||
+      nameAndSku.includes('-ht-') ||
+      nameAndSku.includes('-gt-') ||
+      nameAndSku.includes('sencha') ||
+      nameAndSku.includes('mint') ||
+      item.id === 'VAR-CAFE-HONEYTEA'
+    ) {
+      return 'MATCHA_TEA';
+    }
+    return 'BOBA_LATTE';
+  }
+  return 'BOTTLE_RETAIL';
+}
 
 export const ProductEditorialArtwork: React.FC<{
   item: CatalogVariantDetailDto;
   inCartQtyMilli: number;
-}> = React.memo(({ item, inCartQtyMilli }) => {
-  const { pick } = useI18n();
-  const isCafe = item.categoryId === 'CAT-CAFE' || item.isComposite || item.kitchenStation === 'BAR' || item.kitchenStation === 'MAIN';
-  const isScale = item.isWeightedScale;
+  priority?: boolean | undefined;
+}> = React.memo(({ item, priority = false }) => {
+  const uid = useId().replace(/:/g, '');
   const outOfStock = !item.isComposite && item.inStockMilli <= 0;
-  const lowStock =
-    !item.isComposite && item.inStockMilli > 0 && item.inStockMilli <= item.lowStockThresholdMilli;
   const photoUrl = resolveBackendAssetUrl(item.imageUrl);
+  const kind = detectIllustrationKind(item);
 
-  // Deterministic visual offset per SKU so items within a category remain distinct at a glance
-  let hash = 0;
-  for (let i = 0; i < item.id.length; i++) {
-    hash = (hash * 31 + item.id.charCodeAt(i)) | 0;
-  }
-  const shiftX = Math.abs(hash % 56);
-  const shiftR = 46 + Math.abs((hash >> 3) % 32);
+  const auraGradient =
+    kind === 'MATCHA_TEA'
+      ? 'radial-gradient(circle at 50% 56%, rgba(134, 197, 132, 0.24) 0%, rgba(134, 197, 132, 0.06) 46%, rgba(255,255,255,0) 74%)'
+      : kind === 'BOBA_LATTE'
+        ? 'radial-gradient(circle at 50% 56%, rgba(186, 134, 86, 0.24) 0%, rgba(186, 134, 86, 0.06) 46%, rgba(255,255,255,0) 74%)'
+        : kind === 'FRESH_PLATE'
+          ? 'radial-gradient(circle at 50% 58%, rgba(196, 108, 118, 0.20) 0%, rgba(196, 108, 118, 0.05) 48%, rgba(255,255,255,0) 74%)'
+          : 'radial-gradient(circle at 50% 56%, rgba(56, 146, 224, 0.20) 0%, rgba(56, 146, 224, 0.05) 48%, rgba(255,255,255,0) 74%)';
 
   return (
-    <div className="relative h-[132px] w-full overflow-hidden bg-[#f8f9fa] border-b border-[#dadce0]">
+    <div
+      className="relative h-[132px] w-full flex items-center justify-center px-4 overflow-hidden select-none"
+      style={{ background: auraGradient }}
+    >
       {photoUrl ? (
         <img
           src={photoUrl}
           alt={item.itemName}
-          loading="lazy"
-          className={`h-full w-full object-cover ${outOfStock ? 'opacity-55 grayscale' : ''}`}
+          width={240}
+          height={132}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
+          decoding={priority ? 'sync' : 'async'}
+          className={`relative z-0 h-[122px] w-auto max-w-[86%] object-contain rounded-xl transition-transform duration-200 group-hover:scale-[1.04] drop-shadow-[0_14px_18px_rgba(16,24,40,0.14)] ${
+            outOfStock ? 'opacity-45 grayscale' : ''
+          }`}
         />
-      ) : isCafe ? (
-        /* Warm editorial espresso / tea botanical studio composition */
+      ) : kind === 'BOBA_LATTE' ? (
+        /* Floating Iced Boba / Milk Tea Cup Cutout Illustration */
         <svg
-          viewBox="0 0 360 132"
-          className={`h-full w-full object-cover ${outOfStock ? 'opacity-55 grayscale' : ''}`}
+          viewBox="0 0 180 132"
+          className={`relative z-0 h-[126px] w-[160px] transition-transform duration-200 group-hover:scale-[1.04] ${
+            outOfStock ? 'opacity-45 grayscale' : ''
+          }`}
           aria-hidden="true"
-          preserveAspectRatio="xMidYMid slice"
         >
           <defs>
-            <linearGradient id={`cafe-${item.id}`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#2b1d16" />
-              <stop offset="55%" stopColor="#6f4730" />
-              <stop offset="100%" stopColor="#d7b490" />
+            <linearGradient id={`boba-liq-${uid}`} x1="0" y1="0" x2="0.15" y2="1">
+              <stop offset="0%" stopColor="#e8c8a2" />
+              <stop offset="45%" stopColor="#b87e4b" />
+              <stop offset="100%" stopColor="#6a3d20" />
             </linearGradient>
-          </defs>
-          <rect width="360" height="132" fill={`url(#cafe-${item.id})`} />
-          <circle cx={260 + shiftX} cy="104" r={shiftR} fill="#f3dfc6" fillOpacity="0.2" />
-          <circle cx={230 + shiftX} cy="38" r="32" fill="#ffffff" fillOpacity="0.12" />
-          <circle cx={72 + (shiftX >> 1)} cy="100" r="8" fill="#1b110c" fillOpacity="0.55" />
-          <circle cx={92 + (shiftX >> 1)} cy="106" r="7" fill="#1b110c" fillOpacity="0.55" />
-          <circle cx={110 + (shiftX >> 1)} cy="98" r="8" fill="#1b110c" fillOpacity="0.55" />
-        </svg>
-      ) : isScale ? (
-        /* Crisp butcher / fresh-market architectural composition */
-        <svg
-          viewBox="0 0 360 132"
-          className={`h-full w-full object-cover ${outOfStock ? 'opacity-55 grayscale' : ''}`}
-          aria-hidden="true"
-          preserveAspectRatio="xMidYMid slice"
-        >
-          <defs>
-            <linearGradient id={`scale-${item.id}`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#3c1f23" />
-              <stop offset="60%" stopColor="#8f4049" />
-              <stop offset="100%" stopColor="#e8b8be" />
+            <linearGradient id={`boba-rim-${uid}`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#f3f4f6" />
+              <stop offset="50%" stopColor="#ffffff" />
+              <stop offset="100%" stopColor="#e5e7eb" />
             </linearGradient>
+            <linearGradient id={`boba-shine-${uid}`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.48" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+            </linearGradient>
+            <radialGradient id={`boba-shd-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#5c361d" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#5c361d" stopOpacity="0" />
+            </radialGradient>
           </defs>
-          <rect width="360" height="132" fill={`url(#scale-${item.id})`} />
+          <ellipse cx="90" cy="118" rx="46" ry="10" fill={`url(#boba-shd-${uid})`} />
+          {/* Cup body */}
           <path
-            d="M0 94 Q110 68 210 96 T360 82 L360 132 L0 132 Z"
-            fill="#ffffff"
-            fillOpacity="0.16"
+            d="M52 28 L128 28 L119 112 C118 117 107 120 90 120 C73 120 62 117 61 112 Z"
+            fill={`url(#boba-liq-${uid})`}
           />
-          <rect
-            x={224 + (shiftX >> 1)}
-            y="22"
-            width="88"
-            height="44"
-            rx="2"
-            fill="#ffffff"
-            fillOpacity="0.14"
+          {/* Ice cubes floating near top */}
+          <rect x="64" y="31" width="17" height="14" rx="4" transform="rotate(-8 72 38)" fill="#fff6eb" fillOpacity="0.62" />
+          <rect x="85" y="29" width="18" height="15" rx="4" transform="rotate(10 94 36)" fill="#fff6eb" fillOpacity="0.56" />
+          <rect x="103" y="34" width="14" height="13" rx="3.5" transform="rotate(-12 110 40)" fill="#fff6eb" fillOpacity="0.48" />
+          {/* Tapioca pearls at base */}
+          <g fill="#231209" fillOpacity="0.82">
+            <circle cx="72" cy="107" r="5.2" />
+            <circle cx="84" cy="110" r="5.5" />
+            <circle cx="96" cy="109" r="5.3" />
+            <circle cx="107" cy="106" r="5.0" />
+            <circle cx="78" cy="99" r="4.6" />
+            <circle cx="91" cy="101" r="4.8" />
+            <circle cx="103" cy="98" r="4.5" />
+          </g>
+          {/* Specular glass reflection */}
+          <path d="M58 34 L70 34 L67 110 L62 110 Z" fill={`url(#boba-shine-${uid})`} />
+          {/* Cup rim ellipse */}
+          <ellipse cx="90" cy="28" rx="40" ry="7.5" fill={`url(#boba-rim-${uid})`} stroke="#d1d5db" strokeWidth="1.2" />
+          <ellipse cx="90" cy="28" rx="35" ry="5" fill="#d9ad7c" fillOpacity="0.5" />
+        </svg>
+      ) : kind === 'MATCHA_TEA' ? (
+        /* Floating Iced Matcha / Honey Jasmine Green Tea Cup Cutout */
+        <svg
+          viewBox="0 0 180 132"
+          className={`relative z-0 h-[126px] w-[160px] transition-transform duration-200 group-hover:scale-[1.04] ${
+            outOfStock ? 'opacity-45 grayscale' : ''
+          }`}
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={`matcha-liq-${uid}`} x1="0" y1="0" x2="0.1" y2="1">
+              <stop offset="0%" stopColor="#d9ecc4" />
+              <stop offset="48%" stopColor="#8ebf74" />
+              <stop offset="100%" stopColor="#4f7f3e" />
+            </linearGradient>
+            <radialGradient id={`matcha-shd-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#3c662e" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#3c662e" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <ellipse cx="90" cy="118" rx="46" ry="10" fill={`url(#matcha-shd-${uid})`} />
+          <path
+            d="M52 28 L128 28 L119 112 C118 117 107 120 90 120 C73 120 62 117 61 112 Z"
+            fill={`url(#matcha-liq-${uid})`}
           />
+          {/* Soft cream/honey swirl */}
+          <path d="M58 68 Q78 58 95 70 T122 65 L119 112 C118 117 107 120 90 120 C73 120 62 117 61 112 Z" fill="#f6f9ec" fillOpacity="0.22" />
+          {/* Ice cubes */}
+          <rect x="65" y="31" width="16" height="14" rx="4" transform="rotate(-10 73 38)" fill="#f4fce3" fillOpacity="0.7" />
+          <rect x="86" y="29" width="18" height="15" rx="4" transform="rotate(8 95 36)" fill="#f4fce3" fillOpacity="0.62" />
+          <rect x="103" y="34" width="14" height="12" rx="3.5" transform="rotate(-14 110 40)" fill="#f4fce3" fillOpacity="0.52" />
+          {/* Glass highlight */}
+          <path d="M59 34 L70 34 L67 108 L62 108 Z" fill="#ffffff" fillOpacity="0.42" />
+          {/* Cup rim */}
+          <ellipse cx="90" cy="28" rx="40" ry="7.5" fill="#ffffff" stroke="#d1d5db" strokeWidth="1.2" />
+          <ellipse cx="90" cy="28" rx="35" ry="5" fill="#a8d18d" fillOpacity="0.48" />
+        </svg>
+      ) : kind === 'FRESH_PLATE' ? (
+        /* Floating Porcelain Ceramic Plate Fresh Cut Cutout */
+        <svg
+          viewBox="0 0 180 132"
+          className={`relative z-0 h-[124px] w-[166px] transition-transform duration-200 group-hover:scale-[1.04] ${
+            outOfStock ? 'opacity-45 grayscale' : ''
+          }`}
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={`meat-grad-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#d46872" />
+              <stop offset="55%" stopColor="#a83e49" />
+              <stop offset="100%" stopColor="#7a242d" />
+            </linearGradient>
+            <radialGradient id={`plate-shd-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#181a1f" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#181a1f" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <ellipse cx="90" cy="108" rx="66" ry="13" fill={`url(#plate-shd-${uid})`} />
+          {/* White ceramic plate */}
+          <ellipse cx="90" cy="90" rx="64" ry="22" fill="#f9fafb" stroke="#e5e7eb" strokeWidth="1.5" />
+          <ellipse cx="90" cy="89" rx="48" ry="14" fill="#f3f4f6" stroke="#e5e7eb" strokeWidth="1" />
+          {/* Layered fresh marbled slices */}
+          <path d="M52 78 C54 58 78 48 106 52 C125 55 134 68 128 82 C122 93 96 97 72 93 C58 91 50 86 52 78 Z" fill={`url(#meat-grad-${uid})`} />
+          <path d="M64 72 C76 62 96 60 116 66" stroke="#fde8e8" strokeWidth="3.5" strokeLinecap="round" fill="none" strokeOpacity="0.72" />
+          <path d="M68 82 C84 74 102 74 118 79" stroke="#fde8e8" strokeWidth="2.5" strokeLinecap="round" fill="none" strokeOpacity="0.6" />
+          {/* Fresh herb garnish */}
+          <ellipse cx="116" cy="54" rx="10" ry="5" transform="rotate(-24 116 54)" fill="#2e7d32" />
+          <ellipse cx="123" cy="59" rx="8" ry="4" transform="rotate(14 123 59)" fill="#43a047" />
         </svg>
       ) : (
-        /* Clean architectural retail / glacial hydration composition */
+        /* Floating Chilled Glacier Beverage Bottle Cutout */
         <svg
-          viewBox="0 0 360 132"
-          className={`h-full w-full object-cover ${outOfStock ? 'opacity-55 grayscale' : ''}`}
+          viewBox="0 0 180 132"
+          className={`relative z-0 h-[126px] w-[160px] transition-transform duration-200 group-hover:scale-[1.04] ${
+            outOfStock ? 'opacity-45 grayscale' : ''
+          }`}
           aria-hidden="true"
-          preserveAspectRatio="xMidYMid slice"
         >
           <defs>
-            <linearGradient id={`ret-${item.id}`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#13293d" />
-              <stop offset="55%" stopColor="#2b5876" />
-              <stop offset="100%" stopColor="#9bc1dc" />
+            <linearGradient id={`btl-body-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#e0f2fe" />
+              <stop offset="48%" stopColor="#7dd3fc" />
+              <stop offset="100%" stopColor="#0284c7" />
             </linearGradient>
+            <radialGradient id={`btl-shd-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#0369a1" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#0369a1" stopOpacity="0" />
+            </radialGradient>
           </defs>
-          <rect width="360" height="132" fill={`url(#ret-${item.id})`} />
-          <circle cx={265 + shiftX} cy="30" r={shiftR} fill="#ffffff" fillOpacity="0.14" />
+          <ellipse cx="90" cy="118" rx="34" ry="8.5" fill={`url(#btl-shd-${uid})`} />
+          {/* Bottle cap */}
+          <rect x="81" y="14" width="18" height="10" rx="2.5" fill="#1a73e8" />
+          <rect x="80" y="23" width="20" height="3.5" rx="1.5" fill="#174ea6" />
+          {/* Bottle shoulders & body */}
           <path
-            d="M0 102 C90 80 180 118 360 86 L360 132 L0 132 Z"
-            fill="#ffffff"
-            fillOpacity="0.18"
+            d="M82 26 L98 26 L108 42 C110 45 111 49 111 54 L111 108 C111 114 105 118 90 118 C75 118 69 114 69 108 L69 54 C69 49 70 45 72 42 Z"
+            fill={`url(#btl-body-${uid})`}
+            stroke="#bae6fd"
+            strokeWidth="1.2"
           />
+          {/* Minimalist label band */}
+          <rect x="69.5" y="62" width="41" height="24" fill="#ffffff" fillOpacity="0.88" />
+          <rect x="76" y="70" width="28" height="3.5" rx="1.75" fill="#1a73e8" fillOpacity="0.8" />
+          <rect x="81" y="76.5" width="18" height="2.5" rx="1.25" fill="#94a3b8" fillOpacity="0.7" />
+          {/* Vertical specular reflection */}
+          <path d="M75 46 L81 46 L81 110 L75 110 Z" fill="#ffffff" fillOpacity="0.45" />
         </svg>
       )}
 
-      {/* Subtle top-left monochrome metadata + stock alert tags */}
-      <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5">
-        <span className="rounded-[4px] bg-white/95 px-2 py-0.5 text-[11px] font-medium text-ink">
-          {item.isComposite
-            ? pick('สูตร BOM', 'ສູດ BOM', 'BOM Recipe')
-            : item.isWeightedScale
-              ? pick('ชั่งน้ำหนัก กก.', 'ຊັ່ງນ້ຳໜັກ ກກ.', 'Weighted kg')
-              : item.sku}
-        </span>
-        {outOfStock ? (
-          <span className="rounded-[4px] bg-ink px-2 py-0.5 text-[11px] font-medium text-white">
-            {pick('สินค้าหมด', 'ສິນຄ້າໝົດ', 'Out of Stock')}
-          </span>
-        ) : lowStock ? (
-          <span className="rounded-[4px] border border-hairline bg-surface-1 px-2 py-0.5 text-[11px] font-medium text-ink">
-            {pick('ใกล้หมด', 'ໃກ້ໝົດ', 'Low Stock')}
-          </span>
-        ) : null}
-      </div>
-
-      {/* Active In-Cart Counter Pill (Google Blue #1a73e8 48px pill) */}
-      {inCartQtyMilli > 0 && (
-        <div className="absolute right-3 top-3 rounded-[48px] bg-primary px-3 py-1 text-xs font-medium text-white tabular-nums-google">
-          {pick('ในบิล', 'ໃນບິນ', 'In Bill')}{' '}
-          {item.isWeightedScale
-            ? formatMilliUnitsToQtyString(inCartQtyMilli, item.unitName)
-            : `${Math.round(inCartQtyMilli / 1000)} ${item.unitName}`}
-        </div>
-      )}
+      {/* Signature Floating Cutout bottom white mist fade (blends product base into pure white footer) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-11 z-[1]"
+        style={{
+          background:
+            'linear-gradient(to top, #ffffff 10%, rgba(255,255,255,0.72) 48%, rgba(255,255,255,0) 100%)',
+        }}
+      />
     </div>
   );
 });

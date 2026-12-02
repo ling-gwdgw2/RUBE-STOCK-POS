@@ -25,7 +25,7 @@ import { I18nProvider, pickLocaleText, translateKey } from './i18n/index.tsx';
 import { AppSidebar } from './components/AppSidebar.tsx';
 import { PinLockModal } from './components/PinLockModal.tsx';
 import { PosRegisterWorkspace } from './components/PosRegisterWorkspace.tsx';
-import { UI_INTERACTION } from './components/ui/UiPrimitives.tsx';
+import { UI_INTERACTION, WorkspaceSkeleton } from './components/ui/UiPrimitives.tsx';
 
 const FirstRunWizardModal = lazy(() =>
   import('./components/FirstRunWizardModal.tsx').then((m) => ({ default: m.FirstRunWizardModal }))
@@ -247,6 +247,22 @@ export const App: React.FC = () => {
       // ignore storage restrictions
     }
   }, [activeUiLocale]);
+
+  // Synchronize SPA document.title with active workspace tab (WCAG 2.4.2)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const tabKeyMap: Record<WorkspaceTabId, Parameters<typeof translateKey>[0]> = {
+      POS: 'nav.pos',
+      KDS: 'nav.kds',
+      WAREHOUSE: 'nav.warehouse',
+      BOM: 'nav.bom',
+      SHIFTS_REPORTS: 'nav.shifts',
+      SETTINGS: 'nav.settings',
+    };
+    const tabTitle = translateKey(tabKeyMap[activeTab], activeUiLocale);
+    const appTitle = translateKey('app.windowTitle', activeUiLocale);
+    document.title = `${tabTitle} — ${appTitle}`;
+  }, [activeTab, activeUiLocale]);
 
   useEffect(() => {
     if (!bootstrap) return;
@@ -1112,10 +1128,10 @@ export const App: React.FC = () => {
     <div
       style={
         {
-          '--rube-sticky-top': bootstrap.upsBanner.visible ? '54px' : '20px',
+          '--rube-sticky-top': bootstrap.upsBanner.visible ? '54px' : '16px',
         } as React.CSSProperties
       }
-      className="min-h-dvh flex flex-col bg-canvas text-ink"
+      className="min-h-dvh flex flex-col bg-app-bg text-ink"
     >
       {/* Keyboard Skip Link to Main Workspace */}
       <a
@@ -1189,18 +1205,18 @@ export const App: React.FC = () => {
 
         {/* Right Content Column: Workspace Main Canvas + Compact Status Footer */}
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Main Content Canvas: Pure #ffffff across the entire application */}
+          {/* Main Content Canvas: Soft #f6f8fa 3-Tier Workspace Backdrop so white elevated cards pop cleanly */}
           <main
             id="rube-main-content"
             tabIndex={-1}
             inert={isBackgroundInert ? true : undefined}
-            className="flex-1 w-full bg-canvas text-ink focus:outline-none flex flex-col"
+            className="flex-1 w-full bg-app-bg text-ink focus:outline-none flex flex-col"
           >
             <div
               className={
                 !isTerminalLocked && activeTab === 'SETTINGS' && allowedTabs.includes('SETTINGS')
                   ? 'w-full flex-1 flex flex-col'
-                  : 'max-w-[1440px] w-full mx-auto px-4 lg:px-6 py-5'
+                  : 'max-w-[1440px] w-full mx-auto px-4 lg:px-5 py-4'
               }
             >
               {isTerminalLocked ? (
@@ -1257,16 +1273,7 @@ export const App: React.FC = () => {
                   )}
 
                   {activeTab !== 'POS' && (
-                    <Suspense
-                      fallback={
-                        <div className="rounded-[4px] border border-hairline bg-canvas p-8 flex items-center justify-center gap-3 text-sm text-ink-muted">
-                          <RefreshCw className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
-                          <span>
-                            {pickApp('กำลังโหลดหน้างาน...', 'ກຳລັງໂຫຼດໜ້າວຽກ...', 'Loading workspace...')}
-                          </span>
-                        </div>
-                      }
-                    >
+                    <Suspense fallback={<WorkspaceSkeleton tab={activeTab} />}>
                       {activeTab === 'KDS' && allowedTabs.includes('KDS') && (
                         <KdsWorkspace
                           outletId={activeOutletId}
@@ -1330,14 +1337,14 @@ export const App: React.FC = () => {
             </div>
           </main>
 
-          {/* Canonical Google Soft-Gray Footer (`#f8f9fa` surface-1, `#5f6368` ink-muted) */}
+          {/* Compact Crisp Status Footer */}
           <footer
             inert={isBackgroundInert ? true : undefined}
-            className="border-t border-hairline bg-surface-1 px-4 lg:px-6 py-3.5 text-xs text-ink-muted"
+            className="border-t border-hairline/80 bg-canvas px-4 lg:px-5 py-2.5 text-[11px] text-ink-muted"
           >
             <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-4">
-                <span className="font-medium text-ink">{bootstrap.storeSettings.storeName}</span>
+                <span className="font-semibold text-ink">{bootstrap.storeSettings.storeName}</span>
                 <span>
                   {activeFiscalConfig.countryCode === 'LA'
                     ? `LA · ${activeFiscalConfig.currencyCode} (${activeFiscalConfig.currencySymbol})`
@@ -1349,8 +1356,12 @@ export const App: React.FC = () => {
                     : tNav('nav.taxIdPrefix.TH')}{' '}
                   {bootstrap.storeSettings.taxId || '-'}
                 </span>
-                <span className="inline-flex items-center gap-1 text-ink-soft">
-                  <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+                <span
+                  className={`inline-flex items-center gap-1 font-medium ${
+                    bootstrap.ledgerInvariant.valid ? 'text-success' : 'text-danger'
+                  }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   {bootstrap.ledgerInvariant.valid ? tNav('nav.ledgerOk') : tNav('nav.ledgerErr')}
                 </span>
                 <span className="inline-flex items-center gap-1 text-ink-soft">
@@ -1401,42 +1412,46 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
-      {/* Accessible Hairline Toast Notifications with distinct Icons + aria-live */}
+      {/* Non-Blocking Semantic Toast Stack (Bottom-Center of Left Workspace on POS — NEVER collides with Cart CTA Dock or Tabs!) */}
       <div
         role="region"
         aria-label={tNav('toast.regionAria')}
         aria-live="polite"
-        className="fixed bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex flex-col gap-2 sm:max-w-md pointer-events-none"
+        className={`fixed bottom-12 z-50 flex flex-col items-center gap-2 w-[min(92vw,28rem)] pointer-events-none ${
+          activeTab === 'POS'
+            ? 'left-1/2 -translate-x-1/2 lg:left-[calc(72px+((100vw-72px)*0.33))]'
+            : 'left-1/2 -translate-x-1/2'
+        }`}
       >
         {toasts.map((t) => (
           <div
             key={t.id}
             role={t.tone === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto rounded-[4px] border px-4 py-3 text-sm font-medium transition-colors duration-200 ${
+            className={`pointer-events-auto w-full rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-medium shadow-lg backdrop-blur-md transition-all duration-200 ${
               t.tone === 'error'
-                ? 'border-ink bg-ink text-white'
+                ? 'border-danger/30 bg-danger-soft/95 text-danger'
                 : t.tone === 'warn'
-                  ? 'border-ink bg-primary-soft text-ink'
-                  : 'border-hairline bg-canvas text-ink'
+                  ? 'border-warning/35 bg-warning-soft/95 text-warning'
+                  : 'border-success/25 bg-canvas/95 text-ink'
             }`}
           >
             <div className="flex items-start gap-2.5">
               {t.tone === 'error' ? (
-                <XCircle className="h-4 w-4 text-white shrink-0 mt-0.5" aria-hidden="true" />
+                <XCircle className="h-4 w-4 text-danger shrink-0 mt-0.5" aria-hidden="true" />
               ) : t.tone === 'warn' ? (
                 <AlertTriangle
-                  className="h-4 w-4 text-primary-dark shrink-0 mt-0.5"
+                  className="h-4 w-4 text-warning shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
               ) : (
-                <CheckCircle2 className="h-4 w-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+                <CheckCircle2 className="h-4 w-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
               )}
               <span className="leading-snug">
                 {t.tone === 'warn' && (
-                  <strong className="font-medium mr-1">{tNav('toast.warnPrefix')}</strong>
+                  <strong className="font-semibold mr-1">{tNav('toast.warnPrefix')}</strong>
                 )}
                 {t.tone === 'error' && (
-                  <strong className="font-medium mr-1">{tNav('toast.errorPrefix')}</strong>
+                  <strong className="font-semibold mr-1">{tNav('toast.errorPrefix')}</strong>
                 )}
                 {t.message}
               </span>

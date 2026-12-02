@@ -117,10 +117,10 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
 }) => {
   const { money, pick, t } = useI18n();
   return (
-      <aside className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-[var(--rube-sticky-top,20px)]">
-        <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
-          {/* 1. CANONICAL NEAR-BLACK HERO BAND (`#000000` hero-bg, weight-400 -0.5px display!) */}
-          <div className="bg-hero px-6 py-6 text-white">
+      <aside className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-[var(--rube-sticky-top,16px)] lg:h-[calc(100dvh-6.25rem)] flex flex-col">
+        <div className="rube-card-elevated rounded-2xl flex flex-col flex-1 min-h-0 overflow-hidden">
+          {/* 1. REFINED DARK CARBON HERO BAND (`#111318`, compact height so CTA dock fits 900px viewport) */}
+          <div className="shrink-0 bg-hero px-5 py-4 text-white">
             <div className="flex items-center justify-between text-xs text-white/75">
               <span className="font-google-display uppercase tracking-[0.5px] text-white/80">
                 {t('pos.netPayable')} · {cartSummary.totalItemUnitsCount} {t('pos.itemsUnit')}
@@ -129,25 +129,24 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => setReceiptModalOpen(true)}
-                  className={`inline-flex items-center gap-1.5 rounded-[48px] border border-white/30 px-3 py-1 font-google-display text-xs text-white hover:border-white hover:bg-white/10 ${UI_INTERACTION.focusButton}`}
+                  className={`inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/5 px-3 py-1 font-google-display text-xs text-white hover:border-white hover:bg-white/15 ${UI_INTERACTION.focusButton}`}
                 >
                   <Printer className="h-3.5 w-3.5" /> {pick('ใบเสร็จล่าสุด', 'ໃບບິນຫຼ້າສຸດ', 'Last Receipt')}
                 </button>
               )}
             </div>
 
-            {/* Canonical Google Display-LG: 48px, weight 400, -0.5px letter-spacing */}
-            <div className="mt-2 font-google-display text-[36px] sm:text-[44px] font-normal leading-[44px] sm:leading-[52px] tracking-[-0.5px] text-white tabular-nums-google">
+            <div className="mt-1.5 font-google-display text-[34px] sm:text-[40px] font-semibold leading-[40px] sm:leading-[46px] tracking-[-0.5px] text-white tabular-nums-google">
               {money(cartSummary.totalSatang)}
             </div>
 
             {/* Order Context Controls on Hero Band (Strictly Scoped to Active Shop Profile) */}
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 aria-label={pick('รูปแบบออเดอร์', 'ຮູບແບບອໍເດີ', 'Order type')}
                 value={orderType}
                 onChange={(e) => setOrderType(e.target.value as CheckoutOrderRequest['orderType'])}
-                className="h-10 rounded-[4px] border border-white/25 bg-white/10 px-3 text-xs font-medium text-white transition-colors duration-200 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary cursor-pointer"
+                className="h-9 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-medium text-white transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
               >
                 {allowedOrderTypes.map((opt) => (
                   <option key={opt.value} value={opt.value} className="bg-canvas text-ink">
@@ -162,7 +161,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                 value={queueOrTableLabel}
                 onChange={(e) => setQueueOrTableLabel(e.target.value)}
                 placeholder={orderRefMeta.placeholder}
-                className="h-10 rounded-[4px] border border-white/25 bg-white/10 px-3 text-xs text-white placeholder:text-white/65 transition-colors duration-200 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary"
+                className="h-9 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs text-white placeholder:text-white/60 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-primary"
               />
             </div>
           </div>
@@ -172,10 +171,10 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
             <div
               role="status"
               aria-live="polite"
-              className="border-b border-primary bg-surface-1 px-5 py-4 space-y-2.5"
+              className="shrink-0 border-b border-success/25 bg-success-soft/75 px-4 py-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-dark">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>
                     {pick('ปิดบิลสำเร็จ', 'ປິດບິນສຳເລັດ', 'Sale Completed')} ·{' '}
@@ -186,16 +185,16 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                   type="button"
                   aria-label={pick('ปิดแถบสรุปเงินทอน', 'ປິດແຖບສະຫຼຸບເງິນທອນ', 'Dismiss change summary')}
                   onClick={() => setLastCompletedSaleSummary(null)}
-                  className={`flex h-10 w-10 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink ${UI_INTERACTION.focusButton}`}
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
               {lastCompletedSaleSummary.changeGivenSatang > 0 ? (
-                <div className="rounded-[4px] border border-primary/30 bg-canvas px-4 py-3 flex items-baseline justify-between gap-2">
+                <div className="rounded-xl border border-success/25 bg-canvas px-3.5 py-2.5 flex items-baseline justify-between gap-2">
                   <span className="text-xs font-medium text-ink-soft">{t('pos.changeLabel')}</span>
-                  <span className="font-google-display text-[28px] sm:text-[32px] font-normal leading-none tracking-[-0.5px] text-primary-dark tabular-nums-google">
+                  <span className="font-google-display text-[26px] sm:text-[28px] font-semibold leading-none tracking-[-0.4px] text-success tabular-nums-google">
                     {money(lastCompletedSaleSummary.changeGivenSatang)}
                   </span>
                 </div>
@@ -217,7 +216,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => setReceiptModalOpen(true)}
-                  className={`inline-flex items-center gap-1 rounded-[48px] border border-primary bg-canvas px-3 py-1 text-xs font-medium text-primary-dark hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`inline-flex items-center gap-1 rounded-full border border-primary/40 bg-canvas px-3 py-1 text-xs font-medium text-primary-dark hover:border-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
                 >
                   <Printer className="h-3 w-3" />{' '}
                   {pick('ดูใบเสร็จ / พิมพ์ซ้ำ', 'ເບິ່ງໃບບິນ / ພິມຊ້ຳ', 'View / Reprint Receipt')}
@@ -228,7 +227,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
 
           {/* 1.8 ACTIVE HELD BILL PROTECTION STATUS STRIP */}
           {activeHeldBillMeta && (
-            <div className="border-b border-primary/25 bg-primary-soft/60 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="shrink-0 border-b border-primary/25 bg-primary-soft/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <Lock className="h-3.5 w-3.5 text-primary-dark shrink-0" />
                 <div className="min-w-0">
@@ -269,15 +268,15 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
             </div>
           )}
 
-          {/* 2. CART LINE ITEMS ON PURE WHITE CANVAS */}
-          <div className="divide-y divide-hairline max-h-[360px] min-h-[220px] overflow-y-auto bg-canvas">
+          {/* 2. SCROLLABLE CART LINE ITEMS (flex-1 min-h-0 so Checkout CTA Dock is ALWAYS visible) */}
+          <div className="flex-1 min-h-[140px] lg:min-h-0 overflow-y-auto divide-y divide-hairline/70 bg-canvas">
             {cartSummary.lines.length === 0 ? (
-              <div className="py-16 px-6 text-center">
-                <ScanBarcode className="h-9 w-9 text-ink-muted mx-auto mb-2.5" />
-                <p className="font-google-display text-[18px] font-normal text-ink">
+              <div className="py-10 px-5 text-center flex flex-col items-center justify-center h-full">
+                <ScanBarcode className="h-8 w-8 text-ink-muted/75 mx-auto mb-2" aria-hidden="true" />
+                <p className="font-google-display text-[16px] font-semibold text-ink">
                   {t('pos.readyForOrder')}
                 </p>
-                <p className="text-sm text-ink-muted mt-1">
+                <p className="text-xs text-ink-muted mt-1">
                   {t('pos.readyForOrderHint')}
                 </p>
               </div>
@@ -546,12 +545,12 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
             )}
           </div>
 
-          {/* 3. SINGLE SOFT-BLUE `#e8f0fe` FINANCIAL & SHORTCUT RAIL (rounded-[8px]) */}
-          <div className="p-4 bg-canvas border-t border-hairline space-y-4">
-            <div className="rounded-[8px] bg-primary-soft p-4 space-y-2.5 text-sm text-ink">
+          {/* 3. PINNED FINANCIAL RAIL & CTA DOCK (shrink-0, 100% fits 900px viewport) */}
+          <div className="shrink-0 p-3.5 bg-canvas border-t border-hairline/80 space-y-3">
+            <div className="rounded-xl bg-primary-soft/75 border border-primary/15 p-3 space-y-2 text-xs text-ink">
               <div className="flex items-center justify-between">
                 <span className="text-ink-soft">{t('pos.subtotal')}</span>
-                <span className="font-medium tabular-nums-google">
+                <span className="font-semibold tabular-nums-google">
                   {money(cartSummary.subtotalSatang)}
                 </span>
               </div>
@@ -560,18 +559,18 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor={`${uid}-discount`}
-                  className="text-ink-soft flex items-center gap-1.5"
+                  className="text-ink-soft flex items-center gap-1.5 font-medium"
                 >
-                  <Tag className="h-3.5 w-3.5 text-primary-dark" />
+                  <Tag className="h-3.5 w-3.5 text-primary-dark" aria-hidden="true" />
                   {t('pos.discount')}
                 </label>
                 <div className="flex items-center gap-1.5">
-                  <div className="inline-flex rounded-[48px] border border-hairline bg-canvas p-0.5">
+                  <div className="inline-flex rounded-full border border-hairline bg-canvas p-0.5">
                     <button
                       type="button"
                       aria-label={fiscal.currencySymbol}
                       onClick={() => setDiscountMode('BAHT')}
-                      className={`min-h-[38px] min-w-[44px] rounded-[48px] px-3 text-xs font-medium ${UI_INTERACTION.focusButton} ${discountMode === 'BAHT'
+                      className={`min-h-[30px] min-w-[36px] rounded-full px-2.5 text-xs font-semibold ${UI_INTERACTION.focusButton} ${discountMode === 'BAHT'
                         ? 'bg-primary text-white hover:bg-primary-hover'
                         : 'text-ink-muted hover:text-ink'
                         }`}
@@ -582,7 +581,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                       type="button"
                       aria-label="%"
                       onClick={() => setDiscountMode('PERCENT')}
-                      className={`min-h-[38px] min-w-[44px] rounded-[48px] px-3 text-xs font-medium ${UI_INTERACTION.focusButton} ${discountMode === 'PERCENT'
+                      className={`min-h-[30px] min-w-[36px] rounded-full px-2.5 text-xs font-semibold ${UI_INTERACTION.focusButton} ${discountMode === 'PERCENT'
                         ? 'bg-primary text-white hover:bg-primary-hover'
                         : 'text-ink-muted hover:text-ink'
                         }`}
@@ -597,18 +596,18 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                     aria-label={t('pos.discount')}
                     value={discountInput}
                     onChange={(e) => setDiscountInput(e.target.value)}
-                    className={`h-[44px] w-28 rounded-[4px] border border-hairline bg-canvas px-2.5 text-right text-sm text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                    className={`h-9 w-24 rounded-lg border border-hairline bg-canvas px-2.5 text-right text-sm font-medium text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
                   />
                 </div>
               </div>
 
               {/* Dynamic Country Tax Mode & VAT Readout */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-primary/15 text-xs text-ink-soft">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-primary/15 text-[11px] text-ink-soft">
                 <select
                   aria-label="Tax Mode"
                   value={taxMode}
                   onChange={(e) => setTaxMode(e.target.value as TaxMode)}
-                  className={`rounded-[4px] border border-hairline bg-canvas px-2 py-1 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                  className={`rounded-md border border-hairline bg-canvas px-2 py-1 text-[11px] font-medium text-ink ${UI_INTERACTION.focusSelect}`}
                 >
                   <option value="INCLUSIVE">
                     {vatDisplayName} {t('pos.taxMode.INCLUSIVE')}
@@ -628,7 +627,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                   <span>
                     {t('pos.cashRounding')} ({fiscal.cashRoundingStepMajor.toLocaleString('en-US')} ₭)
                   </span>
-                  <span className="tabular-nums-google font-medium">
+                  <span className="tabular-nums-google font-semibold">
                     -{money(cartSummary.cashRoundingDiscountSatang)} →{' '}
                     {money(cartSummary.cashPayableTotalSatang)}
                   </span>
@@ -636,15 +635,15 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
               )}
             </div>
 
-            {/* 4. CANONICAL 48px PILL CTA DOCK (`button-primary` #1a73e8 + `button-secondary` #ffffff) */}
-            <div className="space-y-2.5">
+            {/* 4. COMPACT 3-ROW PILL CTA DOCK (All buttons visible above fold at 900px) */}
+            <div className="space-y-2">
               <button
                 type="button"
                 disabled={cart.length === 0 || processingCheckout}
                 onClick={() => void openCheckoutModal('CASH')}
-                className={`flex h-[50px] w-full items-center justify-center gap-2 rounded-[48px] bg-primary px-6 font-google-display text-[15px] sm:text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                className={`flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 font-google-display text-[15px] font-semibold tracking-[0.2px] text-white shadow-xs hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
               >
-                <Banknote className="h-5 w-5 shrink-0" />
+                <Banknote className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>
                   {t('pos.payButton')} · {money(cartSummary.totalSatang)} (F10)
                 </span>
@@ -655,40 +654,40 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                   type="button"
                   disabled={cart.length === 0 || processingCheckout}
                   onClick={() => void executeFinalCheckout('CASH', undefined, true)}
-                  className={`flex h-[44px] items-center justify-center gap-1.5 rounded-[48px] border border-primary bg-canvas px-3 font-google-display text-xs font-medium tracking-[0.25px] text-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-primary bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-semibold text-primary whitespace-nowrap hover:bg-primary-soft/45 ${UI_INTERACTION.focusButton}`}
                 >
-                  <Banknote className="h-4 w-4 shrink-0" />
-                  <span>{t('pos.quickCash')}</span>
+                  <Banknote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('pos.quickCash')}</span>
                 </button>
 
                 <button
                   type="button"
                   disabled={cart.length === 0 || processingCheckout || cartSummary.totalSatang <= 0}
                   onClick={() => void openCheckoutModal('SPLIT')}
-                  className={`flex h-[44px] items-center justify-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 font-google-display text-xs font-medium tracking-[0.25px] text-ink hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-medium text-ink whitespace-nowrap hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
                 >
-                  <Layers className="h-4 w-4 text-primary shrink-0" />
-                  <span>{t('pos.splitPay')}</span>
+                  <Layers className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('pos.splitPay')}</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   disabled={cart.length === 0 || processingCheckout || cartSummary.totalSatang <= 0}
                   onClick={() => void openCheckoutModal('PROMPTPAY_QR')}
-                  className={`flex h-[44px] items-center justify-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 font-google-display text-xs font-medium tracking-[0.25px] text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
                 >
-                  <QrCode className="h-4 w-4 shrink-0" />
+                  <QrCode className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{isLaos ? 'LAOQR' : 'Thai QR'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void handleHoldCurrentBill()}
-                  className={`flex h-[44px] items-center justify-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 font-google-display text-xs font-medium tracking-[0.25px] text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
                 >
-                  <PauseCircle className="h-4 w-4 shrink-0" />
+                  <PauseCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
                     {t('pos.holdBill').replace(' (F8)', '')}{' '}
                     {heldBills.length > 0 ? `(${heldBills.length})` : '(F8)'}
@@ -738,9 +737,9 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                       },
                     });
                   }}
-                  className={`flex h-[44px] items-center justify-center gap-1.5 rounded-[48px] border px-3 font-google-display text-xs font-medium tracking-[0.25px] ${UI_INTERACTION.focusButton} ${hasLockedHeldLines
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 font-google-display text-xs font-medium ${UI_INTERACTION.focusButton} ${hasLockedHeldLines
                     ? 'border-danger/40 bg-canvas text-danger hover:bg-danger-soft'
-                    : 'border-hairline bg-canvas text-ink-muted hover:border-ink hover:text-ink'
+                    : 'border-danger/30 bg-canvas text-danger hover:bg-danger-soft'
                     }`}
                 >
                   {hasLockedHeldLines ? (

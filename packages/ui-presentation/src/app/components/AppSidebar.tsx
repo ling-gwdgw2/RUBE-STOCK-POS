@@ -767,7 +767,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             railPopover.kind === 'locale' ? t('nav.languageLabel') : t('nav.selectOutletAria')
           }
           style={{ bottom: railPopover.bottom, left: railPopover.left }}
-          className="hidden md:block fixed z-50 min-w-[180px] max-w-[260px] rounded-[8px] border border-hairline bg-canvas p-1.5"
+          className="hidden md:block fixed z-50 min-w-[190px] max-w-[260px] rounded-xl border border-hairline/90 bg-canvas p-1.5 shadow-xl"
         >
           {railPopover.kind === 'locale' ? (
             <div className="space-y-0.5">

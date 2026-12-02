@@ -197,20 +197,20 @@ export const BomStudioWorkspace: React.FC<BomStudioWorkspaceProps> = ({
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
       {/* LEFT: Recipe Parent Selector & DAG Edge Editor */}
       <div className="xl:col-span-7 space-y-5">
-        <div className="rounded-[4px] border border-hairline bg-canvas p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5">
+        <div className="rube-card-elevated rounded-2xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-hairline/80 pb-5">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-soft text-primary-dark">
-                <GitBranch className="h-5 w-5" />
+                <GitBranch className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h2 className="font-google-display text-[22px] font-normal leading-[28px] text-ink">
+                <h1 className="font-google-display text-[20px] font-semibold leading-[26px] tracking-[-0.2px] text-ink">
                   {pick(
                     'สตูดิโอผูกสูตรการผลิตหลายระดับ (Multi-Level BOM DAG)',
                     'ສະຕູດິໂອຜູກສູດການຜະລິດຫຼາຍລະດັບ (Multi-Level BOM DAG)',
                     'Multi-Level BOM Recipe Studio (DAG)'
                   )}
-                </h2>
+                </h1>
                 <p className="text-xs text-ink-muted mt-1">
                   {pick(
                     'ตรวจจับสูตรวนลูปด้วย DFS อัตโนมัติ (HTTP 422) พร้อมกฎหยุดแตกแขนงที่โหนดต้มล่วงหน้า',

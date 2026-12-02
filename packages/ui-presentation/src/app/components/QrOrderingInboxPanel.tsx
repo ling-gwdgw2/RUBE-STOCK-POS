@@ -197,19 +197,19 @@ export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
     const map: Record<GuestOrderRecordDto['status'], { label: string; cls: string }> = {
       PENDING_CONFIRM: {
         label: pick('รอแคชเชียร์รับ', 'ລໍຖ້າຮັບອໍເດີ', 'Pending Confirm'),
-        cls: 'border-primary bg-primary-soft text-primary-dark',
+        cls: 'border-warning/35 bg-warning-soft text-warning',
       },
       ACCEPTED: {
         label: pick('ส่งเข้าครัวแล้ว', 'ສົ່ງເຂົ້າຄົວແລ້ວ', 'Queued in KDS'),
-        cls: 'border-hairline bg-surface-1 text-ink',
+        cls: 'border-success/25 bg-success-soft text-success',
       },
       PREPARING: {
         label: pick('กำลังปรุงในครัว', 'ກຳລັງປຸງແຕ່ງ', 'Preparing'),
-        cls: 'border-primary/60 bg-primary-soft/60 text-primary-dark',
+        cls: 'border-primary/40 bg-primary-soft text-primary-dark',
       },
       READY: {
         label: pick('พร้อมเสิร์ฟแล้ว', 'ພ້ອມເສີບແລ້ວ', 'Ready to Serve'),
-        cls: 'border-ink bg-ink text-white',
+        cls: 'border-success bg-success text-white',
       },
       SERVED: {
         label: pick('เสิร์ฟแล้ว', 'ເສີບແລ້ວ', 'Served'),
@@ -221,13 +221,13 @@ export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
       },
       REJECTED: {
         label: pick('ปฏิเสธแล้ว', 'ປະຕິເສດແລ້ວ', 'Rejected'),
-        cls: 'border-ink bg-canvas text-ink-muted line-through',
+        cls: 'border-danger/30 bg-danger-soft text-danger line-through',
       },
     };
     const meta = map[status];
     return (
       <span
-        className={`inline-flex items-center rounded-[48px] border px-2.5 py-0.5 text-[11px] font-medium ${meta.cls}`}
+        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.cls}`}
       >
         {meta.label}
       </span>
@@ -235,12 +235,17 @@ export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
   };
 
   return (
-    <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
+    <div
+      role="tabpanel"
+      id="pos-panel-QR_ORDERS"
+      aria-labelledby="pos-tab-QR_ORDERS"
+      className="rube-card-elevated rounded-2xl overflow-hidden"
+    >
       {/* Header Bar */}
-      <div className="border-b border-hairline bg-surface-1 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="border-b border-hairline/80 bg-surface-1 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="font-google-display text-[20px] font-normal text-ink flex items-center gap-2">
-            <QrCode className="h-5 w-5 text-primary" />
+          <h2 className="font-google-display text-[17px] font-semibold tracking-[-0.15px] text-ink flex items-center gap-2">
+            <QrCode className="h-5 w-5 text-primary" aria-hidden="true" />
             <span>
               {pick(
                 'ออเดอร์ QR จากมือถือลูกค้า (Local LAN QR Ordering)',
@@ -248,16 +253,16 @@ export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
                 'Customer Mobile QR Order Inbox'
               )}
             </span>
-          </h3>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+          </h2>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span
-              className={`inline-flex items-center gap-1 rounded-[48px] border px-2.5 py-0.5 font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold ${
                 qrStatus?.running
-                  ? 'border-primary bg-primary-soft text-primary-dark'
+                  ? 'border-success/25 bg-success-soft text-success'
                   : 'border-hairline bg-canvas text-ink-muted'
               }`}
             >
-              <Wifi className="h-3 w-3" />
+              <Wifi className="h-3 w-3" aria-hidden="true" />
               {qrStatus?.running
                 ? `${pick('เซิร์ฟเวอร์ลูกค้าเปิดอยู่', 'ເຊີບເວີລູກຄ້າເປີດຢູ່', 'Guest LAN ON')} · ${qrStatus.baseUrl}`
                 : pick(

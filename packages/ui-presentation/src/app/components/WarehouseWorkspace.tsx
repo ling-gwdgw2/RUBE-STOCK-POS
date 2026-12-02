@@ -41,7 +41,7 @@ import {
   upsertBarcodeQueueEntry,
   type BarcodeQueueEntry,
 } from './BarcodeLabelPrintWorkspace.tsx';
-import { ConfirmDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { ConfirmDialog, handleTabListKeyDown, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 import { WarehouseCatalogTab } from './warehouse/WarehouseCatalogTab.tsx';
 import { WarehouseCategoriesTab } from './warehouse/WarehouseCategoriesTab.tsx';
 import { WarehouseModifiersTab } from './warehouse/WarehouseModifiersTab.tsx';
@@ -1209,47 +1209,89 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
     },
   ].filter((tab) => tab.visible);
 
-  return (
-    <div className="space-y-6">
-      {/* Canonical Google Underline WMS Sub-Navigation + Primary Pill CTA */}
-      <div className="border-b border-hairline bg-canvas">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div
-            className="flex items-center gap-1 overflow-x-auto"
-            role="tablist"
-            aria-label={pick('หมวดหมู่คลังสินค้าและจัดซื้อ', 'ໝວດໝູ່ສາງສິນຄ້າ ແລະ ຈັດຊື້', 'Warehouse & Purchasing Tabs')}
-          >
-            {visibleWarehouseTabs.map((tab) => {
-              const Icon = tab.icon;
-              const active = subTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setSubTab(tab.id)}
-                  className={`relative flex h-12 items-center gap-2 px-3 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${active ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                    }`}
-                >
-                  <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} />
-                  <span>{tab.label}</span>
-                  {active && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+  const visibleWarehouseTabIds = visibleWarehouseTabs.map((tab) => tab.id);
 
-          <button
-            type="button"
-            onClick={() => openCreateProductModal('')}
-            className={`mb-2 sm:mb-0 flex h-[44px] items-center gap-2 rounded-[48px] bg-primary px-5 font-google-display text-xs font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-          >
-            <PackagePlus className="h-4 w-4" />
-            <span>{t('wms.addProduct')}</span>
-          </button>
+  return (
+    <div className="space-y-5">
+      {/* Dedicated Workspace Header Row (<h1> Landmark + Contextual CTA — never wraps awkwardly below 8 tabs!) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-google-display text-[20px] font-semibold tracking-[-0.2px] text-ink">
+            {t('nav.warehouse')}
+          </h1>
+          <p className="text-xs text-ink-muted mt-0.5">
+            {pick(
+              'ระบบบัญชีสต็อก Double-Entry ต้นทุนเฉลี่ยถ่วงน้ำหนัก (MAC) พร้อม SQLite Immutable Triggers',
+              'ລະບົບບັນຊີສະຕັອກ Double-Entry ຕົ້ນທຶນສະເລ່ຍ (MAC) ພ້ອມ SQLite Immutable Triggers',
+              'Double-entry inventory accounting with Moving Average Cost (MAC) and immutable ledger triggers'
+            )}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {subTab === 'LEDGER' ? (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
+                bootstrap.ledgerInvariant.valid
+                  ? 'border-success/25 bg-success-soft text-success'
+                  : 'border-danger/30 bg-danger-soft text-danger'
+              }`}
+            >
+              {bootstrap.ledgerInvariant.valid
+                ? pick('Ledger Conservation: 100% ตรงกัน', 'Ledger Conservation: 100% ຕົງກັນ', 'Ledger Conservation: 100% Exact')
+                : pick(
+                    `พบส่วนต่าง ${bootstrap.ledgerInvariant.mismatches.length} รายการ`,
+                    `ພົບສ່ວນຕ່າງ ${bootstrap.ledgerInvariant.mismatches.length} ລາຍການ`,
+                    `${bootstrap.ledgerInvariant.mismatches.length} ledger mismatch(es)`
+                  )}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openCreateProductModal('')}
+              className={`flex h-10 items-center gap-2 rounded-full bg-primary px-5 font-google-display text-xs font-semibold tracking-[0.2px] text-white shadow-xs hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+            >
+              <PackagePlus className="h-4 w-4" aria-hidden="true" />
+              <span>{t('wms.addProduct')}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Clean Full-Width Single-Row WAI-ARIA WMS Sub-Navigation */}
+      <div className="border-b border-hairline/80">
+        <div
+          className="flex items-center gap-1 overflow-x-auto no-scrollbar"
+          role="tablist"
+          aria-label={pick('หมวดหมู่คลังสินค้าและจัดซื้อ', 'ໝວດໝູ່ສາງສິນຄ້າ ແລະ ຈັດຊື້', 'Warehouse & Purchasing Tabs')}
+          onKeyDown={(e) =>
+            handleTabListKeyDown(e, visibleWarehouseTabIds, subTab, setSubTab, 'wms')
+          }
+        >
+          {visibleWarehouseTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                id={`wms-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-controls={`wms-panel-${tab.id}`}
+                tabIndex={active ? 0 : -1}
+                onClick={() => setSubTab(tab.id)}
+                className={`relative flex h-11 items-center gap-1.5 px-3 font-google-display text-[13.5px] font-semibold tracking-[0.1px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${active ? 'text-primary' : 'text-ink-muted hover:text-ink'
+                  }`}
+              >
+                <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} aria-hidden="true" />
+                <span>{tab.label}</span>
+                {active && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 

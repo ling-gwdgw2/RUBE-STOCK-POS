@@ -5,21 +5,26 @@
   --color-primary-hover: #1967d2;
   --color-primary-dark: #174ea6;
   --color-primary-soft: #e8f0fe;
-  --color-danger: #d93025;
-  --color-danger-soft: #fce8e6;
-  --color-ink: #202124;
+  --color-success: #15803d;
+  --color-success-soft: #ecfdf3;
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
+  --color-danger: #c62828;
+  --color-danger-soft: #fef2f2;
+  --color-ink: #181a1f;
   --color-ink-soft: #3c4043;
   --color-ink-muted: #5f6368;
   --color-hairline: #dadce0;
+  --color-app-bg: #f6f8fa;
   --color-surface-1: #f8f9fa;
-  --color-surface-2: #f1f3f4;
+  --color-surface-2: #eff2f5;
   --color-canvas: #ffffff;
-  --color-hero: #000000;
+  --color-hero: #111318;
 }
 
 @layer base {
   :root {
-    /* Canonical Google Design System (--glue-*) Tokens from google.design.md */
+    /* Canonical Design System Tokens */
     --glue-blue-600: #1a73e8;
     --glue-blue-700: #1967d2;
     --glue-blue-900: #174ea6;
@@ -28,28 +33,42 @@
     --glue-yellow-500: #fbbc04;
     --glue-green-500: #34a853;
 
-    --glue-grey-900: #202124; /* ink */
+    --glue-grey-900: #181a1f; /* ink */
     --glue-grey-800: #3c4043; /* ink-soft */
-    --glue-grey-700: #5f6368; /* ink-muted (6.05:1 on white) */
+    --glue-grey-700: #5f6368; /* ink-muted (>= 6:1 on white) */
     --glue-grey-300: #dadce0; /* hairline */
     --glue-grey-100: #f8f9fa; /* surface-1 */
     --glue-grey-0: #ffffff;   /* canvas */
-    --glue-hero-bg: #000000;  /* hero-bg */
+    --glue-hero-bg: #111318;  /* refined dark carbon hero */
 
-    /* Canonical Two-Typeface Split with Bundled Offline Noto Sans Lao + Windows Thai/Lao/Latin Fallbacks */
-    --font-google-sans: "Noto Sans Lao", "Leelawadee UI", "Phetsarath OT", "Saysettha OT", "Segoe UI", "Google Sans", "Product Sans", "Manrope", "Noto Sans Thai", "Tahoma", Arial, Helvetica, sans-serif;
-    --font-google-text: "Noto Sans Lao", "Leelawadee UI", "Phetsarath OT", "Saysettha OT", "Segoe UI", "Google Sans Text", "Inter", "Noto Sans Thai", "Tahoma", Arial, Helvetica, sans-serif;
-    --rube-sticky-top: 20px;
+    --rube-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 0 0 1px rgba(16, 24, 40, 0.06);
+    --rube-shadow-card-hover: 0 10px 24px -6px rgba(16, 24, 40, 0.1), 0 0 0 1px rgba(26, 115, 232, 0.32);
+
+    /* Bundled Offline Noto Sans Thai (400-700) + Noto Sans Lao (400-700) before OS fallbacks */
+    --font-google-sans: "Noto Sans Thai", "Noto Sans Lao", "Segoe UI", "Leelawadee UI", "Phetsarath OT", system-ui, -apple-system, sans-serif;
+    --font-google-text: "Noto Sans Thai", "Noto Sans Lao", "Segoe UI", "Leelawadee UI", "Phetsarath OT", system-ui, -apple-system, sans-serif;
+    --rube-sticky-top: 16px;
 
     font-family: var(--font-google-text);
     color-scheme: light;
   }
 
+  html[lang="lo"] {
+    --font-google-sans: "Noto Sans Lao", "Noto Sans Thai", "Phetsarath OT", "Saysettha OT", "Segoe UI", system-ui, sans-serif;
+    --font-google-text: "Noto Sans Lao", "Noto Sans Thai", "Phetsarath OT", "Saysettha OT", "Segoe UI", system-ui, sans-serif;
+  }
+
   body {
     margin: 0;
-    background-color: var(--color-canvas);
+    background-color: var(--color-app-bg);
     color: var(--color-ink);
     overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 }
 
@@ -74,14 +93,109 @@
   }
 }
 
-/* Prevent underlying page scrolling behind native modal <dialog> (Modern Web Guidance) */
+/* Elevated 3-Tier Surface Cards (Linear / Stripe / Square craft) */
+.rube-card-elevated {
+  background-color: var(--color-canvas);
+  border: 1px solid rgba(16, 24, 40, 0.08);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+/* Floating Cutout Product Card (POS Catalog Studio) */
+.rube-cutout-card {
+  background-color: var(--color-canvas);
+  border: 1px solid rgba(16, 24, 40, 0.07);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 12px -4px rgba(16, 24, 40, 0.05);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms ease,
+    border-color 160ms ease;
+}
+.rube-cutout-card:hover {
+  border-color: rgba(26, 115, 232, 0.42);
+  box-shadow: 0 12px 26px -8px rgba(16, 24, 40, 0.12), 0 0 0 1px rgba(26, 115, 232, 0.14);
+  transform: translateY(-2px);
+}
+.rube-cutout-card:active {
+  transform: scale(0.985);
+}
+
+/* Native Top-Layer Modal <dialog> with @starting-style & allow-discrete transitions */
 dialog:modal {
   overscroll-behavior: contain;
 }
 dialog::backdrop {
-  background: rgba(32, 33, 36, 0.45);
+  background: rgba(17, 19, 24, 0.45);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+dialog.rube-modal-dialog {
+  margin: auto;
+  padding: 0;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.rube-modal-dialog {
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+dialog.rube-modal-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.rube-modal-dialog[open] {
+    transform: translateY(0) scale(1);
+    @starting-style {
+      transform: translateY(6px) scale(0.98);
+    }
+  }
+}
+
+dialog.rube-modal-dialog::backdrop {
+  background-color: rgba(17, 19, 24, 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.rube-modal-dialog[open]::backdrop {
+  background-color: rgba(17, 19, 24, 0.45);
+  backdrop-filter: blur(2px);
+  @starting-style {
+    background-color: rgba(17, 19, 24, 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.rube-modal-dialog,
+  dialog.rube-modal-dialog::backdrop {
+    transition-duration: 80ms;
+  }
+}
+
+/* Deferred offscreen rendering for large POS catalogs and warehouse tables (Modern Web Guidance) */
+.rube-deferred-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 3.5rem;
+}
+
+.rube-deferred-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 15.5rem;
 }
 
 /* Google Sans Spoken / Display / CTA Tier */
@@ -94,7 +208,7 @@ dialog::backdrop {
   font-family: var(--font-google-text);
 }
 
-/* Tabular figures within Google Sans / Google Sans Text (no third monospace family on POS surface) */
+/* Tabular figures within Google Sans / Google Sans Text */
 .tabular-nums-google {
   font-family: var(--font-google-sans);
   font-variant-numeric: tabular-nums;
@@ -114,16 +228,25 @@ dialog::backdrop {
   }
 }
 
-/* Subtle hairline scrollbars on white canvas */
+/* Hide visual scrollbar tracks on touch/horizontal pill strips while preserving scroll */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle hairline scrollbars on soft canvas */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f8f9fa;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #dadce0;
+  background: #d0d5dd;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
@@ -133,7 +256,7 @@ dialog::backdrop {
 /* 80mm Thermal Receipt Surface (Zero Drop Shadow, 1px Hairline) */
 .thermal-receipt-paper {
   background: #ffffff;
-  color: #202124;
+  color: #181a1f;
   font-family: 'Courier New', Consolas, monospace;
   border: 1px solid #dadce0;
 }
@@ -144,14 +267,19 @@ dialog::backdrop {
   body {
     height: auto !important;
     overflow: visible !important;
+    background: #ffffff !important;
   }
   body * {
     visibility: hidden !important;
   }
-  [data-rube-modal-backdrop='true'] {
+  [data-rube-modal-backdrop='true'],
+  dialog.rube-modal-dialog {
     position: static !important;
     overflow: visible !important;
     height: auto !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
   }
   #rube-printable-receipt,
   #rube-printable-receipt * {

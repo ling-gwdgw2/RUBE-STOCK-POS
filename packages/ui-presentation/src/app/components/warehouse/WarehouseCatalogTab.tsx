@@ -76,7 +76,12 @@ export const WarehouseCatalogTab: React.FC<WarehouseCatalogTabProps> = ({
   return (
 <>
       {subTab === 'CATALOG' && (
-        <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
+        <div
+          role="tabpanel"
+          id="wms-panel-CATALOG"
+          aria-labelledby="wms-tab-CATALOG"
+          className="rube-card-elevated rounded-2xl overflow-hidden"
+        >
           <div className="p-5 border-b border-hairline bg-surface-1 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>

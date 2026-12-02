@@ -29,7 +29,7 @@ import type { BootstrapPayload, StaffUserDto } from '../types.ts';
 import { downloadUtf8BomCsv } from '../utils/csv-exporter.ts';
 import { canViewCostAndMarginReports, canViewExpectedDrawerCash } from '../utils/rbac.ts';
 import { renderThaiZReportTo203DpiCanvasRaster } from '../utils/thai-canvas-rasterizer.ts';
-import { ConfirmDialog, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { ConfirmDialog, handleTabListKeyDown, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 interface ShiftAndReportsWorkspaceProps {
   outletId?: string;
@@ -661,33 +661,53 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     onToast('Exported COGS & Margin CSV', 'success');
   };
 
+  const visibleSubTabIds = visibleSubTabs.map((st) => st.id);
+
   return (
-    <div className="space-y-6">
-      {/* Canonical Google Underline Sub-Navigation Tabs */}
-      <div className="border-b border-hairline bg-canvas">
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-google-display text-[20px] font-semibold tracking-[-0.2px] text-ink">
+          {t('nav.shifts')}
+        </h1>
+        <p className="text-xs text-ink-muted mt-0.5">
+          {pick(
+            'ปิดกะแบบ Blind Drop, พิมพ์ใบ Z-Report, รายงานภาษีขาย และวิเคราะห์กำไรขั้นต้นจากต้นทุนจริง (MAC)',
+            'ປິດກະແບບ Blind Drop, ພິມໃບ Z-Report, ລາຍງານພາສີຂາຍ ແລະ ວິເຄາະກຳໄລຂັ້ນຕົ້ນ (MAC)',
+            'Blind-drop shift close, thermal Z-Reports, sales tax reports, and MAC margin analytics'
+          )}
+        </p>
+      </div>
+
+      {/* WAI-ARIA Underline Sub-Navigation Tabs */}
+      <div className="border-b border-hairline/80">
         <div
           className="flex items-center gap-1 overflow-x-auto"
           role="tablist"
           aria-label={pick('หมวดหมู่รายงานและปิดกะ', 'ໝວດໝູ່ລາຍງານ ແລະ ປິດກະ', 'Shift & Report Sections')}
+          onKeyDown={(e) =>
+            handleTabListKeyDown(e, visibleSubTabIds, reportTab, setReportTab, 'rep')
+          }
         >
-          {visibleSubTabs.map((t) => {
-            const Icon = t.icon;
-            const active = reportTab === t.id;
+          {visibleSubTabs.map((st) => {
+            const Icon = st.icon;
+            const active = reportTab === st.id;
             return (
               <button
-                key={t.id}
+                key={st.id}
+                id={`rep-tab-${st.id}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setReportTab(t.id)}
-                className={`relative flex h-12 items-center gap-2 px-3.5 font-google-display text-[15px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
-                  active ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                tabIndex={active ? 0 : -1}
+                onClick={() => setReportTab(st.id)}
+                className={`relative flex h-11 items-center gap-2 px-3.5 font-google-display text-[14px] font-semibold tracking-[0.1px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${
+                  active ? 'text-primary' : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} />
-                <span>{t.label}</span>
+                <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} aria-hidden="true" />
+                <span>{st.label}</span>
                 {active && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
+                  <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
                 )}
               </button>
             );

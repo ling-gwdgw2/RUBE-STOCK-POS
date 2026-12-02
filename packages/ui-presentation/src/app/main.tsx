@@ -1,10 +1,17 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource/noto-sans-thai/thai-400.css';
+import '@fontsource/noto-sans-thai/thai-500.css';
+import '@fontsource/noto-sans-thai/thai-600.css';
+import '@fontsource/noto-sans-thai/thai-700.css';
+import '@fontsource/noto-sans-thai/latin-400.css';
+import '@fontsource/noto-sans-thai/latin-500.css';
+import '@fontsource/noto-sans-thai/latin-600.css';
+import '@fontsource/noto-sans-thai/latin-700.css';
 import '@fontsource/noto-sans-lao/lao-400.css';
 import '@fontsource/noto-sans-lao/lao-500.css';
 import '@fontsource/noto-sans-lao/lao-600.css';
 import '@fontsource/noto-sans-lao/lao-700.css';
-import './offline-fonts.ts';
 import { App } from './App.tsx';
 import './styles.css';
 

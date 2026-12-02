@@ -35,7 +35,12 @@ export const PosHeldBillsView: React.FC<PosHeldBillsViewProps> = ({
   return (
 <>
         {posSubView === 'HELD_BILLS' && (
-          <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
+          <div
+            role="tabpanel"
+            id="pos-panel-HELD_BILLS"
+            aria-labelledby="pos-tab-HELD_BILLS"
+            className="rube-card-elevated rounded-2xl overflow-hidden"
+          >
             <div className="border-b border-hairline bg-surface-1 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-google-display text-[20px] font-normal text-ink">
