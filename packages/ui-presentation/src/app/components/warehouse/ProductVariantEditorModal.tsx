@@ -11,7 +11,7 @@ import { GUEST_MENU_BADGE_IDS } from '../../../../../shared-contracts/src/qr-ord
 import { type BootstrapPayload, type CatalogVariantDetailDto, type CategoryDto, type GuestMenuBadgeId } from '../../types.ts';
 import React, { type Dispatch, type SetStateAction, type RefObject, type ChangeEvent } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
-import { MENU_BADGE_LABELS } from '../WarehouseWorkspace.tsx';
+import { MENU_BADGE_LABELS } from './warehouse-types.ts';
 
 import type { CurrencyCode } from '../../../../../shared-contracts/src/currency.ts';
 

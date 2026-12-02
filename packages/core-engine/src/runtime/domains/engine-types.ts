@@ -6,7 +6,6 @@
 import type {
   CashRoundingStepMajor,
   CountryCode,
-  CurrencyCode,
   FiscalConfigDto,
   FxCashTenderDetailDto,
   FxRatesConfigDto,

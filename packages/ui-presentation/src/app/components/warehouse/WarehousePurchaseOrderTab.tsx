@@ -11,7 +11,7 @@ import { type BarcodeQueueEntry } from '../BarcodeLabelPrintWorkspace.tsx';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
 
-import type { WmsSubTab } from '../WarehouseWorkspace.tsx';
+import type { WmsSubTab } from './warehouse-types.ts';
 import type { CurrencyCode } from '../../../../../shared-contracts/src/currency.ts';
 
 export interface WarehousePurchaseOrderTabProps {

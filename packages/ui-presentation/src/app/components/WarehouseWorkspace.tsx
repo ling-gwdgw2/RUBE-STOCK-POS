@@ -1,38 +1,21 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   ArrowLeftRight,
   Boxes,
-  Camera,
-  CheckCircle2,
-  ClipboardCheck,
   Factory,
   FileSpreadsheet,
-  FolderPlus,
-  ImagePlus,
   PackagePlus,
-  Plus,
   Printer,
-  RefreshCw,
-  ScanBarcode,
-  Search,
-  ShieldCheck,
   SlidersHorizontal,
-  Store,
   Tag,
-  Trash2,
   Truck,
-  Upload,
-  X,
 } from 'lucide-react';
 import {
   formatMilliUnitsToQtyString,
   parseDecimalStringToScaledInt,
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import { formatMicroUnitCostForInput } from '../../../../shared-contracts/src/currency.ts';
-import { GUEST_MENU_BADGE_IDS } from '../../../../shared-contracts/src/qr-ordering.ts';
 import { PhysicalScannerStreamBuffer } from '../../hooks/usePhysicalScanner.ts';
-import { generateValidInternalEan13 } from '../../../../hal-drivers/src/barcode/mod.ts';
 import { posTransport, resolveBackendAssetUrl } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type {
@@ -46,22 +29,19 @@ import type {
 import { compressImageFileToDataUrl } from '../utils/image-helper.ts';
 import {
   getCategoriesForProfile,
-  getCategoryDepartment,
   getDefaultCategoryForProfile,
   getDepartmentStationPreset,
-  getDepartmentThaiLabel,
   getProfileMeta,
   isVariantInProfileDomain,
   type ShopCategoryDepartment,
 } from '../utils/profile-domain.ts';
-import { BarcodeCameraScannerModal } from './BarcodeCameraScannerModal.tsx';
 import {
   BarcodeLabelPrintWorkspace,
   QuickBarcodePrintModal,
   upsertBarcodeQueueEntry,
   type BarcodeQueueEntry,
 } from './BarcodeLabelPrintWorkspace.tsx';
-import { ConfirmDialog, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { ConfirmDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 import { WarehouseCatalogTab } from './warehouse/WarehouseCatalogTab.tsx';
 import { WarehouseCategoriesTab } from './warehouse/WarehouseCategoriesTab.tsx';
 import { WarehouseModifiersTab } from './warehouse/WarehouseModifiersTab.tsx';
@@ -71,15 +51,15 @@ import { WarehouseStocktakeTransferTab } from './warehouse/WarehouseStocktakeTra
 import { WarehouseLedgerTab } from './warehouse/WarehouseLedgerTab.tsx';
 import { ProductVariantEditorModal } from './warehouse/ProductVariantEditorModal.tsx';
 import { QuickStockAdjustModal } from './warehouse/QuickStockAdjustModal.tsx';
+import { MENU_BADGE_LABELS, type WmsSubTab } from './warehouse/warehouse-types.ts';
 
-export const MENU_BADGE_LABELS: Record<GuestMenuBadgeId, { th: string; lo: string; en: string }> = {
-  SIGNATURE: { th: 'ซิกเนเจอร์', lo: 'ຊິກເນເຈີ', en: 'Signature' },
-  CHEF_PICK: { th: 'เชฟแนะนำ', lo: 'ເຊຟແນະນຳ', en: "Chef's Pick" },
-  SPICY: { th: 'รสเผ็ด', lo: 'ລົດເຜັດ', en: 'Spicy' },
-  VEGETARIAN: { th: 'มังสวิรัติ', lo: 'ມັງສະວິລັດ', en: 'Vegetarian' },
-  VEGAN: { th: 'วีแกน', lo: 'ວີແກນ', en: 'Vegan' },
-  GLUTEN_FREE: { th: 'ปลอดกลูเตน', lo: 'ປອດກລູເຕັນ', en: 'Gluten-Free' },
-};
+export { MENU_BADGE_LABELS, type WmsSubTab };
+
+const BarcodeCameraScannerModal = lazy(() =>
+  import('./BarcodeCameraScannerModal.tsx').then((m) => ({
+    default: m.BarcodeCameraScannerModal,
+  }))
+);
 
 interface WarehouseWorkspaceProps {
   outletId?: string;
@@ -88,16 +68,6 @@ interface WarehouseWorkspaceProps {
   onRefreshState: () => Promise<void>;
   onToast: (msg: string, tone?: 'success' | 'warn' | 'error') => void;
 }
-
-export type WmsSubTab =
-  | 'CATALOG'
-  | 'CATEGORIES'
-  | 'MODIFIERS'
-  | 'PO_LANDED'
-  | 'PREP_BUILD'
-  | 'STOCKTAKE_TRANSFER'
-  | 'BARCODE_PRINT'
-  | 'LEDGER';
 
 export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   outletId = 'OUTLET-HQ',
@@ -110,7 +80,6 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   const {
     countryCode,
     currencyCode,
-    dateTime,
     locale,
     money,
     moneyInput,
@@ -1551,30 +1520,34 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         onToast={onToast}
       />
 
-      <BarcodeCameraScannerModal
-        open={Boolean(cameraModal)}
-        mode={cameraModal?.mode ?? 'BARCODE'}
-        onClose={() => setCameraModal(null)}
-        onBarcodeDetected={(code) => {
-          if (cameraModal?.target === 'MODAL_BARCODE') {
-            setProdBarcode(code);
-            onToast(
-              pick(`สแกนบาร์โค้ด "${code}" จากกล้องสำเร็จ`, `ສະແກນບາໂຄດ "${code}" ຈາກກ້ອງສຳເລັດ`, `Scanned barcode "${code}"`),
-              'success'
-            );
-          } else {
-            handleWarehouseBarcodeLookupOrCreate(code);
-          }
-        }}
-        onPhotoCaptured={(dataUrl) => {
-          setProdImagePreviewUrl(dataUrl);
-          setProdImagePendingDataUrl(dataUrl);
-          onToast(
-            pick('ถ่ายรูปภาพสินค้าสำเร็จ กดบันทึกเพื่อยืนยัน', 'ຖ່າຍຮູບສິນຄ້າສຳເລັດ ກົດບັນທຶກເພື່ອຢືນຢັນ', 'Photo captured — click Save to confirm'),
-            'success'
-          );
-        }}
-      />
+      {cameraModal && (
+        <Suspense fallback={null}>
+          <BarcodeCameraScannerModal
+            open={true}
+            mode={cameraModal.mode}
+            onClose={() => setCameraModal(null)}
+            onBarcodeDetected={(code) => {
+              if (cameraModal.target === 'MODAL_BARCODE') {
+                setProdBarcode(code);
+                onToast(
+                  pick(`สแกนบาร์โค้ด "${code}" จากกล้องสำเร็จ`, `ສະແກນບາໂຄດ "${code}" ຈາກກ້ອງສຳເລັດ`, `Scanned barcode "${code}"`),
+                  'success'
+                );
+              } else {
+                handleWarehouseBarcodeLookupOrCreate(code);
+              }
+            }}
+            onPhotoCaptured={(dataUrl) => {
+              setProdImagePreviewUrl(dataUrl);
+              setProdImagePendingDataUrl(dataUrl);
+              onToast(
+                pick('ถ่ายรูปภาพสินค้าสำเร็จ กดบันทึกเพื่อยืนยัน', 'ຖ່າຍຮູບສິນຄ້າສຳເລັດ ກົດບັນທຶກເພື່ອຢືນຢັນ', 'Photo captured — click Save to confirm'),
+                'success'
+              );
+            }}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmDeleteVariant)}

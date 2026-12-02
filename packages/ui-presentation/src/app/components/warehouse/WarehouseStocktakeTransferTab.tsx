@@ -10,7 +10,7 @@ import { type BootstrapPayload, type CatalogVariantDetailDto } from '../../types
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
 
-import type { WmsSubTab } from '../WarehouseWorkspace.tsx';
+import type { WmsSubTab } from './warehouse-types.ts';
 
 export interface WarehouseStocktakeTransferTabProps {
   bootstrap: BootstrapPayload;

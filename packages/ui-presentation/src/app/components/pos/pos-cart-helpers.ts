@@ -3,7 +3,6 @@
  * Extracted from PosRegisterWorkspace.tsx (Stage R4).
  */
 
-import type { LocaleCode } from '../../../../../shared-contracts/src/currency.ts';
 import type { HeldBillCartLineDto } from '../../../../../shared-contracts/src/ipc-commands.ts';
 import type { CartItem } from '../../types.ts';
 

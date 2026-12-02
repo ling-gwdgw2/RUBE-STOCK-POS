@@ -81,11 +81,10 @@ export async function tryHandlePrinterAndAuthRoutes(
       cutPaper: true,
     });
 
-    let hardwareOutcome = {
+    let hardwareOutcome: Awaited<ReturnType<typeof dispatchEscPosPayloadToHardware>> = {
       dispatchedToHardware: false,
       transportMode: cfg.mode,
       bytesWritten: renderedJob.wirePayloadBytes.byteLength,
-      errorMessage: undefined as string | undefined,
     };
 
     if (ctx.printerSpooler.isPrinterReady()) {

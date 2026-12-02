@@ -12,10 +12,7 @@ import {
   generateOfflinePromptPayDynamicQr,
   validateLaoQrStaticTemplate,
 } from '../../../../hal-drivers/src/payment/mod.ts';
-import {
-  dispatchEscPosPayloadToHardware,
-  renderThaiReceiptAbbEscPosJob,
-} from '../../../../hal-drivers/src/printer/mod.ts';
+import { renderThaiReceiptAbbEscPosJob } from '../../../../hal-drivers/src/printer/mod.ts';
 import {
   formatFxTenderReceiptLine,
   formatMoney,
@@ -24,8 +21,6 @@ import {
 } from '../../../../shared-contracts/src/currency.ts';
 import {
   formatMilliUnitsToQtyString,
-  roundDivBigInt,
-  SCALE_MILLI,
   type TaxMode,
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import type {

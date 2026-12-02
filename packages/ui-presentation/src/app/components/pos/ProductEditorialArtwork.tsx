@@ -4,7 +4,6 @@
  */
 
 import React from 'react';
-import { AlertTriangle } from 'lucide-react';
 import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src/fixed-point.ts';
 import { resolveBackendAssetUrl } from '../../api/pos-transport.ts';
 import { useI18n } from '../../i18n/index.tsx';

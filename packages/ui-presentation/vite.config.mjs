@@ -42,8 +42,11 @@ export default defineConfig({
           if (id.includes('node_modules/lucide-react')) {
             return 'vendor-icons';
           }
-          if (id.includes('node_modules/qrcode') || id.includes('node_modules/@zxing')) {
-            return 'vendor-qr';
+          if (id.includes('node_modules/qrcode')) {
+            return 'vendor-qrcode';
+          }
+          if (id.includes('node_modules/@zxing')) {
+            return 'vendor-zxing';
           }
           return undefined;
         },

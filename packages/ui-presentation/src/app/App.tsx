@@ -168,6 +168,7 @@ export const App: React.FC = () => {
   const [isTerminalLocked, setIsTerminalLocked] = useState<boolean>(true);
   const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
   const [hilDrawerOpen, setHilDrawerOpen] = useState<boolean>(false);
+  const [hilDrawerLoaded, setHilDrawerLoaded] = useState<boolean>(false);
   const [overrideLocale, setOverrideLocale] = useState<LocaleCode | undefined>(undefined);
 
   const [simulationModeEnabled, setSimulationModeEnabled] = useState<boolean>(() => {
@@ -1177,7 +1178,10 @@ export const App: React.FC = () => {
           canAccessShifts={allowedTabs.includes('SHIFTS_REPORTS')}
           canAccessSettings={allowedTabs.includes('SETTINGS')}
           showHilBenchButton={showHilBenchButton}
-          onOpenHilDrawer={() => setHilDrawerOpen(true)}
+          onOpenHilDrawer={() => {
+            setHilDrawerLoaded(true);
+            setHilDrawerOpen(true);
+          }}
           onOpenPinModal={() => setPinModalOpen(true)}
           onLockTerminal={() => void handleLockTerminal()}
           onPrinterQueueClick={handlePrinterQueueClick}
@@ -1380,7 +1384,7 @@ export const App: React.FC = () => {
         }}
       />
 
-      {showHilBenchButton && hilDrawerOpen && (
+      {showHilBenchButton && (hilDrawerLoaded || hilDrawerOpen) && (
         <Suspense fallback={null}>
           <HilSimulatorDrawer
             open={hilDrawerOpen}

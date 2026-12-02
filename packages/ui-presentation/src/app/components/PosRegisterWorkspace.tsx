@@ -1,35 +1,12 @@
-import React, { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  AlertTriangle,
-  ArrowUpRight,
-  Banknote,
-  Check,
-  CheckCircle2,
-  Clock,
-  CreditCard,
-  Delete,
   History,
-  Layers,
   LayoutGrid,
   List,
-  Lock,
-  Minus,
   PauseCircle,
-  PlayCircle,
-  Plus,
-  Printer,
   QrCode,
-  RefreshCw,
-  RotateCcw,
-  Scale,
-  ScanBarcode,
   Search,
-  ShieldAlert,
-  SlidersHorizontal,
-  Sparkles,
-  Tag,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -45,17 +22,11 @@ import {
   computeOrderFinancialTotals,
   foreignMinorToBaseLakMinor,
   formatForeignAmountForInput,
-  formatForeignMoney,
   formatFxTenderReceiptLine,
-  getForeignQuickCashButtons,
   getFxRateForCurrency,
-  getQuickCashTenderButtonsForCountry,
-  getSplitCashQuickPresetsForCountry,
 } from '../../../../shared-contracts/src/currency.ts';
-import { LAO_BANKS } from '../../../../shared-contracts/src/lao-payment.ts';
 import {
   posTransport,
-  resolveBackendAssetUrl,
   type SlipConfirmationModalDto,
 } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
@@ -66,7 +37,6 @@ import {
   getOrderReferenceFieldMeta,
   isVariantInProfileDomain,
 } from '../utils/profile-domain.ts';
-import { canApproveVoidWithoutOverride } from '../utils/rbac.ts';
 import { renderThaiReceiptTo203DpiCanvasRaster } from '../utils/thai-canvas-rasterizer.ts';
 import type {
   ActiveHeldBillMeta,
@@ -91,7 +61,7 @@ import {
   QrOrderingInboxPanel,
   TableQrSlipModal,
 } from './QrOrderingInboxPanel.tsx';
-import { ConfirmDialog, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { ConfirmDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 import { VoidOrderAuthModal, type VoidTargetOrderSummary } from './VoidOrderAuthModal.tsx';
 import {
   applyManualQtyToCartLines,

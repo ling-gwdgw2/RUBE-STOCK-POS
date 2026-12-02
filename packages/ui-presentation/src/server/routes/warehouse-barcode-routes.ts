@@ -91,7 +91,7 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
         ? body.landedCosts
         : [
             {
-              costType: 'FREIGHT',
+              costType: 'FREIGHT' as const,
               description: 'Freight & Cold-Chain Delivery',
               amountSatang: Math.max(0, Math.round(Number(body.freightBaht ?? 250) * 100)),
             },
@@ -366,7 +366,7 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
       tcpHost?: string;
       tcpPort?: number;
       windowsPrinterName?: string;
-      gapMm?: number;
+      gapMm?: number | string | null;
       dryRun?: boolean;
       frames: Array<{
         variantId?: string;
