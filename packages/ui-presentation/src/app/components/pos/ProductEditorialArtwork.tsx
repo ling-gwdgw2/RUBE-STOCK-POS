@@ -39,6 +39,15 @@ function detectIllustrationKind(
   return 'BOTTLE_RETAIL';
 }
 
+function isTransparentCutoutPhotoUrl(url: string): boolean {
+  const clean = url.trim().toLowerCase();
+  if (clean.startsWith('data:image/png') || clean.startsWith('data:image/webp')) {
+    return true;
+  }
+  const pathOnly = clean.split('?')[0] ?? clean;
+  return pathOnly.endsWith('.png') || pathOnly.endsWith('.webp');
+}
+
 export const ProductEditorialArtwork: React.FC<{
   item: CatalogVariantDetailDto;
   inCartQtyMilli: number;
@@ -47,6 +56,7 @@ export const ProductEditorialArtwork: React.FC<{
   const uid = useId().replace(/:/g, '');
   const outOfStock = !item.isComposite && item.inStockMilli <= 0;
   const photoUrl = resolveBackendAssetUrl(item.imageUrl);
+  const isTransparentPhoto = photoUrl ? isTransparentCutoutPhotoUrl(photoUrl) : false;
   const kind = detectIllustrationKind(item);
 
   const auraGradient =
@@ -58,12 +68,35 @@ export const ProductEditorialArtwork: React.FC<{
           ? 'radial-gradient(circle at 50% 58%, rgba(196, 108, 118, 0.20) 0%, rgba(196, 108, 118, 0.05) 48%, rgba(255,255,255,0) 74%)'
           : 'radial-gradient(circle at 50% 56%, rgba(56, 146, 224, 0.20) 0%, rgba(56, 146, 224, 0.05) 48%, rgba(255,255,255,0) 74%)';
 
+  if (photoUrl && !isTransparentPhoto) {
+    /* Opaque full-background photo (e.g. restaurant JPG): wide rounded inset studio frame */
+    return (
+      <div className="relative h-[136px] w-full px-3.5 pt-1 pb-2.5 select-none">
+        <div className="relative h-full w-full overflow-hidden rounded-xl bg-surface-1 shadow-[0_6px_16px_-6px_rgba(16,24,40,0.16)]">
+          <img
+            src={photoUrl}
+            alt={item.itemName}
+            width={320}
+            height={136}
+            loading={priority ? 'eager' : 'lazy'}
+            fetchPriority={priority ? 'high' : 'auto'}
+            decoding={priority ? 'sync' : 'async'}
+            className={`h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.04] ${
+              outOfStock ? 'opacity-45 grayscale' : ''
+            }`}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="relative h-[132px] w-full flex items-center justify-center px-4 overflow-hidden select-none"
       style={{ background: auraGradient }}
     >
       {photoUrl ? (
+        /* Genuine transparent PNG/WebP cutout photo: floats seamlessly with drop shadow + white mist fade */
         <img
           src={photoUrl}
           alt={item.itemName}
@@ -72,7 +105,7 @@ export const ProductEditorialArtwork: React.FC<{
           loading={priority ? 'eager' : 'lazy'}
           fetchPriority={priority ? 'high' : 'auto'}
           decoding={priority ? 'sync' : 'async'}
-          className={`relative z-0 h-[122px] w-auto max-w-[86%] object-contain rounded-xl transition-transform duration-200 group-hover:scale-[1.04] drop-shadow-[0_14px_18px_rgba(16,24,40,0.14)] ${
+          className={`relative z-0 h-[126px] w-auto max-w-[88%] object-contain transition-transform duration-200 group-hover:scale-[1.04] drop-shadow-[0_14px_18px_rgba(16,24,40,0.16)] ${
             outOfStock ? 'opacity-45 grayscale' : ''
           }`}
         />

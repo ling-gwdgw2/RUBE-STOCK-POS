@@ -87,7 +87,7 @@ export const PosCatalogStudioGrid: React.FC<PosCatalogStudioGridProps> = ({
             role="tabpanel"
             id="pos-panel-STUDIO_CARDS"
             aria-labelledby="pos-tab-STUDIO_CARDS"
-            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4"
           >
             {sellableCatalog.map((item, idx) => {
               const outOfStock = !item.isComposite && item.inStockMilli <= 0;
@@ -163,7 +163,7 @@ export const PosCatalogStudioGrid: React.FC<PosCatalogStudioGridProps> = ({
                   </div>
 
                   {/* BOTTOM FOOTER: Bold Title + Price/Stock (Left) & Squircle `+` Action (Right) */}
-                  <div className="relative z-[2] -mt-3 px-4 pb-4 pt-1 flex items-end justify-between gap-2.5 w-full">
+                  <div className="relative z-[2] -mt-2 px-4 pb-4 pt-1 flex items-end justify-between gap-2.5 w-full">
                     <div className="min-w-0 flex-1">
                       <h3 className="font-google-display text-[15px] font-semibold leading-snug tracking-[-0.15px] text-ink line-clamp-2">
                         {item.itemName}

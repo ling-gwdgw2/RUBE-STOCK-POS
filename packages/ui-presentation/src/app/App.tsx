@@ -1216,7 +1216,7 @@ export const App: React.FC = () => {
               className={
                 !isTerminalLocked && activeTab === 'SETTINGS' && allowedTabs.includes('SETTINGS')
                   ? 'w-full flex-1 flex flex-col'
-                  : 'max-w-[1440px] w-full mx-auto px-4 lg:px-5 py-4'
+                  : 'max-w-[1680px] w-full mx-auto px-4 lg:px-5 py-4'
               }
             >
               {isTerminalLocked ? (
@@ -1342,7 +1342,7 @@ export const App: React.FC = () => {
             inert={isBackgroundInert ? true : undefined}
             className="border-t border-hairline/80 bg-canvas px-4 lg:px-5 py-2.5 text-[11px] text-ink-muted"
           >
-            <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="max-w-[1680px] mx-auto flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-4">
                 <span className="font-semibold text-ink">{bootstrap.storeSettings.storeName}</span>
                 <span>

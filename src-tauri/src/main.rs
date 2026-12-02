@@ -671,7 +671,10 @@ fn main() {
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
-            .title("RUBE-STOCK-POS v3.1 — ระบบขายหน้าร้านและคลังสินค้าอัจฉริยะ")
+            .title("RUBE-STOCK-POS v3.1")
+            .on_document_title_changed(|window, title| {
+                let _ = window.set_title(&title);
+            })
             .inner_size(1366.0, 840.0)
             .min_inner_size(1024.0, 700.0)
             .resizable(true)
