@@ -7,6 +7,7 @@ import * as os from 'node:os';
 import { KeystoreEnvelopeManager } from '../../../../core-engine/src/runtime/keystore-envelope.ts';
 import { DEV_SQLCIPHER_RAW_HEX_KEY_64, type FirstRunOnboardingInput } from '../../../../core-engine/src/runtime/sqlite-engine.ts';
 import type { PrinterHardwareConfig } from '../../../../hal-drivers/src/printer/mod.ts';
+import { CURRENT_RUBE_POS_VERSION } from '../../../../shared-contracts/src/cloud-companion.ts';
 import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { resolveProfileFeatureFlags } from '../../profiles/profile-config.ts';
 import {
@@ -74,7 +75,7 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
       const recoveryKitFilename = `RubePOS_RecoveryKit_${body.taxId.replace(/\D/g, '') || 'STORE'}_${dateTag}.recovery-kit`;
       const recoveryKitContent = JSON.stringify(
         {
-          recoveryKitVersion: '3.1.1',
+          recoveryKitVersion: CURRENT_RUBE_POS_VERSION,
           product: 'RUBE-STOCK-POS',
           storeName: onboardRes.storeSettings.storeName,
           taxId: onboardRes.storeSettings.taxId,

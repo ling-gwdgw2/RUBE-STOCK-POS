@@ -607,4 +607,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rust Workspace & Tauri Check (`cargo test --workspace` & `cargo check --manifest-path src-tauri/Cargo.toml`)**: **21/21 passed** *(ไม่มีการแก้ไขไฟล์ Rust หลังการรันล่าสุด)*
 - **Live Chrome DevTools E2E (`npm start` ที่ `375×812` Touch Emulation, Pass 1 & Pass 2)**: ทดสอบ Desktop POS + Phone A + Phone B ข้ามอุปกรณ์จริงครบถ้วน พบ **0 console errors**, **0 `/favicon.ico` 404**, ปุ่มทุกจุดใน `@media (pointer: coarse)` วัดได้ `>= 44×44px`, `scrollWidth === innerWidth` (`375/375`), `DOM identity` คงเดิมข้ามรอบ poll 5 วินาที, รองรับ `?lang=lo`/`?lang=en` ทันทีตอนโหลด, และการตรวจตัวเลือกบังคับใน `<dialog>` รวมถึง `Table Bill Summary` ข้ามเครื่องทำงานถูกต้อง
 
+---
+
+## [3.1.2] - 2026-12-02
+
+### Deep Security, Checkout Split-Tender, Shift Blind-Drop, BOM Inventory Hardening & Dynamic `terminalId` (`P0–P3`, `Phase 11`)
+
+#### Fixed & Hardened
+- **P0 Checkout Security, Pricing & RBAC (`BUG-01..03, 08, NEW-01..03, 06`)**:
+  - รองรับบิลสมนาคุณ / ส่วนลด 100% ยอดสุทธิ `0` นับใน `transactionCount` และออกเลข `ABB-`/`INV-LA-` โดยไม่แทรกแถว `amount_satang = 0` ใน `payment_transactions` พร้อมปิดตัวเลือก `CARD`/`QR`/`SPLIT` บนหน้าจอเมื่อยอดเป็น 0
+  - บังคับราคาฐานจาก SQLite และตรวจสิทธิ์ตัวเลือกเสริมรายเมนู, บังคับนโยบายส่วนลดแคชเชียร์ (≤10% บิลปกติ / 0% บิลพักที่ส่งครัวแล้วต้องใช้ Manager PIN Override), เพิ่ม Safe-Int validation ทุก write route/domain, ปิดช่องโหว่ Blind Drop & MAC/COGS RBAC ผ่าน `server-rbac-sanitizers.ts`, กันการข้ามสาขา/เครื่องและห้าม Void ออเดอร์ `OPEN` ของ KDS, และแจ้ง `Security Tamper Alert` เมื่อ HMAC ของ `store_config` ถูกแก้ไข
+- **P1 Split-Tender, Slip, Z-Report & Receipts (`BUG-04..07, 09..12, NEW-04, 05, 07`)**:
+  - แก้สูตร `overrideLineTotalSatang + modifiersTotalSatang`, บังคับตรวจสลิปฝั่งเซิร์ฟเวอร์ (HTTP 422) และบันทึก `slipTransRefHashes[]` รองรับหลายขา QR, อัปเกรด Replay ให้คืนข้อมูลครบและรวมขา `CASH` ทุกขา, คืน HTTP 403 เมื่อ Override Token ผิด (ไม่หลุด Session), เพิ่มช่องเงินสดที่ลูกค้ายื่นจริง+เงินทอนใน Split Modal, บันทึก Z-Report snapshot พร้อม HMAC ตอนปิดกะ, ยกเลิกการสร้างกะหลอกใน `GET /api/reports`, ใช้เวลาท้องถิ่น UTC+7 ในรายงาน/เลขเอกสาร, เพิ่ม SSRF guard เครื่องพิมพ์ LAN, และวาดรายละเอียด Split Payment ลง bitmap ESC/POS 203-DPI
+- **P2 Inventory, BOM DAG, Cluster Quarantine & SQLite (`BUG-14..19`)**:
+  - จำกัดค่าลบ `FIXED_QTY_DELTA` ไม่ให้เสกสต็อกเพิ่ม และให้ composite/sub-recipe ที่ไม่มีสูตรย่อยตัดสต็อกตัวเองแบบ leaf ทั้งฝั่ง TS และ Rust (`bom_dag.rs`), เพิ่ม `assertNotQuarantined()` ครบทั้ง 10 write methods ใน `LocalIpcBridge`, เพิ่ม cost fallback + orphan ledger `UNION` check, เพิ่ม `closeAsync()` drain `writerQueue` และแสดงคำเตือนความปลอดภัยใน log ว่า Live DB `node:sqlite` เป็น plaintext (เข้ารหัสเฉพาะไฟล์ Backup `RUBE-ENC-V1`)
+- **Dynamic `terminalId` Across Routes & Transport**:
+  - ปลดฮาร์ดโค้ด `'POS-TERM-01'` ผ่าน `resolveTerminalId(req, explicitTerminalId)`, `X-Rube-Terminal-Id`, `cloud-event-hooks.ts` และ `qr-cloud-update-routes.ts` พร้อมตรวจทะเบียนใน `pos_terminals`
+- **Automated Hardening Tests (`Phase 11` & Rust Unit Tests)**:
+  - เพิ่ม `tests/e2e-integration/phase11-checkout-shift-inventory-hardening.test.ts` (`T1–T6`) และ 2 Rust unit tests ใน `packages/core-engine/src/domains/bom_dag.rs`
+
+
 

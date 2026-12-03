@@ -1,10 +1,10 @@
-# RUBE-STOCK-POS (v3.1.1)
+# RUBE-STOCK-POS (v3.1.2)
 
 Unified Local-First Warehouse & POS System (Enterprise Production & Audit-Hardened Blueprint)
 
-[![Phase 0–8 & HIL Tests](https://img.shields.io/badge/Node%20Tests-50%2F50%20Passing-brightgreen)](#automated-testing)
+[![Phase 0–11 & HIL Tests](https://img.shields.io/badge/Node%20Tests-84%2F84%20Passing-brightgreen)](#automated-testing)
 [![Rust Workspace Tests](https://img.shields.io/badge/Cargo%20Tests-23%2F23%20Passing-brightgreen)](#automated-testing)
-[![Architecture Version](https://img.shields.io/badge/Architecture-v3.1.1-blue)](#key-architectural-pillars)
+[![Architecture Version](https://img.shields.io/badge/Architecture-v3.1.2-blue)](#key-architectural-pillars)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20Standalone%20%7C%20Local%20LAN-orange)](#overview)
 
 <p align="center">

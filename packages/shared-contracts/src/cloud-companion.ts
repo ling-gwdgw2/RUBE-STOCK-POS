@@ -10,7 +10,7 @@
  * 4. Integer Fixed-Point Math Only (`Satang` / `MilliUnit`, zero `parseFloat`).
  */
 
-export const CURRENT_RUBE_POS_VERSION = '3.1.1';
+export const CURRENT_RUBE_POS_VERSION = '3.1.2';
 
 export type CloudOutboxEventType =
   | 'VOID_ORDER'

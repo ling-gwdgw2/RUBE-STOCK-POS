@@ -1,12 +1,12 @@
 /**
- * RUBE-STOCK-POS v3.1.1 Customer Desktop & Installer Build Pipeline (`npm run build:installer`)
+ * RUBE-STOCK-POS v3.1.2 Customer Desktop & Installer Build Pipeline (`npm run build:installer`)
  *
  * Produces ready-to-deploy Windows installer & desktop shell artifacts in `dist-installer/`:
  *   1. `RubeStockPOS-DesktopShell.exe`         — Native Rust (std) x64 desktop/kiosk shell
- *   2. `RubeStockPOS_3.1.1_x64_Setup.exe`      — Standalone Windows GUI + Silent Installer (.exe)
+ *   2. `RubeStockPOS_3.1.2_x64_Setup.exe`      — Standalone Windows GUI + Silent Installer (.exe)
  *                                                bundling the UI, Node backend, SQLite migrations & DesktopShell
- *   3. `RubeStockPOS_3.1.1_x64_AirGapped.msi`  — Air-Gapped offline Windows Installer package
- *   4. `RubeStockPOS_3.1.1_x64_AirGapped.manifest.json` — EV Authenticode & Schema SHA-256 verification manifest
+ *   3. `RubeStockPOS_3.1.2_x64_AirGapped.msi`  — Air-Gapped offline Windows Installer package
+ *   4. `RubeStockPOS_3.1.2_x64_AirGapped.manifest.json` — EV Authenticode & Schema SHA-256 verification manifest
  */
 
 import { execFileSync } from 'node:child_process';
@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT_DIR, 'dist-installer');
 const STAGE_DIR = path.join(OUT_DIR, '_staging');
-const APP_VERSION = '3.1.1';
+const APP_VERSION = '3.1.2';
 
 /**
  * Writes a classic uncompressed 32-bit BGRA BMP-DIB Windows `.ico` (32x32)
@@ -733,7 +733,7 @@ namespace RubeStockPosUninstaller
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = "v3.1.1", FontSize = 11, Foreground = Hex("#64748B"), FontWeight = FontWeights.Medium }
+                Child = new TextBlock { Text = "v${APP_VERSION}", FontSize = 11, Foreground = Hex("#64748B"), FontWeight = FontWeights.Medium }
             };
             brandRow.Children.Add(verPill);
             Grid.SetColumn(brandRow, 0);
@@ -1324,8 +1324,8 @@ namespace RubeStockPosSetup
                 {
                     if (key != null)
                     {
-                        key.SetValue("DisplayName", "RUBE POS v3.1.1", RegistryValueKind.String);
-                        key.SetValue("DisplayVersion", "3.1.1", RegistryValueKind.String);
+                        key.SetValue("DisplayName", "RUBE POS v${APP_VERSION}", RegistryValueKind.String);
+                        key.SetValue("DisplayVersion", "${APP_VERSION}", RegistryValueKind.String);
                         key.SetValue("Publisher", "RUBE POS", RegistryValueKind.String);
                         key.SetValue("InstallLocation", targetDir, RegistryValueKind.String);
                         key.SetValue("DisplayIcon", iconPath, RegistryValueKind.String);
@@ -1517,7 +1517,7 @@ namespace RubeStockPosSetup
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = "v3.1.1", FontSize = 11, Foreground = Hex("#1D4ED8"), FontWeight = FontWeights.SemiBold }
+                Child = new TextBlock { Text = "v${APP_VERSION}", FontSize = 11, Foreground = Hex("#1D4ED8"), FontWeight = FontWeights.SemiBold }
             };
             brandRow.Children.Add(verPill);
             Grid.SetColumn(brandRow, 0);
@@ -1971,7 +1971,7 @@ namespace RubeStockPosSetup
 
 async function main(): Promise<void> {
   console.log('===================================================================');
-  console.log('RUBE-STOCK-POS v3.1.1 — Customer Windows Desktop & Installer Build');
+  console.log(`RUBE-STOCK-POS v${APP_VERSION} — Customer Windows Desktop & Installer Build`);
   console.log('===================================================================');
 
   // 1. Always build fresh React 19 UI production bundle
@@ -2208,20 +2208,20 @@ async function main(): Promise<void> {
   fs.writeFileSync(
     guidePath,
     [
-      'RUBE POS v3.1.1 — คู่มือติดตั้งสำหรับเครื่องร้านค้า',
+      `RUBE POS v${APP_VERSION} — คู่มือติดตั้งสำหรับเครื่องร้านค้า`,
       '======================================================',
       '',
-      '1) ดับเบิลคลิกไฟล์ RubeStockPOS_3.1.1_x64_Setup.exe',
+      `1) ดับเบิลคลิกไฟล์ RubeStockPOS_${APP_VERSION}_x64_Setup.exe`,
       '2) เลือกภาษา (ไทย / ລາວ / EN) และตัวเลือกสร้างไอคอนบนหน้าจอ แล้วกด "ติดตั้งเลย"',
       '3) เมื่อเปิดโปรแกรมครั้งแรก ระบบจะพาตั้งค่าชื่อร้าน รหัสเจ้าของร้าน เครื่องพิมพ์ และสำรองไฟล์กู้คืนร้าน',
       '4) การถอนการติดตั้ง:',
-      '   - ไปที่ Windows Settings -> Apps -> Installed apps -> ค้นหา "RUBE POS v3.1.1" แล้วกด Uninstall',
+      `   - ไปที่ Windows Settings -> Apps -> Installed apps -> ค้นหา "RUBE POS v${APP_VERSION}" แล้วกด Uninstall`,
       '   - หรือเปิด Start Menu -> RUBE POS -> "Uninstall RUBE POS"',
       '   - สามารถเลือกได้ว่าจะเก็บข้อมูลร้านค้าไว้หรือลบออกทั้งหมด',
       '',
       'คำสั่งสำหรับช่างติดตั้ง / ถอนการติดตั้งแบบ Silent Unattended:',
-      '  RubeStockPOS_3.1.1_x64_Setup.exe --silent',
-      '  RubeStockPOS_3.1.1_x64_Setup.exe --silent --install-dir="D:\\POS\\RubeStockPOS"',
+      `  RubeStockPOS_${APP_VERSION}_x64_Setup.exe --silent`,
+      `  RubeStockPOS_${APP_VERSION}_x64_Setup.exe --silent --install-dir="D:\\POS\\RubeStockPOS"`,
       '  "%LOCALAPPDATA%\\Programs\\RubeStockPOS\\Uninstall.exe" --silent [--purge-data]',
       '',
       `Schema SHA-256: ${schemaChecksumSha256}`,

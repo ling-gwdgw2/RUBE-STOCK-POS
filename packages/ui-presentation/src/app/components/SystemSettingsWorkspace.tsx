@@ -39,6 +39,7 @@ import {
   type BarcodeLabelSizePresetId,
   type BarcodeLabelTargetMode,
 } from '../../../../shared-contracts/src/barcode-printing.ts';
+import { CURRENT_RUBE_POS_VERSION } from '../../../../shared-contracts/src/cloud-companion.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import {
   getSettingsSearchHaystack,
@@ -2405,7 +2406,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               )}
               control={
                 <span className="rounded-full border border-hairline bg-surface-1 px-3 py-1 text-xs font-medium text-ink tabular-nums-google">
-                  v3.1.1
+                  v{CURRENT_RUBE_POS_VERSION}
                 </span>
               }
             />

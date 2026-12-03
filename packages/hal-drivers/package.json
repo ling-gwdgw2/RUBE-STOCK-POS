@@ -1,6 +1,6 @@
 {
   "name": "@rube-pos/hal-drivers",
-  "version": "3.1.0",
+  "version": "3.1.2",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
