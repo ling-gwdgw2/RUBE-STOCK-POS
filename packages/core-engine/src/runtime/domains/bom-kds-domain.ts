@@ -5,6 +5,8 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  assertNonNegativeSafeInt,
+  assertPositiveSafeInt,
   computeNewMovingAverageCost,
   type BasisPoints,
   type MicroBaht,
@@ -19,7 +21,6 @@ import {
   type BomEdgeDto,
   type ComponentRole,
 } from '../../../../shared-contracts/src/ipc-commands.ts';
-import { SEED_MODIFIERS } from '../../../../shared-contracts/src/mocks/mock-ipc-bridge.ts';
 import type { SqliteReadWritePoolEngine } from '../sqlite-engine.ts';
 import { type KitchenOrderTicketDto, type ProductionBuildResult } from './engine-types.ts';
 
@@ -31,6 +32,8 @@ export class BomKdsDomain {
   }
 
   public async upsertBomComponentEdge(edge: BomEdgeDto): Promise<void> {
+    assertPositiveSafeInt(edge.quantityMilli, 'quantityMilli');
+    assertNonNegativeSafeInt(edge.wastageBasisPoints, 'wastageBasisPoints');
     await this.host.executeWriteImmediate((db) => {
       const existingRows = db
         .prepare(
@@ -96,11 +99,7 @@ export class BomKdsDomain {
     buildQtyMilli: MilliUnit;
     performedByUserId: string;
   }): Promise<ProductionBuildResult> {
-    if (params.buildQtyMilli <= 0) {
-      throw new RangeError(
-        `buildQtyMilli must be > 0 for PRODUCTION_BUILD, got ${params.buildQtyMilli}`
-      );
-    }
+    assertPositiveSafeInt(params.buildQtyMilli, 'buildQtyMilli');
 
     return this.host.executeWriteImmediate((db) => {
       const targetMeta = db
@@ -157,9 +156,14 @@ export class BomKdsDomain {
             (SCALE_BASIS_POINTS + BigInt(edge.wastage_basis_points)),
             SCALE_MILLI * SCALE_BASIS_POINTS
           );
-          if (Number(edge.child_is_composite) === 1 && Number(edge.child_use_production) === 0) {
+          const childIsNestedComposite =
+            Number(edge.child_is_composite) === 1 && Number(edge.child_use_production) === 0;
+          const childHasEdges =
+            childIsNestedComposite && (queryEdges.all(edge.component_variant_id) as unknown[]).length > 0;
+          if (childHasEdges) {
             collectComponents(edge.component_variant_id, requiredMilli);
           } else if (requiredMilli > 0n) {
+            // BUG-15: Empty nested composite sub-recipe without BOM edges falls back to deducting itself as leaf
             const prev = leafConsumptions.get(edge.component_variant_id) ?? 0n;
             leafConsumptions.set(edge.component_variant_id, prev + requiredMilli);
           }
@@ -327,9 +331,9 @@ export class BomKdsDomain {
       throw new Error(`Variant not found: ${compositeVariantId}`);
     }
     const edges = this.listBomEdges();
+    // NEW-07 #7: Never fall back to demo SEED_MODIFIERS on a clean-start store with 0 modifiers
     const persistedModifiers = this.host.listModifiers();
-    const modifierSource = persistedModifiers.length > 0 ? persistedModifiers : SEED_MODIFIERS;
-    const mods = modifierSource.filter((m) => selectedModifierIds.includes(m.id));
+    const mods = persistedModifiers.filter((m) => selectedModifierIds.includes(m.id));
     const deductions = calculateOrderLineDeductions(rootVariant, qtyMilli, mods, catalog, edges);
     const totalCogsMicroBaht = deductions.reduce((sum, d) => sum + d.lineCogsMicroBaht, 0);
 

@@ -135,6 +135,19 @@ export class SqliteReadWritePoolEngine {
 
   private writerQueue: Promise<unknown> = Promise.resolve();
 
+  private closing = false;
+
+  private closed = false;
+
+  /**
+   * BUG-19 Transparency (Decision #3): Node.js built-in `node:sqlite` does not bundle SQLCipher,
+   * so `PRAGMA key` is ignored on the live `.db` file while automated backups ARE encrypted with
+   * AES-256-GCM (`RUBE-ENC-V1`).
+   */
+  public readonly liveDatabaseAtRestEncrypted = false;
+
+  public readonly atRestEncryptionNotice: string;
+
   constructor(
     dbPath: string,
     rawHexKey64: string = DEV_SQLCIPHER_RAW_HEX_KEY_64,
@@ -145,6 +158,12 @@ export class SqliteReadWritePoolEngine {
     }
     this.dbPath = dbPath;
     this.rawHexKey64 = rawHexKey64.toUpperCase();
+    this.atRestEncryptionNotice =
+      `[RUBE-STOCK-POS][Security Notice] Live SQLite DB (${dbPath}) uses built-in node:sqlite (plaintext on disk; PRAGMA key is ignored). ` +
+      `Automated shift/USB backups are AES-256-GCM encrypted (RUBE-ENC-V1). Protect OS folder permissions/BitLocker accordingly.`;
+    if (dbPath !== ':memory:' && process.env.RUBE_SILENCE_DB_ENCRYPTION_NOTICE !== '1') {
+      console.warn(this.atRestEncryptionNotice);
+    }
 
     // 1. Open Dedicated Single-Writer Connection
     this.writerConn = new DatabaseSync(dbPath);
@@ -246,7 +265,15 @@ export class SqliteReadWritePoolEngine {
   }
 
   /** @internal */ public enqueueWriterTask<T>(fn: () => T): Promise<T> {
-    const nextTask = this.writerQueue.then(fn);
+    if (this.closing || this.closed) {
+      return Promise.reject(new Error('HTTP 503 SqliteReadWritePoolEngine is closing; write rejected'));
+    }
+    const nextTask = this.writerQueue.then(() => {
+      if (this.closed) {
+        throw new Error('HTTP 503 SqliteReadWritePoolEngine is closed; write rejected');
+      }
+      return fn();
+    });
     // Keep queue alive even if a task throws
     this.writerQueue = nextTask.catch(() => undefined);
     return nextTask;
@@ -284,10 +311,44 @@ export class SqliteReadWritePoolEngine {
   }
 
   public close(): void {
+    if (this.closed) return;
+    this.closing = true;
+    this.closed = true;
     for (const r of this.readerConns) {
-      r.close();
+      try {
+        r.close();
+      } catch {
+        // ignore if already closed
+      }
     }
-    this.writerConn.close();
+    try {
+      this.writerConn.close();
+    } catch {
+      // ignore if already closed
+    }
+  }
+
+  /**
+   * BUG-19: Gracefully rejects new writes, drains all in-flight serialized `writerQueue` tasks,
+   * checkpoints WAL safely, and closes reader + writer connections without throwing `database is not open`.
+   */
+  public async closeAsync(): Promise<void> {
+    if (this.closed) return;
+    this.closing = true;
+    try {
+      await this.writerQueue;
+    } catch {
+      // ignore settled task rejections
+    }
+    if (this.closed) return;
+    try {
+      if (this.dbPath !== ':memory:') {
+        this.writerConn.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      }
+    } catch {
+      // best-effort checkpoint
+    }
+    this.close();
   }
 
   private static readonly USB_BACKUP_MAGIC = Buffer.from('RUBE-ENC-V1\n', 'utf8');
@@ -516,6 +577,10 @@ export class SqliteReadWritePoolEngine {
 
   public executeFiveStepSchemaUpgrade(input: SchemaUpgradeInput): Promise<SchemaUpgradeResult> {
     return this.securityDomain.executeFiveStepSchemaUpgrade(input);
+  }
+
+  /** @internal cross-domain */ public saveClosedShiftZReportSnapshotOnDb(db: DatabaseSync, shiftId: string, actorUserId: string): ShiftZReportDto {
+    return this.reportsDomain.saveClosedShiftZReportSnapshotOnDb(db, shiftId, actorUserId);
   }
 
   public generateShiftZReport(shiftId: string): ShiftZReportDto {
@@ -837,8 +902,16 @@ export class SqliteReadWritePoolEngine {
     return this.heldBillsDomain.findHeldBillLineDeficits(committedCart, incomingLines);
   }
 
+  /** @internal cross-domain */ public isHeldBillKitchenDispatched(bill: HeldBillRecordDto): boolean {
+    return this.heldBillsDomain.isHeldBillKitchenDispatched(bill);
+  }
+
   /** @internal cross-domain */ public computeHeldBillLineTotalSatang(item: HeldBillCartLineDto, modPriceMap: ReadonlyMap<string, number>): Satang {
     return this.heldBillsDomain.computeHeldBillLineTotalSatang(item, modPriceMap);
+  }
+
+  /** @internal cross-domain */ public computeHeldBillDiscountBreakdownOnDb(db: DatabaseSync, cart: ReadonlyArray<HeldBillCartLineDto>, discountMode?: 'BAHT' | 'PERCENT' | undefined, discountInput?: string | undefined): { subtotalSatang: Satang; discountSatang: Satang } {
+    return this.heldBillsDomain.computeHeldBillDiscountBreakdownOnDb(db, cart, discountMode, discountInput);
   }
 
   /** @internal cross-domain */ public computeHeldBillTotalSatangOnDb(db: DatabaseSync, cart: ReadonlyArray<HeldBillCartLineDto>, taxMode: TaxMode, discountMode?: 'BAHT' | 'PERCENT' | undefined, discountInput?: string | undefined): Satang {
@@ -856,6 +929,7 @@ export class SqliteReadWritePoolEngine {
     claimToken?: string | undefined;
     keepClaim?: boolean | undefined;
     authorizedByManagerId?: string | undefined;
+    enforceCashierDiscountPolicy?: boolean | undefined;
     voidReason?: string | undefined;
   }): Promise<HeldBillRecordDto[]> {
     return this.heldBillsDomain.upsertHeldBill(input);

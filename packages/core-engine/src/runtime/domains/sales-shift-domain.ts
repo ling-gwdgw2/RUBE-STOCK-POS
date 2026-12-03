@@ -6,6 +6,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  assertNonNegativeSafeInt,
+  assertPositiveSafeInt,
   computeNewMovingAverageCost,
   type MicroBaht,
   type MilliUnit,
@@ -18,7 +20,9 @@ import {
   type FxCashTenderDetailDto,
   computeOrderFinancialTotals,
   foreignMinorToBaseLakMinor,
+  formatDateInTimeZoneYyyyMmDd,
   getFxRateForCurrency,
+  getStoreTimeZone,
   normalizeForeignTenderCurrency,
 } from '../../../../shared-contracts/src/currency.ts';
 import { sanitizeGuestText } from '../../../../shared-contracts/src/qr-ordering.ts';
@@ -26,6 +30,7 @@ import {
   calculateOrderLineDeductions,
   type CheckoutOrderRequest,
   type ComponentRole,
+  type HeldBillRecordDto,
   type ItemVariantDto,
   type ModifierDto,
   type PosShiftDto,
@@ -52,6 +57,15 @@ export class SalesShiftDomain {
   }
 
   public insertOpenPosShiftOnDb(db: DatabaseSync, input: OpenPosShiftInput): PosShiftDto {
+    const terminalExists = db
+      .prepare(`SELECT id FROM pos_terminals WHERE id = ? LIMIT 1`)
+      .get(input.terminalId) as { id?: string } | undefined;
+    if (!terminalExists?.id) {
+      throw new Error(
+        `HTTP 400 Unknown terminalId '${input.terminalId}': terminal must be registered in pos_terminals before opening a shift`
+      );
+    }
+
     const shiftId = `SHIFT-${randomUUID()}`;
     const openedAt = new Date().toISOString();
 
@@ -96,9 +110,7 @@ export class SalesShiftDomain {
   }
 
   public async openPosShift(input: OpenPosShiftInput): Promise<PosShiftDto> {
-    if (input.openingCashSatang < 0) {
-      throw new RangeError('openingCashSatang must be >= 0');
-    }
+    assertNonNegativeSafeInt(input.openingCashSatang, 'openingCashSatang');
 
     return this.host.executeWriteImmediate((db) => {
       const existingOpen = db
@@ -163,20 +175,47 @@ export class SalesShiftDomain {
   public async recordCashDrawerMovement(
     input: RecordCashDrawerMovementInput
   ): Promise<CashDrawerMovementRecord> {
-    if (input.amountSatang <= 0) {
-      throw new RangeError('amountSatang must be > 0');
+    if (
+      input.movementType !== 'PAID_IN' &&
+      input.movementType !== 'PAID_OUT' &&
+      input.movementType !== 'CASH_DROP'
+    ) {
+      throw new Error(
+        `HTTP 400 Invalid cash drawer movementType '${String(input.movementType)}' (allowed: PAID_IN, PAID_OUT, CASH_DROP)`
+      );
+    }
+    assertPositiveSafeInt(input.amountSatang, 'amountSatang');
+    const cleanReason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    if (!cleanReason) {
+      throw new Error('HTTP 400 กรุณาระบุเหตุผลสำหรับรายการเคลื่อนไหวเงินสดในลิ้นชัก');
     }
 
     return this.host.executeWriteImmediate((db) => {
       const shift = db
-        .prepare(`SELECT status, expected_cash_satang FROM pos_shifts WHERE id = ?`)
-        .get(input.shiftId) as { status: string; expected_cash_satang: number } | undefined;
+        .prepare(
+          `SELECT status, outlet_id, terminal_id, expected_cash_satang FROM pos_shifts WHERE id = ?`
+        )
+        .get(input.shiftId) as
+        | { status: string; outlet_id: string; terminal_id: string; expected_cash_satang: number }
+        | undefined;
 
       if (!shift) {
-        throw new Error(`Shift not found: ${input.shiftId}`);
+        throw new Error(`HTTP 404 Shift not found: ${input.shiftId}`);
+      }
+      if (input.expectedOutletId && String(shift.outlet_id) !== input.expectedOutletId) {
+        throw new Error(
+          `HTTP 403 Forbidden: Shift ${input.shiftId} belongs to outlet ${String(shift.outlet_id)}, not ${input.expectedOutletId}`
+        );
+      }
+      if (input.expectedTerminalId && String(shift.terminal_id) !== input.expectedTerminalId) {
+        throw new Error(
+          `HTTP 403 Forbidden: Shift ${input.shiftId} belongs to terminal ${String(shift.terminal_id)}, not ${input.expectedTerminalId}`
+        );
       }
       if (shift.status !== 'OPEN') {
-        throw new Error(`Cannot record drawer movement on a CLOSED shift (${input.shiftId})`);
+        throw new Error(
+          `HTTP 409 Cannot record drawer movement on a CLOSED shift (${input.shiftId})`
+        );
       }
 
       const delta =
@@ -193,7 +232,7 @@ export class SalesShiftDomain {
         input.shiftId,
         input.movementType,
         input.amountSatang,
-        input.reason,
+        cleanReason,
         input.performedByUserId
       );
 
@@ -207,7 +246,7 @@ export class SalesShiftDomain {
         shiftId: input.shiftId,
         movementType: input.movementType,
         amountSatang: input.amountSatang,
-        reason: input.reason,
+        reason: cleanReason,
         performedByUserId: input.performedByUserId,
         expectedCashAfterSatang,
       };
@@ -215,25 +254,39 @@ export class SalesShiftDomain {
   }
 
   public async closePosShiftBlindDrop(input: ClosePosShiftBlindDropInput): Promise<PosShiftDto> {
-    if (input.countedCashSatang < 0) {
-      throw new RangeError('countedCashSatang must be >= 0');
-    }
+    assertNonNegativeSafeInt(input.countedCashSatang, 'countedCashSatang');
 
     await this.host.executeWriteImmediate((db) => {
       const shift = db
         .prepare(
-          `SELECT status, opening_cash_satang, expected_cash_satang
+          `SELECT status, outlet_id, terminal_id, opening_cash_satang, expected_cash_satang
            FROM pos_shifts WHERE id = ?`
         )
         .get(input.shiftId) as
-        | { status: string; opening_cash_satang: number; expected_cash_satang: number }
+        | {
+            status: string;
+            outlet_id: string;
+            terminal_id: string;
+            opening_cash_satang: number;
+            expected_cash_satang: number;
+          }
         | undefined;
 
       if (!shift) {
-        throw new Error(`Shift not found: ${input.shiftId}`);
+        throw new Error(`HTTP 404 Shift not found: ${input.shiftId}`);
+      }
+      if (input.expectedOutletId && String(shift.outlet_id) !== input.expectedOutletId) {
+        throw new Error(
+          `HTTP 403 Forbidden: Shift ${input.shiftId} belongs to outlet ${String(shift.outlet_id)}, not ${input.expectedOutletId}`
+        );
+      }
+      if (input.expectedTerminalId && String(shift.terminal_id) !== input.expectedTerminalId) {
+        throw new Error(
+          `HTTP 403 Forbidden: Shift ${input.shiftId} belongs to terminal ${String(shift.terminal_id)}, not ${input.expectedTerminalId}`
+        );
       }
       if (shift.status !== 'OPEN') {
-        throw new Error(`Shift ${input.shiftId} is already CLOSED`);
+        throw new Error(`HTTP 409 Shift ${input.shiftId} is already CLOSED`);
       }
 
       // Re-verify expected cash directly from the ledger (Section 5.4.1 Cash Conservation Equation)
@@ -292,23 +345,62 @@ export class SalesShiftDomain {
         input.notes ?? null,
         input.shiftId
       );
+
+      // BUG-10: Persist HMAC-protected immutable Z-Report snapshot at exact close moment
+      // so future cross-shift voids NEVER corrupt this closed shift's historical Z-Report equation.
+      this.host.saveClosedShiftZReportSnapshotOnDb(db, input.shiftId, input.closedByUserId);
     });
 
     return this.getShiftById(input.shiftId)!;
   }
 
-  private parseCashRoundingAuditSatang(rawValue: string | undefined): number {
-    const raw = Number(rawValue ?? 0);
-    return Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 0;
+  private parseCashRoundingAudit(
+    rawValue: string | undefined,
+    totalDiscountSatang: number
+  ): { cashRoundingDiscountSatang: number; manualDiscountSatang: number } {
+    if (!rawValue) {
+      return { cashRoundingDiscountSatang: 0, manualDiscountSatang: totalDiscountSatang };
+    }
+    const trimmed = rawValue.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed) as {
+          cashRoundingDiscountSatang?: unknown;
+          manualDiscountSatang?: unknown;
+        };
+        const rounding =
+          typeof parsed.cashRoundingDiscountSatang === 'number' &&
+          Number.isFinite(parsed.cashRoundingDiscountSatang) &&
+          parsed.cashRoundingDiscountSatang > 0
+            ? Math.trunc(parsed.cashRoundingDiscountSatang)
+            : 0;
+        const manual =
+          typeof parsed.manualDiscountSatang === 'number' &&
+          Number.isFinite(parsed.manualDiscountSatang) &&
+          parsed.manualDiscountSatang >= 0
+            ? Math.trunc(parsed.manualDiscountSatang)
+            : Math.max(0, totalDiscountSatang - rounding);
+        return { cashRoundingDiscountSatang: rounding, manualDiscountSatang: manual };
+      } catch {
+        return { cashRoundingDiscountSatang: 0, manualDiscountSatang: totalDiscountSatang };
+      }
+    }
+    const raw = Number(trimmed);
+    const rounding = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 0;
+    return {
+      cashRoundingDiscountSatang: rounding,
+      manualDiscountSatang: Math.max(0, totalDiscountSatang - rounding),
+    };
   }
 
   public async checkoutSalesOrder(request: CheckoutOrderRequest): Promise<CheckoutOrderResult> {
     if (!request.idempotencyKey || request.idempotencyKey.trim() === '') {
-      throw new Error('idempotencyKey is required for checkoutSalesOrder');
+      throw new Error('HTTP 400 idempotencyKey is required for checkoutSalesOrder');
     }
     if (request.lines.length === 0) {
-      throw new Error('checkoutSalesOrder requires at least 1 order line');
+      throw new Error('HTTP 400 checkoutSalesOrder requires at least 1 order line');
     }
+    assertNonNegativeSafeInt(request.discountSatang, 'discountSatang');
 
     return this.host.executeWriteImmediate((db) => {
       // 1. Check Idempotency-Key first
@@ -326,6 +418,7 @@ export class SalesShiftDomain {
         .get(request.idempotencyKey) as Record<string, unknown> | undefined;
 
       if (existingOrder) {
+        const existingOrderId = String(existingOrder.id);
         const subtotalSatang = Number(existingOrder.subtotal_satang);
         const discountSatang = Number(existingOrder.discount_satang);
         const taxSatang = Number(existingOrder.tax_satang);
@@ -343,7 +436,7 @@ export class SalesShiftDomain {
              WHERE sales_order_id = ?
              ORDER BY rowid ASC`
           )
-          .all(String(existingOrder.id)) as Array<Record<string, unknown>>;
+          .all(existingOrderId) as Array<Record<string, unknown>>;
 
         const existingPayments = existingPaymentsRaw.map((p) => ({
           paymentMethod: String(p.payment_method) as CheckoutOrderRequest['paymentMethod'],
@@ -360,12 +453,112 @@ export class SalesShiftDomain {
         }));
         const firstPay = existingPayments[0];
         const replayPaymentSummary =
-          existingPayments.length > 1
-            ? existingPayments.map((p) => p.paymentMethod).join(' + ')
-            : (firstPay?.paymentMethod ?? request.paymentMethod);
+          existingPayments.length === 0 && totalSatang === 0
+            ? 'COMPLIMENTARY (0)'
+            : existingPayments.length > 1
+              ? existingPayments.map((p) => p.paymentMethod).join(' + ')
+              : (firstPay?.paymentMethod ?? request.paymentMethod);
+
+        // BUG-06: Aggregate cashTendered & changeGiven across ALL CASH legs (not just [0])
+        const cashLegs = existingPayments.filter((p) => p.paymentMethod === 'CASH');
+        const replayCashTendered =
+          existingPayments.length === 0 && totalSatang === 0
+            ? 0
+            : cashLegs.length > 0 && cashLegs.some((p) => p.cashTenderedSatang !== null)
+              ? cashLegs.reduce((s, p) => s + (p.cashTenderedSatang ?? 0), 0)
+              : null;
+        const replayChangeGiven =
+          existingPayments.length === 0 && totalSatang === 0
+            ? 0
+            : cashLegs.length > 0 && cashLegs.some((p) => p.changeGivenSatang !== null)
+              ? cashLegs.reduce((s, p) => s + (p.changeGivenSatang ?? 0), 0)
+              : null;
+
+        // BUG-06 / NEW-04: Hydrate committed order lines + modifiers + fxTender so replays return exact committed data
+        const rawReplayLines = db
+          .prepare(
+            `SELECT
+               soi.id AS salesOrderItemId,
+               soi.variant_id AS variantId,
+               i.name AS itemName,
+               i.unit_name AS unitName,
+               soi.quantity_milli AS quantityMilli,
+               soi.unit_price_satang AS unitPriceSatang,
+               soi.modifiers_total_satang AS modifiersTotalSatang,
+               soi.line_total_satang AS lineTotalSatang,
+               soi.line_cogs_micro_baht AS lineCogsMicroBaht,
+               soi.notes AS notes
+             FROM sales_order_items soi
+             JOIN item_variants v ON v.id = soi.variant_id
+             JOIN items i ON i.id = v.item_id
+             WHERE soi.sales_order_id = ?
+             ORDER BY soi.rowid ASC`
+          )
+          .all(existingOrderId) as Array<Record<string, unknown>>;
+        const replayModStmt = db.prepare(
+          `SELECT modifier_id AS modifierId, modifier_name_snapshot AS name, price_delta_satang AS priceDeltaSatang
+           FROM sales_order_item_modifiers
+           WHERE sales_order_item_id = ?
+           ORDER BY rowid ASC`
+        );
+        const replayLines: CheckoutOrderLineSummary[] = rawReplayLines.map((l) => {
+          const itemId = String(l.salesOrderItemId);
+          const mods = (replayModStmt.all(itemId) as Array<Record<string, unknown>>).map((m) => ({
+            modifierId: String(m.modifierId),
+            name: String(m.name),
+            priceDeltaSatang: Number(m.priceDeltaSatang),
+          }));
+          return {
+            salesOrderItemId: itemId,
+            variantId: String(l.variantId),
+            itemName: String(l.itemName),
+            unitName: String(l.unitName),
+            quantityMilli: Number(l.quantityMilli),
+            unitPriceSatang: Number(l.unitPriceSatang),
+            modifiersTotalSatang: Number(l.modifiersTotalSatang),
+            lineTotalSatang: Number(l.lineTotalSatang),
+            lineCogsMicroBaht: Number(l.lineCogsMicroBaht),
+            notes: l.notes === null || l.notes === undefined ? null : String(l.notes),
+            selectedModifiers: mods,
+          };
+        });
+
+        const fxAuditRow = db
+          .prepare(
+            `SELECT new_value_redacted AS fxJson
+             FROM security_audit_logs
+             WHERE event_type = 'FX_CASH_TENDER' AND target_key = ?
+             ORDER BY id DESC LIMIT 1`
+          )
+          .get(existingOrderId) as { fxJson?: string } | undefined;
+        let replayFxTender: FxCashTenderDetailDto | null = null;
+        if (fxAuditRow?.fxJson) {
+          try {
+            replayFxTender = JSON.parse(fxAuditRow.fxJson) as FxCashTenderDetailDto;
+          } catch {
+            replayFxTender = null;
+          }
+        }
+
+        const roundingAudit = this.parseCashRoundingAudit(
+          (
+            db
+              .prepare(
+                `SELECT new_value_redacted AS roundingSatangStr
+                 FROM security_audit_logs
+                 WHERE event_type = 'CASH_ROUNDING_DISCOUNT' AND target_key = ?
+                 ORDER BY id DESC LIMIT 1`
+              )
+              .get(existingOrderId) as { roundingSatangStr?: string } | undefined
+          )?.roundingSatangStr,
+          discountSatang
+        );
+        const replaySlipHashes = existingPayments
+          .map((p) => p.slipTransRefHash)
+          .filter((h): h is string => Boolean(h));
 
         return {
-          salesOrderId: String(existingOrder.id),
+          salesOrderId: existingOrderId,
           idempotencyKey: String(existingOrder.idempotency_key),
           replayedFromIdempotencyKey: true,
           receiptNumber: String(existingOrder.receipt_number),
@@ -382,18 +575,8 @@ export class SalesShiftDomain {
           taxMode,
           subtotalSatang,
           discountSatang,
-          cashRoundingDiscountSatang: this.parseCashRoundingAuditSatang(
-            (
-              db
-                .prepare(
-                  `SELECT new_value_redacted AS roundingSatangStr
-                   FROM security_audit_logs
-                   WHERE event_type = 'CASH_ROUNDING_DISCOUNT' AND target_key = ?
-                   ORDER BY id DESC LIMIT 1`
-                )
-                .get(String(existingOrder.id)) as { roundingSatangStr?: string } | undefined
-            )?.roundingSatangStr
-          ),
+          manualDiscountSatang: roundingAudit.manualDiscountSatang,
+          cashRoundingDiscountSatang: roundingAudit.cashRoundingDiscountSatang,
           netBeforeTaxSatang,
           taxSatang,
           totalSatang,
@@ -408,35 +591,57 @@ export class SalesShiftDomain {
             senderBankCode: p.senderBankCode,
             slipTransRefLast4: p.slipTransRefLast4,
           })),
-          cashTenderedSatang: firstPay?.cashTenderedSatang ?? null,
-          changeGivenSatang: firstPay?.changeGivenSatang ?? null,
+          cashTenderedSatang: replayCashTendered,
+          changeGivenSatang: replayChangeGiven,
+          fxTender: replayFxTender,
           senderBankCode:
             existingPayments.find((p) => p.senderBankCode)?.senderBankCode ?? null,
           slipTransRefLast4:
             existingPayments.find((p) => p.slipTransRefLast4)?.slipTransRefLast4 ?? null,
-          slipTransRefHash:
-            existingPayments.find((p) => p.slipTransRefHash)?.slipTransRefHash ?? null,
+          slipTransRefHash: replaySlipHashes[0] ?? null,
+          slipTransRefHashes: replaySlipHashes,
           kitchenOrderSequenceId:
             existingOrder.kitchen_seq_id === null || existingOrder.kitchen_seq_id === undefined
               ? null
               : Number(existingOrder.kitchen_seq_id),
-          lines: [],
+          settledHeldBillTableLabel:
+            existingOrder.table_or_queue_no === null || existingOrder.table_or_queue_no === undefined
+              ? null
+              : String(existingOrder.table_or_queue_no),
+          lines: replayLines,
           stockDeductions: [],
           createdAt: String(existingOrder.created_at),
         };
       }
 
-      // 2. Verify Shift is OPEN
+      // 2. Verify Shift is OPEN and belongs to the requested outlet & terminal (NEW-01)
       const shiftRow = db
-        .prepare(`SELECT status, expected_cash_satang FROM pos_shifts WHERE id = ?`)
-        .get(request.shiftId) as { status: string; expected_cash_satang: number } | undefined;
+        .prepare(
+          `SELECT status, outlet_id, terminal_id, expected_cash_satang FROM pos_shifts WHERE id = ?`
+        )
+        .get(request.shiftId) as
+        | { status: string; outlet_id: string; terminal_id: string; expected_cash_satang: number }
+        | undefined;
 
       if (!shiftRow || shiftRow.status !== 'OPEN') {
-        throw new Error(`Active OPEN shift required for checkout (shiftId=${request.shiftId})`);
+        throw new Error(
+          `HTTP 409 Active OPEN shift required for checkout (shiftId=${request.shiftId})`
+        );
+      }
+      if (String(shiftRow.outlet_id) !== request.outletId) {
+        throw new Error(
+          `HTTP 400 Shift ${request.shiftId} belongs to outlet ${String(shiftRow.outlet_id)}, not ${request.outletId}`
+        );
+      }
+      if (String(shiftRow.terminal_id) !== request.terminalId) {
+        throw new Error(
+          `HTTP 400 Shift ${request.shiftId} belongs to terminal ${String(shiftRow.terminal_id)}, not ${request.terminalId}`
+        );
       }
 
       // 2.5. Validate Held Bill settlement constraints BEFORE inventory or ledger mutations
       let settledHeldBillTableLabel: string | null = null;
+      let settledHeldBill: HeldBillRecordDto | null = null;
       const targetHeldBillId = request.heldBillId?.trim() || '';
       if (targetHeldBillId) {
         const currentHeldBills = this.host.readHeldBillsOnDb(db, request.outletId);
@@ -466,10 +671,11 @@ export class SalesShiftDomain {
             `HTTP 403 Forbidden: ห้ามลบหรือลดรายการในบิลพักขณะชำระเงิน ต้องขออนุมัติ PIN ผู้จัดการก่อน (${deficits.join(', ')})`
           );
         }
+        settledHeldBill = heldBill;
         settledHeldBillTableLabel = heldBill.referenceLabel;
       }
 
-      // 3. Load current Catalog, BOM edges, and Modifiers inside the transaction
+      // 3. Load current Catalog, BOM edges, Modifier Groups, and Modifiers inside the transaction
       const deletedIds = this.host.readDeletedVariantIdSet(db);
       const catalogRows = db
         .prepare(
@@ -480,6 +686,7 @@ export class SalesShiftDomain {
              COALESCE(il.in_stock_milli, 0) AS inStockMilli,
              i.is_composite AS isComposite, i.use_production AS useProduction,
              i.is_weighted_scale AS isWeightedScale,
+             COALESCE(i.track_stock, 1) AS trackStock,
              COALESCE(c.kitchen_station, 'NONE') AS kitchenStation,
              v.active AS active
            FROM item_variants v
@@ -491,7 +698,7 @@ export class SalesShiftDomain {
 
       const catalogMap = new Map<
         string,
-        ItemVariantDto & { kitchenStation: string; active: boolean }
+        ItemVariantDto & { kitchenStation: string; active: boolean; trackStock: boolean }
       >();
       for (const r of catalogRows) {
         catalogMap.set(String(r.id), {
@@ -508,6 +715,7 @@ export class SalesShiftDomain {
           isComposite: Number(r.isComposite) === 1,
           useProduction: Number(r.useProduction) === 1,
           isWeightedScale: Number(r.isWeightedScale) === 1,
+          trackStock: Number(r.trackStock) !== 0,
           kitchenStation: String(r.kitchenStation),
           active: Number(r.active) === 1,
         });
@@ -532,6 +740,26 @@ export class SalesShiftDomain {
         quantityMilli: Number(r.quantityMilli),
         wastageBasisPoints: Number(r.wastageBasisPoints),
       }));
+
+      const modifierGroupRows = db
+        .prepare(
+          `SELECT id, name, selection_type AS selectionType, min_selections AS minSelections, max_selections AS maxSelections
+           FROM modifier_groups`
+        )
+        .all() as Array<Record<string, unknown>>;
+      const modifierGroupMap = new Map<
+        string,
+        { id: string; name: string; selectionType: 'SINGLE' | 'MULTIPLE'; minSelections: number; maxSelections: number }
+      >();
+      for (const g of modifierGroupRows) {
+        modifierGroupMap.set(String(g.id), {
+          id: String(g.id),
+          name: String(g.name),
+          selectionType: String(g.selectionType) === 'SINGLE' ? 'SINGLE' : 'MULTIPLE',
+          minSelections: Number(g.minSelections ?? 0),
+          maxSelections: Number(g.maxSelections ?? 0),
+        });
+      }
 
       const modifierRows = (
         db
@@ -573,37 +801,114 @@ export class SalesShiftDomain {
       for (const reqLine of request.lines) {
         const variant = catalogMap.get(reqLine.variantId);
         if (!variant) {
-          throw new Error(`Variant not found in catalog: ${reqLine.variantId}`);
+          throw new Error(`HTTP 404 Variant not found in catalog: ${reqLine.variantId}`);
         }
         if (deletedIds.has(reqLine.variantId) || !variant.active) {
           throw new Error(`HTTP 409 Variant ${reqLine.variantId} is inactive or deleted`);
         }
-        const selectedMods = reqLine.selectedModifierIds.map((mId) => {
+
+        // BUG-03: Strict integer validation on line quantities & prices
+        const qtyMilli = assertPositiveSafeInt(reqLine.quantityMilli, 'lines[].quantityMilli');
+        const requestedUnitPriceSatang = assertNonNegativeSafeInt(
+          reqLine.unitPriceSatang,
+          'lines[].unitPriceSatang'
+        );
+        const rawOverrideLineTotal = (reqLine as { overrideLineTotalSatang?: unknown })
+          .overrideLineTotalSatang;
+        let validatedOverrideLineTotal: number | undefined;
+        if (rawOverrideLineTotal !== undefined) {
+          validatedOverrideLineTotal = assertNonNegativeSafeInt(
+            rawOverrideLineTotal,
+            'lines[].overrideLineTotalSatang'
+          );
+        }
+
+        // BUG-02: Enforce SQLite catalog pricing for CASHIER without Manager Override:
+        // - Undercutting catalog price (`requestedUnitPriceSatang < variant.priceSatang`) is rejected with HTTP 403.
+        // - Non-weighted manual line total override is rejected with HTTP 403.
+        // - Server always authoritatively charges `variant.priceSatang` from SQLite (never trusts client price).
+        if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
+          if (requestedUnitPriceSatang < variant.priceSatang) {
+            throw new Error(
+              `HTTP 403 Forbidden: ไม่อนุญาตให้ลดราคาสินค้า '${variant.itemName}' ต่ำกว่าราคาในระบบ (ราคาในระบบ=${variant.priceSatang}, ส่งมา=${requestedUnitPriceSatang})`
+            );
+          }
+          if (validatedOverrideLineTotal !== undefined && !variant.isWeightedScale) {
+            throw new Error(
+              `HTTP 403 Forbidden: ไม่อนุญาตให้กำหนดราคารวมเองสำหรับสินค้าที่ไม่ใช่สินค้าชั่งน้ำหนัก (${variant.itemName})`
+            );
+          }
+        }
+
+        // BUG-02: Validate modifiers (no duplicate IDs, item group membership, SINGLE & maxSelections)
+        const rawModIds = Array.isArray(reqLine.selectedModifierIds)
+          ? reqLine.selectedModifierIds
+          : [];
+        const seenModIds = new Set<string>();
+        for (const mId of rawModIds) {
+          if (seenModIds.has(mId)) {
+            throw new Error(`HTTP 400 Duplicate modifier ID '${mId}' on item '${variant.itemName}'`);
+          }
+          seenModIds.add(mId);
+        }
+
+        const selectedMods = rawModIds.map((mId) => {
           const mod = modifierMap.get(mId);
-          if (!mod) throw new Error(`Modifier not found: ${mId}`);
+          if (!mod) throw new Error(`HTTP 400 Modifier not found: ${mId}`);
           return mod;
         });
 
-        const rawOverrideLineTotal = (reqLine as { overrideLineTotalSatang?: unknown })
-          .overrideLineTotalSatang;
+        if (selectedMods.length > 0) {
+          const explicitGroupIds = this.host.resolveItemModifierGroupIdsOnDb(db, variant.itemId);
+          // Match QrGuestDomain modifier policy: enforce explicit item_modifier_groups bindings (including explicit empty [])
+          const allowedGroupSet =
+            explicitGroupIds !== undefined ? new Set<string>(explicitGroupIds) : null;
+          const countByGroup = new Map<string, number>();
+          for (const mod of selectedMods) {
+            if (allowedGroupSet !== null && !allowedGroupSet.has(mod.modifierGroupId)) {
+              throw new Error(
+                `HTTP 400 Modifier '${mod.id}' (group '${mod.modifierGroupId}') is not allowed for item '${variant.itemName}'`
+              );
+            }
+            const nextCount = (countByGroup.get(mod.modifierGroupId) ?? 0) + 1;
+            countByGroup.set(mod.modifierGroupId, nextCount);
+            const grp = modifierGroupMap.get(mod.modifierGroupId);
+            if (grp) {
+              if (grp.selectionType === 'SINGLE' && nextCount > 1) {
+                throw new Error(
+                  `HTTP 400 Modifier group '${grp.name}' allows only 1 selection`
+                );
+              }
+              if (grp.maxSelections > 0 && nextCount > grp.maxSelections) {
+                throw new Error(
+                  `HTTP 400 Modifier group '${grp.name}' allows at most ${grp.maxSelections} selections`
+                );
+              }
+            }
+          }
+        }
+
+        const effectiveUnitPriceSatang =
+          request.enforceCatalogPricing && !request.authorizedByManagerId
+            ? variant.priceSatang
+            : requestedUnitPriceSatang;
+
         const baseLinePriceSatang =
-          typeof rawOverrideLineTotal === 'number' &&
-            Number.isSafeInteger(rawOverrideLineTotal) &&
-            rawOverrideLineTotal >= 0
-            ? rawOverrideLineTotal
+          validatedOverrideLineTotal !== undefined
+            ? validatedOverrideLineTotal
             : Number(
-              roundDivBigInt(
-                BigInt(reqLine.quantityMilli) * BigInt(reqLine.unitPriceSatang),
-                SCALE_MILLI
-              )
-            );
+                roundDivBigInt(
+                  BigInt(qtyMilli) * BigInt(effectiveUnitPriceSatang),
+                  SCALE_MILLI
+                )
+              );
         const singleUnitModPriceSatang = selectedMods.reduce(
           (acc, m) => acc + m.priceDeltaSatang,
           0
         );
         const modifiersTotalSatang = Number(
           roundDivBigInt(
-            BigInt(reqLine.quantityMilli) * BigInt(singleUnitModPriceSatang),
+            BigInt(qtyMilli) * BigInt(singleUnitModPriceSatang),
             SCALE_MILLI
           )
         );
@@ -615,13 +920,18 @@ export class SalesShiftDomain {
           variant.isComposite && !variant.useProduction && !hasBomEdges
             ? { ...variant, isComposite: false }
             : variant;
-        const lineDeductions = calculateOrderLineDeductions(
+        const rawLineDeductions = calculateOrderLineDeductions(
           effectiveVariantForDeduction,
-          reqLine.quantityMilli,
+          qtyMilli,
           selectedMods,
           catalogMap,
           bomEdges
         );
+        // NEW-07 #5: Respect `items.track_stock = 0` for non-inventory service items
+        const lineDeductions = rawLineDeductions.filter((ded) => {
+          const targetVar = catalogMap.get(ded.variantId);
+          return !targetVar || targetVar.trackStock;
+        });
         const lineCogsMicroBaht = Math.max(
           0,
           lineDeductions.reduce((acc, d) => acc + d.lineCogsMicroBaht, 0)
@@ -634,20 +944,14 @@ export class SalesShiftDomain {
           let deductedQtyMilli = 0;
           let modifierCogsMicroBaht = 0;
           if (mod.modifierMode === 'FIXED_QTY_DELTA' && mod.componentVariantId) {
-            const modComp = catalogMap.get(mod.componentVariantId);
-            deductedQtyMilli = Number(
-              roundDivBigInt(
-                BigInt(reqLine.quantityMilli) * BigInt(mod.quantityDeltaMilli),
-                SCALE_MILLI
-              )
+            const matchingModDed = lineDeductions.find(
+              (d) =>
+                d.transactionType === 'SALE_MODIFIER' &&
+                d.variantId === mod.componentVariantId
             );
-            if (modComp) {
-              modifierCogsMicroBaht = Number(
-                roundDivBigInt(
-                  BigInt(deductedQtyMilli) * BigInt(modComp.averageCostMicroBaht),
-                  SCALE_MILLI
-                )
-              );
+            if (matchingModDed) {
+              deductedQtyMilli = -matchingModDed.quantityChangeMilli;
+              modifierCogsMicroBaht = matchingModDed.lineCogsMicroBaht;
             }
           }
           lineModifierRecords.push({
@@ -662,8 +966,9 @@ export class SalesShiftDomain {
           salesOrderItemId,
           variantId: variant.id,
           itemName: variant.itemName,
-          quantityMilli: reqLine.quantityMilli,
-          unitPriceSatang: reqLine.unitPriceSatang,
+          unitName: variant.unitName,
+          quantityMilli: qtyMilli,
+          unitPriceSatang: effectiveUnitPriceSatang,
           modifiersTotalSatang,
           lineTotalSatang,
           lineCogsMicroBaht,
@@ -677,13 +982,43 @@ export class SalesShiftDomain {
         });
       }
 
+      // NEW-03: Enforce Cashier Discount RBAC (normal bill <= 10%; kitchen-dispatched held bill = 0% increase without Manager PIN)
+      const requestedManualDiscountSatang = Math.min(subtotalSatang, request.discountSatang);
+      const isKitchenHeldBill =
+        settledHeldBill !== null && this.host.isHeldBillKitchenDispatched(settledHeldBill);
+      const existingHeldBillDiscountSatang = settledHeldBill
+        ? this.host.computeHeldBillDiscountBreakdownOnDb(
+            db,
+            settledHeldBill.cart,
+            settledHeldBill.discountMode,
+            settledHeldBill.discountInput
+          ).discountSatang
+        : 0;
+      const exceedsCashierCap =
+        BigInt(requestedManualDiscountSatang) * 10_000n > BigInt(subtotalSatang) * 1_000n;
+      const increasesKitchenHeldDiscount =
+        isKitchenHeldBill && requestedManualDiscountSatang > existingHeldBillDiscountSatang;
+
+      if (request.enforceCashierDiscountPolicy && !request.authorizedByManagerId) {
+        if (increasesKitchenHeldDiscount) {
+          throw new Error(
+            'HTTP 403 Forbidden: ห้ามใส่หรือเพิ่มส่วนลดบนบิลพักที่ส่งครัวแล้วโดยไม่มีรหัสอนุมัติ PIN ผู้จัดการ'
+          );
+        }
+        if (exceedsCashierCap) {
+          throw new Error(
+            'HTTP 403 Forbidden: สิทธิ์ CASHIER สามารถให้ส่วนลดได้สูงสุด 10% ต่อบิล หากเกินกว่านี้ต้องให้ MANAGER หรือ OWNER กดรหัส PIN อนุมัติ'
+          );
+        }
+      }
+
       const fiscal = this.host.getFiscalConfigOnDb(db);
       const isPureCashOrder =
         (!request.splitPayments || request.splitPayments.length === 0) &&
         request.paymentMethod === 'CASH';
       const financials = computeOrderFinancialTotals({
         subtotalSatang,
-        discountSatang: Math.max(0, request.discountSatang),
+        discountSatang: request.discountSatang,
         vatRateBps: fiscal.vatRateBps,
         taxMode: request.taxMode,
         currencyCode: fiscal.currencyCode,
@@ -691,6 +1026,7 @@ export class SalesShiftDomain {
         cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
       });
       const discountSatang = financials.effectiveDiscountSatang;
+      const manualDiscountSatang = financials.discountSatang;
       const cashRoundingDiscountSatang = financials.cashRoundingDiscountSatang;
       const taxSatang = financials.taxSatang;
       const netBeforeTaxSatang = financials.netBeforeTaxSatang;
@@ -770,6 +1106,7 @@ export class SalesShiftDomain {
       }
 
       const validatedPaymentRows: ValidatedPaymentRow[] = [];
+      const allSlipTransRefHashes: string[] = [];
       let cashTenderedSatang: Satang | null = null;
       let changeGivenSatang: Satang | null = null;
       let senderBankCode: string | null = null;
@@ -778,18 +1115,36 @@ export class SalesShiftDomain {
       let netCashAddedToDrawerSatang = 0;
       let fxTender: FxCashTenderDetailDto | null = null;
 
-      if (request.splitPayments && request.splitPayments.length > 0) {
-        const sumLegs = request.splitPayments.reduce((s, l) => s + Number(l.amountSatang), 0);
+      // BUG-05: Enforce server-side slip verification for TH PromptPay and LA STRICT_REF
+      const requiresVerifiedSlip =
+        fiscal.countryCode === 'TH' || fiscal.laoQrVerificationPolicy === 'STRICT_REF';
+
+      if (totalSatang === 0) {
+        // BUG-01: Zero-total / 100% discount complimentary checkout without violating CHECK (amount_satang > 0)
+        if (request.splitPayments && request.splitPayments.length > 0) {
+          throw new Error('HTTP 400 Split payment is not allowed when order totalSatang is 0');
+        }
+        if (request.paymentMethod === 'CASH') {
+          const tendered =
+            request.cashTenderedSatang !== undefined
+              ? assertNonNegativeSafeInt(request.cashTenderedSatang, 'cashTenderedSatang')
+              : 0;
+          cashTenderedSatang = tendered;
+          changeGivenSatang = tendered;
+          netCashAddedToDrawerSatang = 0;
+        }
+      } else if (request.splitPayments && request.splitPayments.length > 0) {
+        let sumLegs = 0;
+        for (const leg of request.splitPayments) {
+          sumLegs += assertPositiveSafeInt(leg.amountSatang, 'splitPayments[].amountSatang');
+        }
         if (sumLegs !== totalSatang) {
           throw new Error(
-            `Split payment sum (${sumLegs}) must equal order totalSatang (${totalSatang})`
+            `HTTP 400 Split payment sum (${sumLegs}) must equal order totalSatang (${totalSatang})`
           );
         }
         const seenInOrderHashes = new Set<string>();
         for (const leg of request.splitPayments) {
-          if (leg.amountSatang <= 0) {
-            throw new Error('Each split payment leg amountSatang must be > 0');
-          }
           let legTendered: Satang | null = null;
           let legChange: Satang | null = null;
           let legBank: string | null = null;
@@ -797,10 +1152,13 @@ export class SalesShiftDomain {
           let legHash: string | null = null;
 
           if (leg.paymentMethod === 'CASH') {
-            const t = leg.cashTenderedSatang ?? leg.amountSatang;
+            const t =
+              leg.cashTenderedSatang !== undefined
+                ? assertNonNegativeSafeInt(leg.cashTenderedSatang, 'splitPayments[].cashTenderedSatang')
+                : leg.amountSatang;
             if (t < leg.amountSatang) {
               throw new Error(
-                `Insufficient cash tendered on split leg: tendered=${t}, required=${leg.amountSatang}`
+                `HTTP 400 Insufficient cash tendered on split leg: tendered=${t}, required=${leg.amountSatang}`
               );
             }
             legTendered = t;
@@ -808,25 +1166,28 @@ export class SalesShiftDomain {
             cashTenderedSatang = (cashTenderedSatang ?? 0) + legTendered;
             changeGivenSatang = (changeGivenSatang ?? 0) + legChange;
             netCashAddedToDrawerSatang += leg.amountSatang;
-          } else if (leg.paymentMethod === 'PROMPTPAY_QR' && leg.slipTransRefRaw) {
-            const slip = parseAndVerifySlip(leg.slipTransRefRaw, leg.slipSenderBankCode);
-            if (seenInOrderHashes.has(slip.hash)) {
-              throw new Error('HTTP 409 Duplicate Slip TransRef within split payment legs');
+          } else if (leg.paymentMethod === 'PROMPTPAY_QR') {
+            if (leg.slipTransRefRaw && leg.slipTransRefRaw.trim()) {
+              const slip = parseAndVerifySlip(leg.slipTransRefRaw, leg.slipSenderBankCode);
+              if (seenInOrderHashes.has(slip.hash)) {
+                throw new Error('HTTP 409 Duplicate Slip TransRef within split payment legs');
+              }
+              seenInOrderHashes.add(slip.hash);
+              allSlipTransRefHashes.push(slip.hash);
+              legBank = slip.bankCode;
+              legLast4 = slip.last4;
+              legHash = slip.hash;
+              senderBankCode = legBank;
+              slipTransRefLast4 = legLast4;
+              slipTransRefHash = legHash;
+            } else if (requiresVerifiedSlip) {
+              throw new Error(
+                'HTTP 422 ต้องสแกนหรือระบุเลขอ้างอิงสลิปโอนเงินก่อนชำระผ่าน QR (slipTransRefRaw is required)'
+              );
+            } else if (fiscal.countryCode === 'LA' && leg.slipSenderBankCode) {
+              legBank = leg.slipSenderBankCode.trim().toUpperCase().slice(0, 16) || null;
+              senderBankCode = legBank;
             }
-            seenInOrderHashes.add(slip.hash);
-            legBank = slip.bankCode;
-            legLast4 = slip.last4;
-            legHash = slip.hash;
-            senderBankCode = legBank;
-            slipTransRefLast4 = legLast4;
-            slipTransRefHash = legHash;
-          } else if (
-            leg.paymentMethod === 'PROMPTPAY_QR' &&
-            fiscal.countryCode === 'LA' &&
-            leg.slipSenderBankCode
-          ) {
-            legBank = leg.slipSenderBankCode.trim().toUpperCase().slice(0, 16) || null;
-            senderBankCode = legBank;
           }
 
           validatedPaymentRows.push({
@@ -850,12 +1211,10 @@ export class SalesShiftDomain {
                 'HTTP 400 Multi-Currency FX cash tender is disabled for this store'
               );
             }
-            const foreignAmt = Number(request.foreignTenderAmountSatang ?? 0);
-            if (!Number.isSafeInteger(foreignAmt) || foreignAmt <= 0) {
-              throw new Error(
-                `HTTP 400 Invalid foreignTenderAmountSatang for ${requestedForeignCurr}: ${foreignAmt}`
-              );
-            }
+            const foreignAmt = assertPositiveSafeInt(
+              request.foreignTenderAmountSatang,
+              'foreignTenderAmountSatang'
+            );
             const exchangeRateWholeLak = getFxRateForCurrency(
               fiscal.fxRates,
               requestedForeignCurr
@@ -880,27 +1239,33 @@ export class SalesShiftDomain {
               changeGivenBaseSatang: changeGivenSatang,
             };
           } else {
-            const tendered = request.cashTenderedSatang ?? totalSatang;
+            const tendered =
+              request.cashTenderedSatang !== undefined
+                ? assertNonNegativeSafeInt(request.cashTenderedSatang, 'cashTenderedSatang')
+                : totalSatang;
             if (tendered < totalSatang) {
               throw new Error(
-                `Insufficient cash tendered: tendered=${tendered}, total=${totalSatang}`
+                `HTTP 400 Insufficient cash tendered: tendered=${tendered}, total=${totalSatang}`
               );
             }
             cashTenderedSatang = tendered;
             changeGivenSatang = tendered - totalSatang;
             netCashAddedToDrawerSatang = totalSatang;
           }
-        } else if (request.paymentMethod === 'PROMPTPAY_QR' && request.slipTransRefRaw) {
-          const slip = parseAndVerifySlip(request.slipTransRefRaw, request.slipSenderBankCode);
-          senderBankCode = slip.bankCode;
-          slipTransRefLast4 = slip.last4;
-          slipTransRefHash = slip.hash;
-        } else if (
-          request.paymentMethod === 'PROMPTPAY_QR' &&
-          fiscal.countryCode === 'LA' &&
-          request.slipSenderBankCode
-        ) {
-          senderBankCode = request.slipSenderBankCode.trim().toUpperCase().slice(0, 16) || null;
+        } else if (request.paymentMethod === 'PROMPTPAY_QR') {
+          if (request.slipTransRefRaw && request.slipTransRefRaw.trim()) {
+            const slip = parseAndVerifySlip(request.slipTransRefRaw, request.slipSenderBankCode);
+            allSlipTransRefHashes.push(slip.hash);
+            senderBankCode = slip.bankCode;
+            slipTransRefLast4 = slip.last4;
+            slipTransRefHash = slip.hash;
+          } else if (requiresVerifiedSlip) {
+            throw new Error(
+              'HTTP 422 ต้องสแกนหรือระบุเลขอ้างอิงสลิปโอนเงินก่อนชำระผ่าน QR (slipTransRefRaw is required)'
+            );
+          } else if (fiscal.countryCode === 'LA' && request.slipSenderBankCode) {
+            senderBankCode = request.slipSenderBankCode.trim().toUpperCase().slice(0, 16) || null;
+          }
         }
 
         validatedPaymentRows.push({
@@ -931,7 +1296,11 @@ export class SalesShiftDomain {
         branchPrefix = rawCode.replace(/[^A-Za-z0-9-]/g, '').toUpperCase() || 'BR';
       }
 
-      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      // NEW-05: Use store local timezone (Asia/Bangkok or Asia/Vientiane, UTC+07:00) for invoice date
+      const dateStr = formatDateInTimeZoneYyyyMmDd(
+        new Date(),
+        getStoreTimeZone(fiscal.countryCode)
+      ).replace(/-/g, '');
       const invoiceSeriesPrefix = fiscal.countryCode === 'LA' ? 'INV-LA' : 'ABB';
       const checkDupReceipt = db.prepare(
         `SELECT 1 FROM sales_orders WHERE receipt_number = ? OR abb_tax_invoice_no = ? LIMIT 1`
@@ -1075,7 +1444,25 @@ export class SalesShiftDomain {
           request.terminalId,
           salesOrderId,
           request.shiftId,
-          String(cashRoundingDiscountSatang)
+          JSON.stringify({ cashRoundingDiscountSatang, manualDiscountSatang })
+        );
+      }
+
+      if (
+        request.authorizedByManagerId &&
+        manualDiscountSatang > 0 &&
+        (increasesKitchenHeldDiscount || exceedsCashierCap)
+      ) {
+        db.prepare(
+          `INSERT INTO security_audit_logs (
+             event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+           ) VALUES ('CHECKOUT_DISCOUNT_AUTHORIZED', ?, ?, ?, ?, ?)`
+        ).run(
+          request.authorizedByManagerId,
+          request.terminalId,
+          salesOrderId,
+          String(existingHeldBillDiscountSatang),
+          String(manualDiscountSatang)
         );
       }
 
@@ -1215,16 +1602,19 @@ export class SalesShiftDomain {
         taxMode: request.taxMode,
         subtotalSatang,
         discountSatang,
+        manualDiscountSatang,
         cashRoundingDiscountSatang,
         netBeforeTaxSatang,
         taxSatang,
         totalSatang,
         totalCogsMicroBaht,
-        paymentMethod: request.paymentMethod,
+        paymentMethod: (validatedPaymentRows[0]?.paymentMethod ?? request.paymentMethod),
         paymentSummaryLabel:
-          validatedPaymentRows.length > 1
-            ? validatedPaymentRows.map((p) => p.paymentMethod).join(' + ')
-            : (validatedPaymentRows[0]?.paymentMethod ?? request.paymentMethod),
+          validatedPaymentRows.length === 0 && totalSatang === 0
+            ? 'COMPLIMENTARY (0)'
+            : validatedPaymentRows.length > 1
+              ? validatedPaymentRows.map((p) => p.paymentMethod).join(' + ')
+              : (validatedPaymentRows[0]?.paymentMethod ?? request.paymentMethod),
         payments: validatedPaymentRows.map((p) => ({
           paymentMethod: p.paymentMethod,
           amountSatang: p.amountSatang,
@@ -1239,6 +1629,7 @@ export class SalesShiftDomain {
         senderBankCode,
         slipTransRefLast4,
         slipTransRefHash,
+        slipTransRefHashes: allSlipTransRefHashes,
         kitchenOrderSequenceId,
         settledHeldBillTableLabel,
         lines: lineSummaries,
@@ -1253,7 +1644,7 @@ export class SalesShiftDomain {
       const order = db
         .prepare(
           `SELECT
-             so.id, so.outlet_id, so.shift_id, so.receipt_number, so.abb_tax_invoice_no,
+             so.id, so.outlet_id, so.terminal_id, so.shift_id, so.receipt_number, so.abb_tax_invoice_no,
              so.status, so.total_satang
            FROM sales_orders so
            WHERE so.id = ?`
@@ -1261,13 +1652,20 @@ export class SalesShiftDomain {
         .get(input.salesOrderId) as Record<string, unknown> | undefined;
 
       if (!order) {
-        throw new Error(`Sales order not found: ${input.salesOrderId}`);
+        throw new Error(`HTTP 404 Sales order not found: ${input.salesOrderId}`);
       }
       if (String(order.status) === 'VOIDED') {
-        throw new Error(`Sales order ${input.salesOrderId} is already VOIDED`);
+        throw new Error(`HTTP 409 Sales order ${input.salesOrderId} is already VOIDED`);
+      }
+      // NEW-02: Refuse voiding OPEN orders (such as KDS placeholder rows `SO-QRKDS-*`)
+      if (String(order.status) !== 'COMPLETED') {
+        throw new Error(
+          `HTTP 409 Cannot void sales order ${input.salesOrderId} with status '${String(order.status)}' (only COMPLETED orders may be voided)`
+        );
       }
 
       const outletId = String(order.outlet_id);
+      const terminalId = String(order.terminal_id);
       const shiftId = String(order.shift_id);
       const totalSatang = Number(order.total_satang);
       const paymentRows = db
@@ -1279,7 +1677,9 @@ export class SalesShiftDomain {
         )
         .all(input.salesOrderId) as Array<{ payment_method: string }>;
       const paymentMethod =
-        paymentRows.map((r) => String(r.payment_method)).join(' + ') || 'CASH';
+        paymentRows.length === 0 && totalSatang === 0
+          ? 'COMPLIMENTARY (0)'
+          : paymentRows.map((r) => String(r.payment_method)).join(' + ') || 'CASH';
 
       // Query exact historical inventory_transactions for this sales order
       const origTxRows = db
@@ -1442,31 +1842,36 @@ export class SalesShiftDomain {
             `UPDATE pos_shifts SET expected_cash_satang = expected_cash_satang - ? WHERE id = ?`
           ).run(cashToReverseSatang, shiftId);
         } else {
-          // Cross-shift void: never mutate historical CLOSED shift totals; deduct from active OPEN drawer with PAID_OUT audit movement
+          // BUG-10: Cross-shift void: never mutate historical CLOSED shift totals;
+          // deduct from active OPEN drawer on the SAME outlet + terminal, or refuse HTTP 409 if no open shift exists.
           const currentOpenShift = db
             .prepare(
               `SELECT id FROM pos_shifts
-               WHERE outlet_id = ? AND status = 'OPEN'
+               WHERE outlet_id = ? AND terminal_id = ? AND status = 'OPEN'
                ORDER BY opened_at DESC LIMIT 1`
             )
-            .get(outletId) as { id?: string } | undefined;
+            .get(outletId, terminalId) as { id?: string } | undefined;
 
-          if (currentOpenShift?.id) {
-            db.prepare(
-              `INSERT INTO cash_drawer_movements (
-                 id, shift_id, movement_type, amount_satang, reason, performed_by
-               ) VALUES (?, ?, 'PAID_OUT', ?, ?, ?)`
-            ).run(
-              `CDM-VOID-${randomUUID()}`,
-              currentOpenShift.id,
-              cashToReverseSatang,
-              `คืนเงินสดยกเลิกบิลข้ามกะ ${String(order.receipt_number)} (${input.voidReason})`,
-              input.voidedByUserId
+          if (!currentOpenShift?.id) {
+            throw new Error(
+              `HTTP 409 Cannot process cross-shift cash refund for ${String(order.receipt_number)}: no active OPEN shift found on terminal ${terminalId}. Please open a shift before voiding.`
             );
-            db.prepare(
-              `UPDATE pos_shifts SET expected_cash_satang = expected_cash_satang - ? WHERE id = ?`
-            ).run(cashToReverseSatang, currentOpenShift.id);
           }
+
+          db.prepare(
+            `INSERT INTO cash_drawer_movements (
+               id, shift_id, movement_type, amount_satang, reason, performed_by
+             ) VALUES (?, ?, 'PAID_OUT', ?, ?, ?)`
+          ).run(
+            `CDM-VOID-${randomUUID()}`,
+            currentOpenShift.id,
+            cashToReverseSatang,
+            `คืนเงินสดยกเลิกบิลข้ามกะ ${String(order.receipt_number)} (${input.voidReason})`,
+            input.voidedByUserId
+          );
+          db.prepare(
+            `UPDATE pos_shifts SET expected_cash_satang = expected_cash_satang - ? WHERE id = ?`
+          ).run(cashToReverseSatang, currentOpenShift.id);
         }
       }
 
@@ -1523,6 +1928,11 @@ export class SalesShiftDomain {
     CashDrawerMovementRecord & { createdAt: string; performedByName: string }
   > {
     return this.host.executeRead((db) => {
+      const shiftMeta = db
+        .prepare(`SELECT status, closed_at AS closedAt FROM pos_shifts WHERE id = ?`)
+        .get(shiftId) as { status?: string; closedAt?: string | null } | undefined;
+      const closedAt = shiftMeta?.closedAt ?? null;
+
       const rows = db
         .prepare(
           `SELECT m.id, m.shift_id AS shiftId, m.movement_type AS movementType,
@@ -1536,8 +1946,33 @@ export class SalesShiftDomain {
         )
         .all(shiftId) as Array<Record<string, unknown>>;
 
+      // BUG-12: Interleave completed cash sales chronologically so CASH_DROP funded by cash sales never shows negative running balance
+      const cashSales = db
+        .prepare(
+          `SELECT pt.amount_satang AS amountSatang, so.created_at AS createdAt
+           FROM payment_transactions pt
+           JOIN sales_orders so ON so.id = pt.sales_order_id
+           WHERE so.shift_id = ?
+             AND pt.payment_method = 'CASH'
+             AND (
+               so.status = 'COMPLETED'
+               OR (so.status = 'VOIDED' AND ? IS NOT NULL AND so.voided_at IS NOT NULL AND so.voided_at > ?)
+             )
+           ORDER BY so.created_at ASC, pt.rowid ASC`
+        )
+        .all(shiftId, closedAt, closedAt) as Array<{ amountSatang: number; createdAt: string }>;
+
       let runningCash = 0;
+      let cashSaleIdx = 0;
       return rows.map((r) => {
+        const movementCreatedAt = String(r.createdAt);
+        while (
+          cashSaleIdx < cashSales.length &&
+          cashSales[cashSaleIdx]!.createdAt <= movementCreatedAt
+        ) {
+          runningCash += Number(cashSales[cashSaleIdx]!.amountSatang);
+          cashSaleIdx += 1;
+        }
         const type = String(r.movementType) as CashDrawerMovementRecord['movementType'];
         const amt = Number(r.amountSatang);
         if (type === 'OPENING_FLOAT' || type === 'PAID_IN') {
@@ -1554,7 +1989,7 @@ export class SalesShiftDomain {
           performedByUserId: String(r.performedByUserId),
           performedByName: String(r.performedByName),
           expectedCashAfterSatang: runningCash,
-          createdAt: String(r.createdAt),
+          createdAt: movementCreatedAt,
         };
       });
     });
@@ -1664,9 +2099,26 @@ export class SalesShiftDomain {
 
         const primaryPay = payments[0];
         const paymentSummaryLabel =
-          payments.length > 1
-            ? payments.map((p) => p.paymentMethod).join(' + ')
-            : (primaryPay?.paymentMethod ?? 'CASH');
+          payments.length === 0 && totalSatang === 0
+            ? 'COMPLIMENTARY (0)'
+            : payments.length > 1
+              ? payments.map((p) => p.paymentMethod).join(' + ')
+              : (primaryPay?.paymentMethod ?? 'CASH');
+
+        // BUG-06: Aggregate cashTendered & changeGiven across ALL CASH legs (not just [0])
+        const cashLegs = payments.filter((p) => p.paymentMethod === 'CASH');
+        const historyCashTendered =
+          payments.length === 0 && totalSatang === 0
+            ? 0
+            : cashLegs.length > 0 && cashLegs.some((p) => p.cashTenderedSatang !== null)
+              ? cashLegs.reduce((s, p) => s + (p.cashTenderedSatang ?? 0), 0)
+              : null;
+        const historyChangeGiven =
+          payments.length === 0 && totalSatang === 0
+            ? 0
+            : cashLegs.length > 0 && cashLegs.some((p) => p.changeGivenSatang !== null)
+              ? cashLegs.reduce((s, p) => s + (p.changeGivenSatang ?? 0), 0)
+              : null;
 
         const rawLines = lineStmt.all(orderId) as Array<Record<string, unknown>>;
         const lines = rawLines.map((l) => {
@@ -1698,6 +2150,13 @@ export class SalesShiftDomain {
           }
         }
 
+        const roundingAudit = this.parseCashRoundingAudit(
+          (
+            roundingAuditStmt.get(orderId) as { roundingSatangStr?: string } | undefined
+          )?.roundingSatangStr,
+          discountSatang
+        );
+
         return {
           salesOrderId: orderId,
           receiptNumber: String(o.receiptNumber),
@@ -1711,11 +2170,8 @@ export class SalesShiftDomain {
           taxMode,
           subtotalSatang,
           discountSatang,
-          cashRoundingDiscountSatang: this.parseCashRoundingAuditSatang(
-            (
-              roundingAuditStmt.get(orderId) as { roundingSatangStr?: string } | undefined
-            )?.roundingSatangStr
-          ),
+          manualDiscountSatang: roundingAudit.manualDiscountSatang,
+          cashRoundingDiscountSatang: roundingAudit.cashRoundingDiscountSatang,
           netBeforeTaxSatang,
           taxSatang,
           totalSatang,
@@ -1723,8 +2179,8 @@ export class SalesShiftDomain {
           paymentMethod: (primaryPay?.paymentMethod ?? 'CASH') as CheckoutOrderRequest['paymentMethod'],
           paymentSummaryLabel,
           payments,
-          cashTenderedSatang: primaryPay?.cashTenderedSatang ?? null,
-          changeGivenSatang: primaryPay?.changeGivenSatang ?? null,
+          cashTenderedSatang: historyCashTendered,
+          changeGivenSatang: historyChangeGiven,
           fxTender,
           senderBankCode:
             payments.find((p) => p.senderBankCode)?.senderBankCode ?? null,

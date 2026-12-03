@@ -22,7 +22,10 @@ import {
   formatForeignMoney,
   getCashDenominationsForCountry,
 } from '../../../../shared-contracts/src/currency.ts';
-import { parseDecimalStringToScaledInt } from '../../../../shared-contracts/src/fixed-point.ts';
+import {
+  parseDecimalStringToScaledInt,
+  roundDivBigInt,
+} from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport, type ReportsBundleDto } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type { BootstrapPayload, StaffUserDto } from '../types.ts';
@@ -147,6 +150,22 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         parts.push(`${money(d.satang)}×${qty}`);
       }
     }
+    // BUG-13: Anchor FX denomination count to the shift's actual recorded FX rate if FX bills exist in this open shift
+    const openFx =
+      reports?.zReport?.status === 'OPEN' ? reports.zReport.fxCashSummaryFormatted : undefined;
+    const effectiveThbToLakRate =
+      openFx && openFx.thbCollectedSatang > 0
+        ? Number(
+            roundDivBigInt(BigInt(openFx.thbEquivalentBaseSatang), BigInt(openFx.thbCollectedSatang))
+          )
+        : fiscal.fxRates.thbToLakRate;
+    const effectiveUsdToLakRate =
+      openFx && openFx.usdCollectedSatang > 0
+        ? Number(
+            roundDivBigInt(BigInt(openFx.usdEquivalentBaseSatang), BigInt(openFx.usdCollectedSatang))
+          )
+        : fiscal.fxRates.usdToLakRate;
+
     let thbSatang = 0;
     let thbEquivSatang = 0;
     if (fxDrawerEnabled && nextThbRaw.trim()) {
@@ -154,7 +173,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         thbSatang = Math.max(0, parseDecimalStringToScaledInt(nextThbRaw.trim(), 2));
         if (thbSatang > 0) {
           hasAnyEntry = true;
-          thbEquivSatang = foreignMinorToBaseLakMinor(thbSatang, fiscal.fxRates.thbToLakRate);
+          thbEquivSatang = foreignMinorToBaseLakMinor(thbSatang, effectiveThbToLakRate);
           totalSatang += thbEquivSatang;
           parts.push(`THB ${formatForeignMoney(thbSatang, 'THB')}=${money(thbEquivSatang)}`);
         }
@@ -169,7 +188,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         usdSatang = Math.max(0, parseDecimalStringToScaledInt(nextUsdRaw.trim(), 2));
         if (usdSatang > 0) {
           hasAnyEntry = true;
-          usdEquivSatang = foreignMinorToBaseLakMinor(usdSatang, fiscal.fxRates.usdToLakRate);
+          usdEquivSatang = foreignMinorToBaseLakMinor(usdSatang, effectiveUsdToLakRate);
           totalSatang += usdEquivSatang;
           parts.push(`USD ${formatForeignMoney(usdSatang, 'USD')}=${money(usdEquivSatang)}`);
         }
@@ -315,6 +334,17 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     setBusy(true);
     try {
       const amountSatang = parseMoney(mvAmountBaht);
+      if (amountSatang <= 0) {
+        onToast(
+          pick(
+            'จำนวนเงินเคลื่อนไหวต้องมากกว่า 0',
+            'ຈຳນວນເງິນເຄື່ອນໄຫວຕ້ອງຫຼາຍກວ່າ 0',
+            'Movement amount must be greater than 0'
+          ),
+          'warn'
+        );
+        return;
+      }
       await posTransport.recordCashMovement({
         outletId,
         movementType: mvType,
@@ -323,7 +353,8 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         performedByUserId: currentUser.id,
       });
       await onRefreshState();
-      await loadReports();
+      // BUG-13: Preserve selectedShiftIdForZ when reloading reports
+      await loadReports(selectedShiftIdForZ || bootstrap.activeShift?.id);
       onToast(
         `${pick('บันทึกรายการลิ้นชักเงินสด', 'ບັນທຶກລາຍການລິ້ນຊັກເງິນສົດ', 'Drawer movement recorded')} (${mvType})`,
         'success'
@@ -335,16 +366,31 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     }
   };
 
+  // BUG-13: Reject negative cash count explicitly instead of silently clamping to 0
   const parsedCountedSatang = useMemo(() => {
-    if (!countedCashBaht.trim()) return null;
+    const trimmed = countedCashBaht.trim();
+    if (!trimmed) return null;
     try {
-      return Math.max(0, parseMoney(countedCashBaht.trim()));
+      const parsed = parseMoney(trimmed);
+      if (parsed < 0) return null;
+      return parsed;
     } catch {
       return null;
     }
   }, [countedCashBaht, parseMoney]);
 
   const requestBlindDropClose = () => {
+    if (countedCashBaht.trim().startsWith('-')) {
+      onToast(
+        pick(
+          'ยอดเงินสดที่นับได้ต้องไม่ติดลบ',
+          'ຍອດເງິນສົດທີ່ນັບໄດ້ຕ້ອງບໍ່ຕິດລົບ',
+          'Counted cash amount cannot be negative'
+        ),
+        'error'
+      );
+      return;
+    }
     if (parsedCountedSatang === null) {
       onToast(
         pick(
@@ -368,6 +414,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         : closeNotes.trim();
       const res = await posTransport.closeShiftAndBackup({
         outletId,
+        shiftId: bootstrap.activeShift?.id,
         countedCashSatang: parsedCountedSatang,
         closedByUserId: currentUser.id,
         reopenNextShift: true,
@@ -469,7 +516,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         netBeforeTaxText: z.netBeforeTaxFormatted,
         vat7PercentText: z.vat7PercentFormatted,
         netSalesTotalText: z.netSalesTotalFormatted,
-        cashSalesText: z.cashSalesFormatted,
+        cashSalesText: z.cashSalesFormatted ?? '—',
         promptPaySalesText: z.promptPaySalesFormatted,
         cardSalesText: z.cardSalesFormatted,
         voucherSalesText: z.voucherSalesFormatted,
@@ -477,7 +524,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         paidInText: z.paidInFormatted,
         paidOutText: z.paidOutFormatted,
         cashDropText: z.cashDropFormatted,
-        expectedCashText: z.expectedDrawerCashFormatted,
+        expectedCashText: z.expectedDrawerCashFormatted ?? '—',
         countedCashText: z.countedDrawerCashFormatted ?? '—',
         cashVarianceText:
           z.cashVarianceFormatted ?? pick('ยังไม่ปิดกะ', 'ຍັງບໍ່ປິດກະ', 'Open'),
@@ -624,7 +671,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
   };
 
   const handleExportValuationCsv = () => {
-    if (!reports) return;
+    if (!reports?.valuationReport) return;
     const dateTag = new Date().toISOString().slice(0, 10);
     downloadUtf8BomCsv(
       `Stock_Valuation_MAC_${outletId}_${dateTag}.csv`,
@@ -641,7 +688,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
   };
 
   const handleExportMarginCsv = () => {
-    if (!reports) return;
+    if (!reports?.marginReport) return;
     const rangeTag =
       reportStartDate || reportEndDate
         ? `${reportStartDate || 'start'}_to_${reportEndDate || 'now'}`
@@ -826,7 +873,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
               </div>
 
               <div className="text-left sm:text-right">
-                {showExpectedCash ? (
+                {showExpectedCash && bootstrap.activeShift.expectedCashSatang !== null ? (
                   <>
                     <div className="text-xs text-white/75">
                       {pick(
@@ -958,7 +1005,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
                             : '-'}
                           {money(m.amountSatang)}
                         </div>
-                        {showExpectedCash && (
+                        {showExpectedCash && m.expectedCashAfterSatang !== null && (
                           <div className="text-[11px] text-ink-muted">
                             {pick('คงเหลือคาดหวัง', 'ຄົງເຫຼືອຄາດຫວັງ', 'Expected')}{' '}
                             {money(m.expectedCashAfterSatang)}
@@ -1153,7 +1200,15 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
                   type="text"
                   inputMode="decimal"
                   value={countedCashBaht}
-                  onChange={(e) => setCountedCashBaht(e.target.value)}
+                  onChange={(e) => {
+                    // BUG-13: Manual edit supersedes denomination counter so stale breakdown isn't appended to notes
+                    if (Object.keys(denomCounts).length > 0 || countedForeignThbInput || countedForeignUsdInput) {
+                      setDenomCounts({});
+                      setCountedForeignThbInput('');
+                      setCountedForeignUsdInput('');
+                    }
+                    setCountedCashBaht(e.target.value);
+                  }}
                   placeholder={
                     isLaos
                       ? pick('เช่น 1250000', 'ເຊັ່ນ 1250000', 'e.g. 1250000')
@@ -1672,7 +1727,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       )}
 
       {/* TAB 4: STOCK VALUATION (OWNER / MANAGER ONLY) */}
-      {reportTab === 'VALUATION' && showCostReports && reports && (
+      {reportTab === 'VALUATION' && showCostReports && reports?.valuationReport && (
         <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
           <div className="p-5 border-b border-hairline bg-surface-1 flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-google-display text-[20px] font-normal text-ink">
@@ -1756,7 +1811,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       )}
 
       {/* TAB 5: MENU GROSS MARGIN & COGS (OWNER / MANAGER ONLY) */}
-      {reportTab === 'MARGIN' && showCostReports && reports && (
+      {reportTab === 'MARGIN' && showCostReports && reports?.marginReport && (
         <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
           <div className="p-5 border-b border-hairline bg-surface-1 flex flex-wrap items-center justify-between gap-4">
             <h3 className="font-google-display text-[20px] font-normal text-ink">

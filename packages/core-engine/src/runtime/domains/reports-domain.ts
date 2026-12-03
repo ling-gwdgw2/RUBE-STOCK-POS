@@ -3,8 +3,14 @@
  * Extracted from sqlite-engine.ts (Stage R3).
  */
 
+import { timingSafeEqual } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { roundDivBigInt, SCALE_BASIS_POINTS } from '../../../../shared-contracts/src/fixed-point.ts';
-import { type FxCashTenderDetailDto, type ShiftFxCashSummaryDto } from '../../../../shared-contracts/src/currency.ts';
+import {
+  localDateBoundToUtcIso,
+  type FxCashTenderDetailDto,
+  type ShiftFxCashSummaryDto,
+} from '../../../../shared-contracts/src/currency.ts';
 import type { SqliteReadWritePoolEngine } from '../sqlite-engine.ts';
 import {
   type AbbSalesTaxReportDto,
@@ -21,144 +27,237 @@ export class ReportsDomain {
     this.host = host;
   }
 
-  public generateShiftZReport(shiftId: string): ShiftZReportDto {
-    return this.host.executeRead((db) => {
-      const shiftRow = db
-        .prepare(
-          `SELECT
-             id, shift_number, outlet_id, terminal_id, status,
-             opening_cash_satang, expected_cash_satang, counted_cash_satang,
-             cash_variance_satang, opened_at, closed_at
-           FROM pos_shifts
-           WHERE id = ?`
-        )
-        .get(shiftId) as Record<string, unknown> | undefined;
-
-      if (!shiftRow) {
-        throw new Error(`Shift not found: ${shiftId}`);
+  private readClosedShiftZReportSnapshotOnDb(
+    db: DatabaseSync,
+    shiftId: string
+  ): ShiftZReportDto | null {
+    const cfgKey = `z_report_snapshot_${shiftId}`;
+    const row = db
+      .prepare(`SELECT value, is_protected, hmac_signature_hex FROM store_config WHERE key = ?`)
+      .get(cfgKey) as
+      | { value?: string; is_protected?: number; hmac_signature_hex?: string | null }
+      | undefined;
+    if (!row?.value) return null;
+    if (Number(row.is_protected ?? 0) === 1) {
+      if (!row.hmac_signature_hex) {
+        throw new Error(`Security Tamper Alert: Missing HMAC-SHA256 signature on '${cfgKey}'`);
       }
+      const expectedHex = this.host.computeProtectedConfigHmacHex(cfgKey, row.value);
+      const actualBuf = Buffer.from(row.hmac_signature_hex, 'hex');
+      const expectedBuf = Buffer.from(expectedHex, 'hex');
+      if (
+        actualBuf.length === 0 ||
+        actualBuf.length !== expectedBuf.length ||
+        !timingSafeEqual(actualBuf, expectedBuf)
+      ) {
+        throw new Error(
+          `Security Tamper Alert: Z-Report snapshot HMAC verification failed for '${cfgKey}'`
+        );
+      }
+    }
+    try {
+      return JSON.parse(row.value) as ShiftZReportDto;
+    } catch {
+      return null;
+    }
+  }
 
-      const orderSummary = db
-        .prepare(
-          `SELECT
-             COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completedCount,
-             COALESCE(SUM(CASE WHEN status = 'VOIDED' THEN 1 ELSE 0 END), 0) AS voidedCount,
-             COALESCE(SUM(CASE WHEN status = 'VOIDED' THEN total_satang ELSE 0 END), 0) AS voidedTotalSatang,
-             COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN subtotal_satang ELSE 0 END), 0) AS grossSalesSatang,
-             COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN discount_satang ELSE 0 END), 0) AS discountTotalSatang,
-             COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN tax_satang ELSE 0 END), 0) AS vatTotalSatang,
-             COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN total_satang ELSE 0 END), 0) AS netSalesTotalSatang
-           FROM sales_orders
-           WHERE shift_id = ?
-             AND id NOT LIKE 'SO-QRKDS-%'`
-        )
-        .get(shiftId) as Record<string, unknown>;
+  public saveClosedShiftZReportSnapshotOnDb(
+    db: DatabaseSync,
+    shiftId: string,
+    actorUserId: string
+  ): ShiftZReportDto {
+    const snapshot = this.computeShiftZReportOnDb(db, shiftId, true);
+    const cfgKey = `z_report_snapshot_${shiftId}`;
+    const serialized = JSON.stringify(snapshot);
+    const hmacHex = this.host.computeProtectedConfigHmacHex(cfgKey, serialized);
+    db.prepare(
+      `INSERT INTO store_config (key, value, is_protected, hmac_signature_hex, updated_by, updated_at)
+       VALUES (?, ?, 1, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         is_protected = 1,
+         hmac_signature_hex = excluded.hmac_signature_hex,
+         updated_by = excluded.updated_by,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+    ).run(cfgKey, serialized, hmacHex, actorUserId);
+    return snapshot;
+  }
 
-      const paymentSummary = db
-        .prepare(
-          `SELECT
-             COALESCE(SUM(CASE WHEN pt.payment_method = 'CASH' AND so.status = 'COMPLETED' THEN pt.amount_satang ELSE 0 END), 0) AS cashSalesSatang,
-             COALESCE(SUM(CASE WHEN pt.payment_method = 'PROMPTPAY_QR' AND so.status = 'COMPLETED' THEN pt.amount_satang ELSE 0 END), 0) AS promptPayQrSalesSatang,
-             COALESCE(SUM(CASE WHEN pt.payment_method = 'CARD' AND so.status = 'COMPLETED' THEN pt.amount_satang ELSE 0 END), 0) AS cardSalesSatang,
-             COALESCE(SUM(CASE WHEN pt.payment_method = 'VOUCHER' AND so.status = 'COMPLETED' THEN pt.amount_satang ELSE 0 END), 0) AS voucherSalesSatang
-           FROM payment_transactions pt
-           JOIN sales_orders so ON so.id = pt.sales_order_id
-           WHERE so.shift_id = ?`
-        )
-        .get(shiftId) as Record<string, unknown>;
+  public computeShiftZReportOnDb(
+    db: DatabaseSync,
+    shiftId: string,
+    skipSnapshotLookup = false
+  ): ShiftZReportDto {
+    const shiftRow = db
+      .prepare(
+        `SELECT
+           id, shift_number, outlet_id, terminal_id, status,
+           opening_cash_satang, expected_cash_satang, counted_cash_satang,
+           cash_variance_satang, opened_at, closed_at
+         FROM pos_shifts
+         WHERE id = ?`
+      )
+      .get(shiftId) as Record<string, unknown> | undefined;
 
-      const drawerSummary = db
-        .prepare(
-          `SELECT
-             COALESCE(SUM(CASE WHEN movement_type = 'PAID_IN' THEN amount_satang ELSE 0 END), 0) AS paidInSatang,
-             COALESCE(SUM(CASE WHEN movement_type = 'PAID_OUT' THEN amount_satang ELSE 0 END), 0) AS paidOutSatang,
-             COALESCE(SUM(CASE WHEN movement_type = 'CASH_DROP' THEN amount_satang ELSE 0 END), 0) AS cashDropSatang
-           FROM cash_drawer_movements
-           WHERE shift_id = ?`
-        )
-        .get(shiftId) as Record<string, unknown>;
+    if (!shiftRow) {
+      throw new Error(`Shift not found: ${shiftId}`);
+    }
 
-      const netSalesTotalSatang = Number(orderSummary.netSalesTotalSatang ?? 0);
-      const vatTotalSatang = Number(orderSummary.vatTotalSatang ?? 0);
-      const expectedCashSatang = Number(shiftRow.expected_cash_satang);
+    const isClosed = String(shiftRow.status) === 'CLOSED';
+    const closedAt = shiftRow.closed_at === null ? null : String(shiftRow.closed_at);
+    if (isClosed && !skipSnapshotLookup) {
+      const snap = this.readClosedShiftZReportSnapshotOnDb(db, shiftId);
+      if (snap) {
+        return snap;
+      }
+    }
 
-      // Phase 5: Multi-Currency FX Drawer Summary (joins sales_orders so VOIDED bills are excluded atomically)
-      const fxRows = db
-        .prepare(
-          `SELECT sal.new_value_redacted AS fxJson
-           FROM security_audit_logs sal
-           JOIN sales_orders so ON so.id = sal.target_key
-           WHERE sal.event_type = 'FX_CASH_TENDER'
-             AND sal.old_value_redacted = ?
-             AND so.status = 'COMPLETED'`
-        )
-        .all(shiftId) as Array<{ fxJson?: string }>;
+    // For CLOSED shifts without a stored snapshot (legacy rows), preserve shift-close accounting
+    // by treating orders voided AFTER closed_at (cross-shift voids) as completed at close time.
+    const orderSummary = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN status = 'COMPLETED' OR (status = 'VOIDED' AND ? IS NOT NULL AND voided_at IS NOT NULL AND voided_at > ?) THEN 1 ELSE 0 END), 0) AS completedCount,
+           COALESCE(SUM(CASE WHEN status = 'VOIDED' AND (? IS NULL OR voided_at IS NULL OR voided_at <= ?) THEN 1 ELSE 0 END), 0) AS voidedCount,
+           COALESCE(SUM(CASE WHEN status = 'VOIDED' AND (? IS NULL OR voided_at IS NULL OR voided_at <= ?) THEN total_satang ELSE 0 END), 0) AS voidedTotalSatang,
+           COALESCE(SUM(CASE WHEN status = 'COMPLETED' OR (status = 'VOIDED' AND ? IS NOT NULL AND voided_at IS NOT NULL AND voided_at > ?) THEN subtotal_satang ELSE 0 END), 0) AS grossSalesSatang,
+           COALESCE(SUM(CASE WHEN status = 'COMPLETED' OR (status = 'VOIDED' AND ? IS NOT NULL AND voided_at IS NOT NULL AND voided_at > ?) THEN discount_satang ELSE 0 END), 0) AS discountTotalSatang,
+           COALESCE(SUM(CASE WHEN status = 'COMPLETED' OR (status = 'VOIDED' AND ? IS NOT NULL AND voided_at IS NOT NULL AND voided_at > ?) THEN tax_satang ELSE 0 END), 0) AS vatTotalSatang,
+           COALESCE(SUM(CASE WHEN status = 'COMPLETED' OR (status = 'VOIDED' AND ? IS NOT NULL AND voided_at IS NOT NULL AND voided_at > ?) THEN total_satang ELSE 0 END), 0) AS netSalesTotalSatang
+         FROM sales_orders
+         WHERE shift_id = ?
+           AND id NOT LIKE 'SO-QRKDS-%'`
+      )
+      .get(
+        closedAt, closedAt,
+        closedAt, closedAt,
+        closedAt, closedAt,
+        closedAt, closedAt,
+        closedAt, closedAt,
+        closedAt, closedAt,
+        closedAt, closedAt,
+        shiftId
+      ) as Record<string, unknown>;
 
-      let fxTransactionsCount = 0;
-      let thbCollectedSatang = 0;
-      let thbEquivalentBaseSatang = 0;
-      let usdCollectedSatang = 0;
-      let usdEquivalentBaseSatang = 0;
-      for (const row of fxRows) {
-        if (!row.fxJson) continue;
-        try {
-          const parsed = JSON.parse(row.fxJson) as Partial<FxCashTenderDetailDto>;
-          if (parsed.currency === 'THB') {
-            fxTransactionsCount += 1;
-            thbCollectedSatang += Number(parsed.foreignAmountSatang ?? 0);
-            thbEquivalentBaseSatang += Number(parsed.equivalentBaseSatang ?? 0);
-          } else if (parsed.currency === 'USD') {
-            fxTransactionsCount += 1;
-            usdCollectedSatang += Number(parsed.foreignAmountSatang ?? 0);
-            usdEquivalentBaseSatang += Number(parsed.equivalentBaseSatang ?? 0);
-          }
-        } catch {
-          // ignore malformed historical row
+    const paymentSummary = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN pt.payment_method = 'CASH' AND (so.status = 'COMPLETED' OR (so.status = 'VOIDED' AND ? IS NOT NULL AND so.voided_at IS NOT NULL AND so.voided_at > ?)) THEN pt.amount_satang ELSE 0 END), 0) AS cashSalesSatang,
+           COALESCE(SUM(CASE WHEN pt.payment_method = 'PROMPTPAY_QR' AND (so.status = 'COMPLETED' OR (so.status = 'VOIDED' AND ? IS NOT NULL AND so.voided_at IS NOT NULL AND so.voided_at > ?)) THEN pt.amount_satang ELSE 0 END), 0) AS promptPayQrSalesSatang,
+           COALESCE(SUM(CASE WHEN pt.payment_method = 'CARD' AND (so.status = 'COMPLETED' OR (so.status = 'VOIDED' AND ? IS NOT NULL AND so.voided_at IS NOT NULL AND so.voided_at > ?)) THEN pt.amount_satang ELSE 0 END), 0) AS cardSalesSatang,
+           COALESCE(SUM(CASE WHEN pt.payment_method = 'VOUCHER' AND (so.status = 'COMPLETED' OR (so.status = 'VOIDED' AND ? IS NOT NULL AND so.voided_at IS NOT NULL AND so.voided_at > ?)) THEN pt.amount_satang ELSE 0 END), 0) AS voucherSalesSatang
+         FROM payment_transactions pt
+         JOIN sales_orders so ON so.id = pt.sales_order_id
+         WHERE so.shift_id = ?`
+      )
+      .get(
+        closedAt, closedAt,
+        closedAt, closedAt,
+        closedAt, closedAt,
+        closedAt, closedAt,
+        shiftId
+      ) as Record<string, unknown>;
+
+    const drawerSummary = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN movement_type = 'PAID_IN' THEN amount_satang ELSE 0 END), 0) AS paidInSatang,
+           COALESCE(SUM(CASE WHEN movement_type = 'PAID_OUT' THEN amount_satang ELSE 0 END), 0) AS paidOutSatang,
+           COALESCE(SUM(CASE WHEN movement_type = 'CASH_DROP' THEN amount_satang ELSE 0 END), 0) AS cashDropSatang
+         FROM cash_drawer_movements
+         WHERE shift_id = ?`
+      )
+      .get(shiftId) as Record<string, unknown>;
+
+    const netSalesTotalSatang = Number(orderSummary.netSalesTotalSatang ?? 0);
+    const vatTotalSatang = Number(orderSummary.vatTotalSatang ?? 0);
+    const expectedCashSatang = Number(shiftRow.expected_cash_satang);
+
+    // Phase 5: Multi-Currency FX Drawer Summary (joins sales_orders so same-shift VOIDED bills are excluded,
+    // while cross-shift voids after closed_at preserve closed shift's FX drawer balance)
+    const fxRows = db
+      .prepare(
+        `SELECT sal.new_value_redacted AS fxJson
+         FROM security_audit_logs sal
+         JOIN sales_orders so ON so.id = sal.target_key
+         WHERE sal.event_type = 'FX_CASH_TENDER'
+           AND sal.old_value_redacted = ?
+           AND (
+             so.status = 'COMPLETED'
+             OR (so.status = 'VOIDED' AND ? IS NOT NULL AND so.voided_at IS NOT NULL AND so.voided_at > ?)
+           )`
+      )
+      .all(shiftId, closedAt, closedAt) as Array<{ fxJson?: string }>;
+
+    let fxTransactionsCount = 0;
+    let thbCollectedSatang = 0;
+    let thbEquivalentBaseSatang = 0;
+    let usdCollectedSatang = 0;
+    let usdEquivalentBaseSatang = 0;
+    for (const row of fxRows) {
+      if (!row.fxJson) continue;
+      try {
+        const parsed = JSON.parse(row.fxJson) as Partial<FxCashTenderDetailDto>;
+        if (parsed.currency === 'THB') {
+          fxTransactionsCount += 1;
+          thbCollectedSatang += Number(parsed.foreignAmountSatang ?? 0);
+          thbEquivalentBaseSatang += Number(parsed.equivalentBaseSatang ?? 0);
+        } else if (parsed.currency === 'USD') {
+          fxTransactionsCount += 1;
+          usdCollectedSatang += Number(parsed.foreignAmountSatang ?? 0);
+          usdEquivalentBaseSatang += Number(parsed.equivalentBaseSatang ?? 0);
         }
+      } catch {
+        // ignore malformed historical row
       }
-      const totalForeignEquivalentBaseSatang = thbEquivalentBaseSatang + usdEquivalentBaseSatang;
-      const fxCashSummary: ShiftFxCashSummaryDto = {
-        fxTransactionsCount,
-        thbCollectedSatang,
-        thbEquivalentBaseSatang,
-        usdCollectedSatang,
-        usdEquivalentBaseSatang,
-        totalForeignEquivalentBaseSatang,
-        expectedNativeBaseCashInDrawerSatang: expectedCashSatang - totalForeignEquivalentBaseSatang,
-      };
+    }
+    const totalForeignEquivalentBaseSatang = thbEquivalentBaseSatang + usdEquivalentBaseSatang;
+    const fxCashSummary: ShiftFxCashSummaryDto = {
+      fxTransactionsCount,
+      thbCollectedSatang,
+      thbEquivalentBaseSatang,
+      usdCollectedSatang,
+      usdEquivalentBaseSatang,
+      totalForeignEquivalentBaseSatang,
+      expectedNativeBaseCashInDrawerSatang: expectedCashSatang - totalForeignEquivalentBaseSatang,
+    };
 
-      return {
-        shiftId: String(shiftRow.id),
-        shiftNumber: String(shiftRow.shift_number),
-        outletId: String(shiftRow.outlet_id),
-        terminalId: String(shiftRow.terminal_id),
-        status: String(shiftRow.status) as 'OPEN' | 'CLOSED',
-        openedAt: String(shiftRow.opened_at),
-        closedAt: shiftRow.closed_at === null ? null : String(shiftRow.closed_at),
-        openingCashSatang: Number(shiftRow.opening_cash_satang),
-        cashSalesSatang: Number(paymentSummary.cashSalesSatang ?? 0),
-        promptPayQrSalesSatang: Number(paymentSummary.promptPayQrSalesSatang ?? 0),
-        cardSalesSatang: Number(paymentSummary.cardSalesSatang ?? 0),
-        voucherSalesSatang: Number(paymentSummary.voucherSalesSatang ?? 0),
-        paidInSatang: Number(drawerSummary.paidInSatang ?? 0),
-        paidOutSatang: Number(drawerSummary.paidOutSatang ?? 0),
-        cashDropSatang: Number(drawerSummary.cashDropSatang ?? 0),
-        voidedOrdersCount: Number(orderSummary.voidedCount ?? 0),
-        voidedTotalSatang: Number(orderSummary.voidedTotalSatang ?? 0),
-        completedOrdersCount: Number(orderSummary.completedCount ?? 0),
-        grossSalesSatang: Number(orderSummary.grossSalesSatang ?? 0),
-        discountTotalSatang: Number(orderSummary.discountTotalSatang ?? 0),
-        netBeforeTaxSatang: netSalesTotalSatang - vatTotalSatang,
-        vatTotalSatang,
-        netSalesTotalSatang,
-        expectedCashSatang,
-        countedCashSatang:
-          shiftRow.counted_cash_satang === null ? null : Number(shiftRow.counted_cash_satang),
-        cashVarianceSatang:
-          shiftRow.cash_variance_satang === null ? null : Number(shiftRow.cash_variance_satang),
-        fxCashSummary,
-      };
-    });
+    return {
+      shiftId: String(shiftRow.id),
+      shiftNumber: String(shiftRow.shift_number),
+      outletId: String(shiftRow.outlet_id),
+      terminalId: String(shiftRow.terminal_id),
+      status: String(shiftRow.status) as 'OPEN' | 'CLOSED',
+      openedAt: String(shiftRow.opened_at),
+      closedAt,
+      openingCashSatang: Number(shiftRow.opening_cash_satang),
+      cashSalesSatang: Number(paymentSummary.cashSalesSatang ?? 0),
+      promptPayQrSalesSatang: Number(paymentSummary.promptPayQrSalesSatang ?? 0),
+      cardSalesSatang: Number(paymentSummary.cardSalesSatang ?? 0),
+      voucherSalesSatang: Number(paymentSummary.voucherSalesSatang ?? 0),
+      paidInSatang: Number(drawerSummary.paidInSatang ?? 0),
+      paidOutSatang: Number(drawerSummary.paidOutSatang ?? 0),
+      cashDropSatang: Number(drawerSummary.cashDropSatang ?? 0),
+      voidedOrdersCount: Number(orderSummary.voidedCount ?? 0),
+      voidedTotalSatang: Number(orderSummary.voidedTotalSatang ?? 0),
+      completedOrdersCount: Number(orderSummary.completedCount ?? 0),
+      grossSalesSatang: Number(orderSummary.grossSalesSatang ?? 0),
+      discountTotalSatang: Number(orderSummary.discountTotalSatang ?? 0),
+      netBeforeTaxSatang: netSalesTotalSatang - vatTotalSatang,
+      vatTotalSatang,
+      netSalesTotalSatang,
+      expectedCashSatang,
+      countedCashSatang:
+        shiftRow.counted_cash_satang === null ? null : Number(shiftRow.counted_cash_satang),
+      cashVarianceSatang:
+        shiftRow.cash_variance_satang === null ? null : Number(shiftRow.cash_variance_satang),
+      fxCashSummary,
+    };
+  }
+
+  public generateShiftZReport(shiftId: string): ShiftZReportDto {
+    return this.host.executeRead((db) => this.computeShiftZReportOnDb(db, shiftId, false));
   }
 
   private normalizeDateBound(dateStr?: string): string | null {
@@ -174,6 +273,13 @@ export class ReportsDomain {
     const startBound = this.normalizeDateBound(dateRange?.startDate);
     const endBound = this.normalizeDateBound(dateRange?.endDate);
     return this.host.executeRead((db) => {
+      const fiscal = this.host.getFiscalConfigOnDb(db);
+      const startUtcIso = startBound
+        ? localDateBoundToUtcIso(startBound, 'START', fiscal.countryCode)
+        : null;
+      const endUtcIso = endBound
+        ? localDateBoundToUtcIso(endBound, 'END', fiscal.countryCode)
+        : null;
       const rows = db
         .prepare(
           `SELECT
@@ -192,11 +298,11 @@ export class ReportsDomain {
            WHERE outlet_id = ?
              AND status != 'OPEN'
              AND id NOT LIKE 'SO-QRKDS-%'
-             AND (? IS NULL OR substr(created_at, 1, 10) >= ?)
-             AND (? IS NULL OR substr(created_at, 1, 10) <= ?)
+             AND (? IS NULL OR created_at >= ?)
+             AND (? IS NULL OR created_at <= ?)
            ORDER BY created_at ASC, id ASC`
         )
-        .all(outletId, startBound, startBound, endBound, endBound) as Array<Record<string, unknown>>;
+        .all(outletId, startUtcIso, startUtcIso, endUtcIso, endUtcIso) as Array<Record<string, unknown>>;
 
       let activeInvoiceCount = 0;
       let voidedInvoiceCount = 0;
@@ -327,6 +433,13 @@ export class ReportsDomain {
     const startBound = this.normalizeDateBound(dateRange?.startDate);
     const endBound = this.normalizeDateBound(dateRange?.endDate);
     return this.host.executeRead((db) => {
+      const fiscal = this.host.getFiscalConfigOnDb(db);
+      const startUtcIso = startBound
+        ? localDateBoundToUtcIso(startBound, 'START', fiscal.countryCode)
+        : null;
+      const endUtcIso = endBound
+        ? localDateBoundToUtcIso(endBound, 'END', fiscal.countryCode)
+        : null;
       const rawItems = db
         .prepare(
           `SELECT
@@ -344,11 +457,11 @@ export class ReportsDomain {
            JOIN item_variants v ON v.id = soi.variant_id
            JOIN items i ON i.id = v.item_id
            WHERE so.outlet_id = ? AND so.status = 'COMPLETED'
-             AND (? IS NULL OR substr(so.created_at, 1, 10) >= ?)
-             AND (? IS NULL OR substr(so.created_at, 1, 10) <= ?)
+             AND (? IS NULL OR so.created_at >= ?)
+             AND (? IS NULL OR so.created_at <= ?)
            ORDER BY so.id ASC, soi.rowid ASC`
         )
-        .all(outletId, startBound, startBound, endBound, endBound) as Array<
+        .all(outletId, startUtcIso, startUtcIso, endUtcIso, endUtcIso) as Array<
           Record<string, unknown>
         >;
 

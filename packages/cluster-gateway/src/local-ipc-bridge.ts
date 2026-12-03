@@ -92,6 +92,7 @@ export class LocalIpcBridge {
     referenceId: string;
     performedByUserId: string;
   }) {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.recordStockDelta({
       outletId: input.outletId ?? 'OUTLET-HQ',
@@ -112,11 +113,13 @@ export class LocalIpcBridge {
   public async receivePurchaseOrderWithLandedCosts(
     input: CreatePurchaseOrderInput
   ): Promise<PoReceiveResult> {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.receivePurchaseOrderWithLandedCosts(input);
   }
 
   public async upsertBomComponentEdge(edge: BomEdgeDto): Promise<void> {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.upsertBomComponentEdge(edge);
   }
@@ -147,6 +150,7 @@ export class LocalIpcBridge {
     buildQtyMilli: number;
     performedByUserId: string;
   }): Promise<ProductionBuildResult> {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.executeProductionBuildBatch({
       outletId: params.outletId ?? 'OUTLET-HQ',
@@ -167,6 +171,7 @@ export class LocalIpcBridge {
   }
 
   public async openPosShift(input: OpenPosShiftInput): Promise<PosShiftDto> {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.openPosShift(input);
   }
@@ -184,6 +189,7 @@ export class LocalIpcBridge {
   public async recordCashDrawerMovement(
     input: RecordCashDrawerMovementInput
   ): Promise<CashDrawerMovementRecord> {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.recordCashDrawerMovement(input);
   }
@@ -191,6 +197,7 @@ export class LocalIpcBridge {
   public async closePosShiftBlindDrop(
     input: ClosePosShiftBlindDropInput
   ): Promise<PosShiftDto> {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.closePosShiftBlindDrop(input);
   }
@@ -659,6 +666,7 @@ export class LocalIpcBridge {
   public async settleTableQrOrdersAndSessions(
     input: Parameters<SqliteReadWritePoolEngine['settleTableQrOrdersAndSessions']>[0]
   ) {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.settleTableQrOrdersAndSessions(input);
   }
@@ -666,6 +674,7 @@ export class LocalIpcBridge {
   public async submitGuestServiceCall(
     input: Parameters<SqliteReadWritePoolEngine['submitGuestServiceCall']>[0]
   ) {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.submitGuestServiceCall(input);
   }
@@ -678,6 +687,7 @@ export class LocalIpcBridge {
   public async acknowledgeGuestServiceCall(
     input: Parameters<SqliteReadWritePoolEngine['acknowledgeGuestServiceCall']>[0]
   ) {
+    this.assertNotQuarantined();
     this.totalWritesRouted++;
     return this.engine.acknowledgeGuestServiceCall(input);
   }

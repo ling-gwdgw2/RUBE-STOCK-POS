@@ -320,7 +320,7 @@ export const WarehouseCatalogTab: React.FC<WarehouseCatalogTabProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-4 text-right text-ink-muted tabular-nums-google">
-                          {unitCost(v.averageCostMicroBaht)}
+                          {v.averageCostMicroBaht !== null ? unitCost(v.averageCostMicroBaht) : '—'}
                         </td>
                         <td className="py-3 px-4 text-right font-medium text-primary-hover tabular-nums-google">
                           {v.priceSatang > 0 ? money(v.priceSatang) : '—'}

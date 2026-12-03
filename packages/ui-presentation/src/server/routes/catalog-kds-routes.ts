@@ -38,7 +38,7 @@ export async function tryHandleCatalogAndKdsRoutes(
       newStatus: 'PREPARING' | 'READY' | 'SERVED';
     }>(req);
     const kdsRes = await ctx.ipc.acknowledgeAndAdvanceKdsOrder({
-      terminalId: 'POS-TERM-01',
+      terminalId: ctx.resolveTerminalId(req),
       kitchenOrderId: String(body.kitchenOrderId),
       ackedSequenceId: Number(body.ackedSequenceId),
       newStatus: body.newStatus,

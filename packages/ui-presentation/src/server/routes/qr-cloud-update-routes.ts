@@ -348,7 +348,7 @@ export async function tryHandleQrCloudAndUpdateRoutes(
       countryCode: fiscal.countryCode,
       currencyCode: fiscal.currencyCode,
       profile: storeSettings.businessProfile,
-      ...(body.terminalLabel ? { terminalLabel: body.terminalLabel } : {}),
+      terminalLabel: body.terminalLabel?.trim() || ctx.resolveTerminalId(req),
       ...(body.apiBaseUrl ? { apiBaseUrlOverride: body.apiBaseUrl } : {}),
       ...(body.webPortalBaseUrl ? { webPortalBaseUrlOverride: body.webPortalBaseUrl } : {}),
     });

@@ -138,6 +138,8 @@ export interface ThaiAbbReceiptPrintInput {
   taxFormatted: string;
   totalFormatted: string;
   paymentMethod: 'CASH' | 'PROMPTPAY_QR' | 'CARD' | 'VOUCHER';
+  paymentSummaryLabel?: string | undefined;
+  splitPaymentLines?: ReadonlyArray<string> | undefined;
   cashTenderedFormatted?: string;
   changeGivenFormatted?: string;
   fxTenderSummaryLine?: string | undefined;
@@ -172,12 +174,16 @@ export function renderThaiReceiptAbbEscPosJob(
   const vatPct = input.vatRatePercentLabel ?? (isLaos ? '10' : '7');
   const taxMode = input.taxMode ?? 'INCLUSIVE';
 
+  const hasSplitLines = Boolean(input.splitPaymentLines && input.splitPaymentLines.length > 0);
   const paymentLabel =
-    input.paymentMethod === 'PROMPTPAY_QR'
-      ? isLaos
-        ? 'LAOQR / OnePay'
-        : 'PROMPTPAY_QR'
-      : input.paymentMethod;
+    input.paymentSummaryLabel && (hasSplitLines || input.paymentSummaryLabel === 'COMPLIMENTARY (0)')
+      ? input.paymentSummaryLabel
+      : input.paymentMethod === 'PROMPTPAY_QR'
+        ? isLaos
+          ? 'LAOQR / OnePay'
+          : 'PROMPTPAY_QR'
+        : input.paymentMethod;
+  const showCashTenderDetails = input.paymentMethod === 'CASH' || hasSplitLines;
 
   let formattedTextLines: string[];
   if (isLaos && locale === 'lo') {
@@ -209,15 +215,18 @@ export function renderThaiReceiptAbbEscPosJob(
         : []),
       `ມູນຄ່າກ່ອນອາກອນ: ${input.netBeforeTaxFormatted} | ອມພ ${vatPct}%: ${input.taxFormatted}`,
       `ຍອດສຸດທິ (TOTAL): ${input.totalFormatted}`,
-      `ຊຳລະໂດຍ: ${paymentLabel}${input.slipRefLast4 ? ` (Ref *${input.slipRefLast4})` : ''}`
+      `ຊຳລະໂດຍ: ${paymentLabel}${!hasSplitLines && input.slipRefLast4 ? ` (Ref *${input.slipRefLast4})` : ''}`
     );
-    if (input.paymentMethod === 'CASH' && input.fxTenderSummaryLine) {
+    if (showCashTenderDetails && input.fxTenderSummaryLine) {
       formattedTextLines.push(input.fxTenderSummaryLine);
       formattedTextLines.push(`ເງິນທອນ (LAK): ${input.changeGivenFormatted ?? '0 ₭'}`);
-    } else if (input.paymentMethod === 'CASH' && input.cashTenderedFormatted) {
+    } else if (showCashTenderDetails && input.cashTenderedFormatted) {
       formattedTextLines.push(
         `ຮັບເງິນສົດ: ${input.cashTenderedFormatted} | ເງິນທອນ: ${input.changeGivenFormatted ?? '0 ₭'}`
       );
+    }
+    if (hasSplitLines) {
+      formattedTextLines.push(...input.splitPaymentLines!);
     }
     formattedTextLines.push(
       taxMode === 'NONE'
@@ -254,15 +263,18 @@ export function renderThaiReceiptAbbEscPosJob(
         : []),
       `Net Before Tax: ${input.netBeforeTaxFormatted} | VAT ${vatPct}%: ${input.taxFormatted}`,
       `GRAND TOTAL: ${input.totalFormatted}`,
-      `Paid via: ${paymentLabel}${input.slipRefLast4 ? ` (Ref *${input.slipRefLast4})` : ''}`
+      `Paid via: ${paymentLabel}${!hasSplitLines && input.slipRefLast4 ? ` (Ref *${input.slipRefLast4})` : ''}`
     );
-    if (input.paymentMethod === 'CASH' && input.fxTenderSummaryLine) {
+    if (showCashTenderDetails && input.fxTenderSummaryLine) {
       formattedTextLines.push(input.fxTenderSummaryLine);
       formattedTextLines.push(`Change (${isLaos ? 'LAK' : 'THB'}): ${input.changeGivenFormatted ?? (isLaos ? '0 ₭' : '฿0.00')}`);
-    } else if (input.paymentMethod === 'CASH' && input.cashTenderedFormatted) {
+    } else if (showCashTenderDetails && input.cashTenderedFormatted) {
       formattedTextLines.push(
         `Cash Tendered: ${input.cashTenderedFormatted} | Change: ${input.changeGivenFormatted ?? (isLaos ? '0 ₭' : '฿0.00')}`
       );
+    }
+    if (hasSplitLines) {
+      formattedTextLines.push(...input.splitPaymentLines!);
     }
     formattedTextLines.push(`*** THANK YOU ***`);
   } else {
@@ -297,21 +309,26 @@ export function renderThaiReceiptAbbEscPosJob(
         : []),
       `มูลค่าก่อนภาษี: ${input.netBeforeTaxFormatted} | VAT ${vatPct}%: ${input.taxFormatted}`,
       `ยอดสุทธิ (GRAND TOTAL): ${input.totalFormatted}`,
-      `ชำระโดย: ${paymentLabel}${input.slipRefLast4 ? ` (Ref *${input.slipRefLast4})` : ''}`
+      `ชำระโดย: ${paymentLabel}${!hasSplitLines && input.slipRefLast4 ? ` (Ref *${input.slipRefLast4})` : ''}`
     );
 
-    if (input.paymentMethod === 'CASH' && input.fxTenderSummaryLine) {
+    if (showCashTenderDetails && input.fxTenderSummaryLine) {
       formattedTextLines.push(input.fxTenderSummaryLine);
       formattedTextLines.push(`เงินทอน (${isLaos ? 'กีบ LAK' : 'บาท'}): ${input.changeGivenFormatted ?? (isLaos ? '0 ₭' : '฿0.00')}`);
-    } else if (input.paymentMethod === 'CASH' && input.cashTenderedFormatted) {
+    } else if (showCashTenderDetails && input.cashTenderedFormatted) {
       formattedTextLines.push(
         `รับเงินสด: ${input.cashTenderedFormatted} | เงินทอน: ${input.changeGivenFormatted ?? (isLaos ? '0 ₭' : '฿0.00')}`
       );
     }
+    if (hasSplitLines) {
+      formattedTextLines.push(...input.splitPaymentLines!);
+    }
     formattedTextLines.push(
       taxMode === 'NONE'
         ? '*** ขอบคุณที่ใช้บริการ ***'
-        : `*** VAT INCLUDED - ขอบคุณที่ใช้บริการ ***`
+        : taxMode === 'EXCLUSIVE'
+          ? `*** VAT ${vatPct}% EXCLUDED - ขอบคุณที่ใช้บริการ ***`
+          : '*** VAT INCLUDED - ขอบคุณที่ใช้บริการ ***'
     );
   }
 

@@ -101,6 +101,8 @@ export interface RecordCashDrawerMovementInput {
   amountSatang: Satang;
   reason: string;
   performedByUserId: string;
+  expectedOutletId?: string | undefined;
+  expectedTerminalId?: string | undefined;
 }
 
 export interface CashDrawerMovementRecord {
@@ -118,12 +120,15 @@ export interface ClosePosShiftBlindDropInput {
   closedByUserId: string;
   countedCashSatang: Satang;
   notes?: string;
+  expectedOutletId?: string | undefined;
+  expectedTerminalId?: string | undefined;
 }
 
 export interface CheckoutOrderLineSummary {
   salesOrderItemId: string;
   variantId: string;
   itemName: string;
+  unitName?: string | undefined;
   quantityMilli: MilliUnit;
   unitPriceSatang: Satang;
   modifiersTotalSatang: Satang;
@@ -153,6 +158,7 @@ export interface CheckoutOrderResult {
   taxMode: TaxMode;
   subtotalSatang: Satang;
   discountSatang: Satang;
+  manualDiscountSatang?: Satang | undefined;
   cashRoundingDiscountSatang?: Satang | undefined;
   netBeforeTaxSatang: Satang;
   taxSatang: Satang;
@@ -174,6 +180,7 @@ export interface CheckoutOrderResult {
   senderBankCode: string | null;
   slipTransRefLast4: string | null;
   slipTransRefHash: string | null;
+  slipTransRefHashes?: string[] | undefined;
   kitchenOrderSequenceId: number | null;
   settledHeldBillTableLabel?: string | null | undefined;
   lines: CheckoutOrderLineSummary[];
@@ -530,6 +537,7 @@ export interface SalesOrderHistoryDto {
   taxMode: TaxMode;
   subtotalSatang: Satang;
   discountSatang: Satang;
+  manualDiscountSatang?: Satang | undefined;
   cashRoundingDiscountSatang?: Satang | undefined;
   netBeforeTaxSatang: Satang;
   taxSatang: Satang;

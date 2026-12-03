@@ -292,7 +292,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
             {
               variantId: first.id,
               qtyInput: '10.000',
-              unitCostBahtInput: formatMicroUnitCostForInput(first.defaultPurchaseCostMicroBaht, currencyCode),
+              unitCostBahtInput: formatMicroUnitCostForInput(first.defaultPurchaseCostMicroBaht ?? 0, currencyCode),
             },
           ];
         }
@@ -473,7 +473,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       setProdCategoryId(v.categoryId ?? 'CAT-RETAIL');
       setProdUnit(v.unitName);
       setProdPriceBaht(moneyInput(v.priceSatang));
-      setProdCostBaht(formatMicroUnitCostForInput(v.averageCostMicroBaht, currencyCode));
+      setProdCostBaht(formatMicroUnitCostForInput(v.averageCostMicroBaht ?? 0, currencyCode));
       setProdInitStock('0');
       setProdLowStock(formatMilliUnitsToQtyString(v.lowStockThresholdMilli));
       setProdIsComposite(v.isComposite);
@@ -828,7 +828,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         barcode: v.barcode,
         unitName: v.unitName,
         priceSatang: v.priceSatang,
-        defaultPurchaseCostMicroBaht: v.defaultPurchaseCostMicroBaht,
+        defaultPurchaseCostMicroBaht: v.defaultPurchaseCostMicroBaht ?? 0,
         initialStockMilli: 0,
         lowStockThresholdMilli: v.lowStockThresholdMilli,
         optimalStockMilli: v.optimalStockMilli,

@@ -170,7 +170,7 @@ export async function tryHandlePrinterAndAuthRoutes(
         const authed = await ctx.ipc.authenticateStaffByPin({
           pin: String(body.pin ?? ''),
           ...(explicitUserId ? { userId: explicitUserId } : {}),
-          terminalId: 'POS-TERM-01',
+          terminalId: ctx.resolveTerminalId(req),
         });
         if (explicitUserId) {
           const clearedExplicitCount = ctx.pinFailTrackers.get(explicitUserId)?.count ?? 0;

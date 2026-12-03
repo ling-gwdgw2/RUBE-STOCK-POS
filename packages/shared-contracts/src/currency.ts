@@ -128,6 +128,52 @@ export function normalizeCountryCode(raw: unknown): CountryCode {
   return String(raw ?? '').trim().toUpperCase() === 'LA' ? 'LA' : 'TH';
 }
 
+export function getDefaultOpeningCashSatangForCountry(countryCode: CountryCode): Satang {
+  // TH: ฿1,000.00 (100,000 satang) | LA: 500,000 ₭ (50,000,000 minor units)
+  return countryCode === 'LA' ? 50_000_000 : 100_000;
+}
+
+export function getStoreTimeZone(countryCode: CountryCode): string {
+  return countryCode === 'LA' ? 'Asia/Vientiane' : 'Asia/Bangkok';
+}
+
+/**
+ * Formats a Date or ISO timestamp into `YYYY-MM-DD` in the store's local timezone.
+ * Both `Asia/Bangkok` and `Asia/Vientiane` are fixed UTC+07:00 (no DST).
+ */
+export function formatDateInTimeZoneYyyyMmDd(date: Date | string, timeZone: string): string {
+  const d = typeof date === 'string' ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return '';
+  if (timeZone === 'Asia/Bangkok' || timeZone === 'Asia/Vientiane') {
+    const shifted = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+    return shifted.toISOString().slice(0, 10);
+  }
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Converts a store-local `YYYY-MM-DD` date bound into UTC ISO-8601 start/end timestamps
+ * so SQLite UTC `created_at` filters align with local midnight (00:00–06:59 ICT/LA).
+ */
+export function localDateBoundToUtcIso(
+  dateYyyyMmDd: string,
+  bound: 'START' | 'END',
+  _countryCode: CountryCode = 'TH'
+): string {
+  // Both TH (Asia/Bangkok) and LA (Asia/Vientiane) observe fixed UTC+07:00
+  const suffix = bound === 'START' ? 'T00:00:00.000+07:00' : 'T23:59:59.999+07:00';
+  return new Date(`${dateYyyyMmDd}${suffix}`).toISOString();
+}
+
 export function normalizeCurrencyCode(raw: unknown, countryCode: CountryCode): CurrencyCode {
   const up = String(raw ?? '').trim().toUpperCase();
   if (up === 'LAK') return 'LAK';

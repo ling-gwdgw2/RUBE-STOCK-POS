@@ -37,6 +37,7 @@ export interface CloudEventHookPublisherOptions {
   ipc: LocalIpcBridge;
   store: CloudOutboxStore;
   worker: CloudSyncWorker;
+  getTerminalId?: (() => string) | undefined;
   nowProvider?: (() => number) | undefined;
   dailySummaryThrottleMs?: number | undefined;
   lowStockThrottleMs?: number | undefined;
@@ -47,6 +48,7 @@ export class CloudEventHookPublisher {
   private readonly ipc: LocalIpcBridge;
   private readonly store: CloudOutboxStore;
   private readonly worker: CloudSyncWorker;
+  private readonly getTerminalId: () => string;
   private readonly nowProvider: () => number;
   private readonly dailySummaryThrottleMs: number;
   private readonly lowStockThrottleMs: number;
@@ -59,6 +61,7 @@ export class CloudEventHookPublisher {
     this.ipc = options.ipc;
     this.store = options.store;
     this.worker = options.worker;
+    this.getTerminalId = options.getTerminalId ?? (() => 'POS-TERM-01');
     this.nowProvider = options.nowProvider ?? (() => Date.now());
     this.dailySummaryThrottleMs = Math.max(0, options.dailySummaryThrottleMs ?? 5 * 60 * 1000);
     this.lowStockThrottleMs = Math.max(0, options.lowStockThrottleMs ?? 6 * 60 * 60 * 1000);
@@ -295,7 +298,7 @@ export class CloudEventHookPublisher {
     const businessDateYmd = nowIso.slice(0, 10);
     const settings = this.ipc.getStoreIdentitySettings(outletId);
     const fiscal = this.ipc.getFiscalConfig();
-    const activeShift = this.ipc.getActiveShift(outletId, 'POS-TERM-01');
+    const activeShift = this.ipc.getActiveShift(outletId, this.getTerminalId());
     const detailed = this.ipc.listCatalogVariantsDetailed(outletId);
     const lowStockCount = detailed.filter(
       (v) => v.active && !v.isComposite && v.inStockMilli <= v.lowStockThresholdMilli

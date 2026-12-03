@@ -52,7 +52,13 @@ export class QrGuestDomain {
   }
 
   private getQrOrderingConfigOnDb(db: DatabaseSync): QrOrderingConfigDto {
-    const rawJson = this.host.readRawStoreConfigOnDb(db, 'qr_ordering_config');
+    let rawJson: string | null = null;
+    try {
+      rawJson = this.host.readRawStoreConfigOnDb(db, 'qr_ordering_config');
+    } catch {
+      // Fail-closed for QR Ordering config: HMAC tamper disables Guest QR LAN server & NFC immediately
+      return normalizeQrOrderingConfig(null);
+    }
     if (!rawJson) {
       return normalizeQrOrderingConfig(null);
     }

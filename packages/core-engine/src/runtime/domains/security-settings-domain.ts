@@ -651,12 +651,17 @@ export class SecuritySettingsDomain {
       | undefined;
     if (!row) return null;
     if (Number(row.is_protected) === 1) {
+      // NEW-06: NEVER silently downgrade tampered protected store_config keys (e.g. country_code, vat_rate_bps, fx_rates_json)
+      if (!row.hmac_signature_hex) {
+        throw new Error(`Security Tamper Alert: Missing HMAC-SHA256 signature on protected store_config key '${key}'`);
+      }
       const expected = this.computeProtectedConfigHmacHex(key, row.value);
-      if (!row.hmac_signature_hex) return null;
       const a = Buffer.from(row.hmac_signature_hex, 'utf8');
       const b = Buffer.from(expected, 'utf8');
       if (a.length !== b.length || !timingSafeEqual(a, b)) {
-        return null;
+        throw new Error(
+          `Security Tamper Alert: HMAC-SHA256 signature verification failed for protected store_config key '${key}'`
+        );
       }
     }
     return row.value;

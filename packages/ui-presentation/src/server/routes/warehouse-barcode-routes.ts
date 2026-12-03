@@ -22,6 +22,10 @@ import type {
   BarcodeLabelPrinterConfigDto,
   BarcodeLabelTargetMode,
 } from '../../../../shared-contracts/src/barcode-printing.ts';
+import {
+  assertPositiveSafeInt,
+  assertSafeInt,
+} from '../../../../shared-contracts/src/fixed-point.ts';
 import type { BomEdgeDto } from '../../../../shared-contracts/src/ipc-commands.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
@@ -137,10 +141,14 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
       buildQtyMilli?: number;
       performedByUserId?: string;
     }>(req);
+    const buildQtyMilli =
+      body.buildQtyMilli === undefined
+        ? 5_000
+        : assertPositiveSafeInt(body.buildQtyMilli, 'buildQtyMilli');
     const buildRes = await ctx.ipc.executeProductionBuildBatch({
       outletId: body.outletId ?? 'OUTLET-HQ',
       compositeVariantId: body.compositeVariantId ?? 'VAR-RAW-BOBA',
-      buildQtyMilli: Number(body.buildQtyMilli ?? 5_000),
+      buildQtyMilli,
       performedByUserId:
         sessionUser?.id ??
         body.performedByUserId ??
@@ -184,10 +192,12 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
       qtyMilli?: number;
       selectedModifierIds?: string[];
     }>(req);
+    const previewQtyMilli =
+      body.qtyMilli === undefined ? 1_000 : assertPositiveSafeInt(body.qtyMilli, 'qtyMilli');
     const preview = ctx.ipc.computeLiveRecipePreview(
       body.outletId ?? 'OUTLET-HQ',
       body.compositeVariantId,
-      Number(body.qtyMilli ?? 1_000),
+      previewQtyMilli,
       body.selectedModifierIds ?? []
     );
     ctx.sendJson(res, 200, {
@@ -207,11 +217,12 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
       reason: string;
       performedByUserId?: string;
     }>(req);
+    const quantityDeltaMilli = assertSafeInt(body.quantityDeltaMilli, 'quantityDeltaMilli');
     const resDelta = await ctx.ipc.adjustInventoryStock({
       outletId: body.outletId ?? 'OUTLET-HQ',
       variantId: body.variantId,
       transactionType: 'ADJUSTMENT',
-      quantityDeltaMilli: Number(body.quantityDeltaMilli),
+      quantityDeltaMilli,
       referenceType: 'MANUAL_ADJUSTMENT',
       referenceId: body.reason?.trim() || `ADJ-${Date.now()}`,
       performedByUserId:

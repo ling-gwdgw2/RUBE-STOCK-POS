@@ -52,6 +52,8 @@ import type {
 } from '../types.ts';
 
 const POS_SESSION_TOKEN_STORAGE_KEY = 'rube_pos_v3_session_token';
+const POS_TERMINAL_ID_STORAGE_KEY = 'rube_pos_v3_terminal_id';
+const DEFAULT_API_TIMEOUT_MS = 15_000;
 
 let activeRequestLocale: LocaleCode = 'th';
 
@@ -61,6 +63,33 @@ export function getPosRequestLocale(): LocaleCode {
 
 export function setPosRequestLocale(locale: LocaleCode): void {
   activeRequestLocale = locale;
+}
+
+let activeTerminalId: string | null = (() => {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(POS_TERMINAL_ID_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+})();
+
+export function getPosTerminalId(): string | null {
+  return activeTerminalId;
+}
+
+export function setPosTerminalId(terminalId: string | null): void {
+  activeTerminalId = terminalId && terminalId.trim() ? terminalId.trim() : null;
+  if (typeof window === 'undefined') return;
+  try {
+    if (activeTerminalId) {
+      window.sessionStorage.setItem(POS_TERMINAL_ID_STORAGE_KEY, activeTerminalId);
+    } else {
+      window.sessionStorage.removeItem(POS_TERMINAL_ID_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage restrictions
+  }
 }
 
 let activeSessionToken: string | null = (() => {
@@ -117,28 +146,67 @@ export function resolveBackendAssetUrl(assetPath: string | null | undefined): st
   return `${resolveApiBase()}${assetPath}`;
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number }
+): Promise<T> {
   const url = path.startsWith('http') ? path : `${resolveApiBase()}${path}`;
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Rube-Locale': activeRequestLocale,
-      ...(activeSessionToken ? { Authorization: `Bearer ${activeSessionToken}` } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('/api/auth/pin-login')) {
-      setPosSessionToken(null);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('rube-pos-session-expired'));
-      }
+  const timeoutMs = init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
+  const controller = new AbortController();
+  const externalSignal = init?.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    throw new Error(data.error || `HTTP ${res.status} Request failed on ${path}`);
   }
-  return data;
+  const timerId = setTimeout(() => controller.abort(), timeoutMs);
+  const customHeaders = (init?.headers ?? {}) as Record<string, string>;
+  const hasOverrideTokenHeader = Boolean(
+    customHeaders['X-Rube-Override-Token'] || customHeaders['x-rube-override-token']
+  );
+
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Rube-Locale': activeRequestLocale,
+        ...(activeTerminalId ? { 'X-Rube-Terminal-Id': activeTerminalId } : {}),
+        ...(activeSessionToken ? { Authorization: `Bearer ${activeSessionToken}` } : {}),
+        ...customHeaders,
+      },
+    });
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) {
+      // BUG-07: Never wipe cashier session on Manager Override failures (server also returns HTTP 403)
+      const isOverrideError =
+        hasOverrideTokenHeader &&
+        typeof data.error === 'string' &&
+        /override|อนุมัติผู้จัดการ/i.test(data.error);
+      if (res.status === 401 && !path.startsWith('/api/auth/pin-login') && !isOverrideError) {
+        setPosSessionToken(null);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('rube-pos-session-expired'));
+        }
+      }
+      throw new Error(data.error || `HTTP ${res.status} Request failed on ${path}`);
+    }
+    return data;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(`HTTP 408 Request timed out after ${timeoutMs}ms on ${path}`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 
 export interface SlipConfirmationModalDto {
@@ -174,8 +242,8 @@ export interface ReportsBundleDto {
     vat7PercentFormatted: string;
     netSalesTotalSatang: number;
     netSalesTotalFormatted: string;
-    cashSalesSatang: number;
-    cashSalesFormatted: string;
+    cashSalesSatang: number | null;
+    cashSalesFormatted: string | null;
     promptPayQrSalesSatang: number;
     promptPaySalesFormatted: string;
     cardSalesSatang: number;
@@ -190,8 +258,9 @@ export interface ReportsBundleDto {
     cashDropFormatted: string;
     voidedTotalSatang: number;
     voidedTotalFormatted: string;
-    expectedCashSatang: number;
-    expectedDrawerCashFormatted: string;
+    expectedCashSatang: number | null;
+    expectedDrawerCashFormatted: string | null;
+    expectedCashRedacted?: boolean | undefined;
     countedCashSatang: number | null;
     countedDrawerCashFormatted: string | null;
     cashVarianceSatang: number | null;
@@ -242,7 +311,7 @@ export interface ReportsBundleDto {
       macFormatted: string;
       valuationFormatted: string;
     }>;
-  };
+  } | null;
   marginReport: {
     outletId: string;
     totalRevenueFormatted: string;
@@ -259,7 +328,7 @@ export interface ReportsBundleDto {
       grossProfitFormatted: string;
       grossMarginPercentFormatted: string;
     }>;
-  };
+  } | null;
   shiftsHistory: BootstrapPayload['shiftsHistory'];
   usbBackups: UsbBackupFileDto[];
 }
@@ -764,6 +833,7 @@ export const posTransport = {
 
   voidOrder(input: {
     salesOrderId: string;
+    outletId?: string | undefined;
     voidedByUserId: string;
     voidReason: string;
     overrideToken?: string | undefined;
@@ -784,6 +854,7 @@ export const posTransport = {
         : {}),
       body: JSON.stringify({
         salesOrderId: input.salesOrderId,
+        ...(input.outletId ? { outletId: input.outletId } : {}),
         voidedByUserId: input.voidedByUserId,
         voidReason: input.voidReason,
       }),
@@ -1223,6 +1294,7 @@ export const posTransport = {
 
   openShift(input: {
     outletId?: string;
+    terminalId?: string;
     openedByUserId: string;
     openingCashSatang: number;
     notes?: string;
@@ -1235,6 +1307,7 @@ export const posTransport = {
 
   recordCashMovement(input: {
     outletId?: string;
+    terminalId?: string;
     shiftId?: string;
     movementType: 'PAID_IN' | 'PAID_OUT' | 'CASH_DROP';
     amountSatang: number;
@@ -1252,6 +1325,8 @@ export const posTransport = {
 
   closeShiftAndBackup(input: {
     outletId?: string;
+    terminalId?: string;
+    shiftId?: string | undefined;
     countedCashSatang: number;
     closedByUserId: string;
     reopenNextShift?: boolean;

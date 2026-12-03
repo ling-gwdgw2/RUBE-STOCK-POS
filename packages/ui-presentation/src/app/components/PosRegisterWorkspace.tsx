@@ -448,6 +448,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     'PROMPTPAY_QR'
   );
   const [splitCashBahtInput, setSplitCashBahtInput] = useState<string>('100');
+  const [splitCashTenderedBahtInput, setSplitCashTenderedBahtInput] = useState<string>('');
+  const slipVerifySeqRef = useRef<number>(0);
   const [cashTenderCurrency, setCashTenderCurrency] = useState<CashTenderCurrencyCode>(() =>
     isLaos ? 'LAK' : 'THB'
   );
@@ -1565,8 +1567,21 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
   const splitRemainingSatang = Math.max(0, cartSummary.totalSatang - splitCashSatang);
 
+  const splitCashTenderedSatang = useMemo(() => {
+    const trimmed = splitCashTenderedBahtInput.trim();
+    if (!trimmed) return splitCashSatang;
+    try {
+      return parseMoney(trimmed);
+    } catch {
+      return 0;
+    }
+  }, [parseMoney, splitCashSatang, splitCashTenderedBahtInput]);
+
+  const splitCashChangeSatang = Math.max(0, splitCashTenderedSatang - splitCashSatang);
+
   const clearPromptPayQrState = useCallback(() => {
     qrReqSeqRef.current += 1;
+    slipVerifySeqRef.current += 1;
     lastQrSigRef.current = '';
     setQrDataUrl(null);
     setQrPayloadText('');
@@ -1819,6 +1834,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       if (resolvedTab === 'SPLIT' || cartSummary.totalSatang > 200) {
         setSplitCashBahtInput(moneyInput(initialSplitCash));
       }
+      setSplitCashTenderedBahtInput('');
       setCashNumpadPristine(true);
       setSlipMiniQrInput('');
       setSlipVerificationModal(null);
@@ -1935,6 +1951,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         );
         return;
       }
+      const verifySeq = ++slipVerifySeqRef.current;
       setProcessingCheckout(true);
       try {
         const modal = await posTransport.verifyBotSlipStep1({
@@ -1953,6 +1970,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
               : {}),
           })),
         });
+        // BUG-05: Ignore stale async verification response if user changed amount/tab or triggered a newer check
+        if (verifySeq !== slipVerifySeqRef.current) return;
         setSlipVerificationModal(modal);
         if (!modal.valid) {
           onToast(
@@ -1962,9 +1981,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           );
         }
       } catch (err) {
+        if (verifySeq !== slipVerifySeqRef.current) return;
         onToast(err instanceof Error ? err.message : String(err), 'error');
       } finally {
-        setProcessingCheckout(false);
+        if (verifySeq === slipVerifySeqRef.current) {
+          setProcessingCheckout(false);
+        }
       }
     },
     [cart, cartSummary.discountSatang, isLaos, laoSenderBankCode, onToast, pick, slipMiniQrInput, taxMode]
@@ -2068,7 +2090,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         onToast(unavailableWarn, 'warn');
         return;
       }
-      if ((method === 'PROMPTPAY_QR' || method === 'SPLIT') && cartSummary.totalSatang <= 0) {
+      if (
+        (method === 'PROMPTPAY_QR' || method === 'CARD' || method === 'SPLIT') &&
+        cartSummary.totalSatang <= 0
+      ) {
         onToast(
           pick(
             `ยอดสุทธิเป็น ${money(0)} กรุณารับชำระผ่านช่องทางเงินสด`,
@@ -2139,13 +2164,24 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           );
           return;
         }
+        if (splitCashTenderedSatang < splitCashSatang) {
+          onToast(
+            pick(
+              'จำนวนเงินสดที่ลูกค้ายื่นให้ในส่วนที่ 1 น้อยกว่ายอดเงินสดที่ต้องรับ',
+              'ຈຳນວນເງິນສົດທີ່ລູກຄ້າຍື່ນໃຫ້ໃນສ່ວນທີ 1 ໜ້ອຍກວ່າຍອດເງິນສົດທີ່ຕ້ອງຮັບ',
+              'Cash tendered for Part 1 is less than the cash split amount'
+            ),
+            'warn'
+          );
+          return;
+        }
         const splitSlipRaw =
           verifiedSlipRaw !== undefined ? verifiedSlipRaw.trim() : '';
         splitPaymentsPayload = [
           {
             paymentMethod: 'CASH',
             amountSatang: splitCashSatang,
-            cashTenderedSatang: splitCashSatang,
+            cashTenderedSatang: splitCashTenderedSatang,
           },
           {
             paymentMethod: splitSecondMethod,
@@ -2391,6 +2427,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   }) => {
     const res = await posTransport.voidOrder({
       salesOrderId: params.salesOrderId,
+      outletId,
       voidedByUserId: params.voidedByUserId,
       voidReason: params.voidReason,
       ...(params.overrideToken ? { overrideToken: params.overrideToken } : {}),
@@ -3056,12 +3093,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           setSlipMiniQrInput={setSlipMiniQrInput}
           setSlipVerificationModal={setSlipVerificationModal}
           setSplitCashBahtInput={setSplitCashBahtInput}
+          setSplitCashTenderedBahtInput={setSplitCashTenderedBahtInput}
           setSplitSecondMethod={setSplitSecondMethod}
           simulationModeEnabled={simulationModeEnabled}
           slipMiniQrInput={slipMiniQrInput}
           slipVerificationModal={slipVerificationModal}
           splitCashBahtInput={splitCashBahtInput}
+          splitCashTenderedBahtInput={splitCashTenderedBahtInput}
           splitCashSatang={splitCashSatang}
+          splitCashTenderedSatang={splitCashTenderedSatang}
+          splitCashChangeSatang={splitCashChangeSatang}
           splitRemainingSatang={splitRemainingSatang}
           splitSecondMethod={splitSecondMethod}
           taxMode={taxMode}

@@ -1359,7 +1359,8 @@ describe('Interactive POS & Warehouse Desktop/Web Application Server (E2E)', () 
       assert.equal(emptyFutureAbb.abbReport.activeInvoiceCount, 0);
       assert.equal(emptyFutureAbb.abbReport.invoices.length, 0);
 
-      const todayIso = new Date().toISOString().slice(0, 10);
+      // Use Asia/Bangkok local date (UTC+07:00) to match store local report filtering at all hours
+      const todayIso = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
       const todayAbb = (await (
         await fetch(
           `${url}/api/reports?outletId=OUTLET-HQ&startDate=${todayIso}&endDate=${todayIso}`,

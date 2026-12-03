@@ -133,6 +133,20 @@ export interface CheckoutOrderRequest {
    * Active claim token required when settling a held bill that is currently claimed by a terminal.
    */
   heldBillClaimToken?: string | undefined;
+  /**
+   * When true (e.g. CASHIER without Manager Override), strictly enforces SQLite catalog unit prices
+   * and restricts `overrideLineTotalSatang` to weighted-scale items only.
+   */
+  enforceCatalogPricing?: boolean | undefined;
+  /**
+   * When true (e.g. CASHIER without Manager Override), caps normal bill discount at 10%
+   * and forbids adding/increasing discounts on kitchen-dispatched held bills without Manager PIN.
+   */
+  enforceCashierDiscountPolicy?: boolean | undefined;
+  /**
+   * Optional Manager/Owner user ID who approved an override (high discount / price override).
+   */
+  authorizedByManagerId?: string | undefined;
   lines: ReadonlyArray<{
     variantId: string;
     quantityMilli: MilliUnit;
@@ -262,6 +276,7 @@ export function calculateOrderLineDeductions(
   }
 
   const deductions: StockDeductionEntry[] = [];
+  const deductedQtyByVariant = new Map<string, bigint>();
   const qSold = BigInt(soldQtyMilli);
 
   const roleScaleMap = new Map<ComponentRole, bigint>();
@@ -272,7 +287,9 @@ export function calculateOrderLineDeductions(
     }
   }
 
-  if (!soldVariant.isComposite || soldVariant.useProduction) {
+  const rootHasBomEdges = bomEdges.some((e) => e.compositeVariantId === soldVariant.id);
+
+  if (!soldVariant.isComposite || soldVariant.useProduction || !rootHasBomEdges) {
     const cogs = roundDivBigInt(qSold * BigInt(soldVariant.averageCostMicroBaht), SCALE_MILLI);
     deductions.push({
       variantId: soldVariant.id,
@@ -281,6 +298,10 @@ export function calculateOrderLineDeductions(
       unitCostMicroBaht: soldVariant.averageCostMicroBaht,
       lineCogsMicroBaht: toSafeFixedPointNumber(cogs, 'calculateOrderLineDeductions direct cogs'),
     });
+    deductedQtyByVariant.set(
+      soldVariant.id,
+      (deductedQtyByVariant.get(soldVariant.id) ?? 0n) + qSold
+    );
   } else {
     // Accumulate total leaf quantities first to avoid diamond DAG multi-path rounding drift
     const leafQtyByVariantId = new Map<string, bigint>();
@@ -317,13 +338,19 @@ export function calculateOrderLineDeductions(
           SCALE_MILLI * SCALE_BASIS_POINTS
         );
 
-        if (childVariant.isComposite && !childVariant.useProduction) {
+        const childHasEdges =
+          childVariant.isComposite &&
+          !childVariant.useProduction &&
+          bomEdges.some((e) => e.compositeVariantId === childVariant.id);
+
+        if (childHasEdges) {
           const nextScaledRoles = new Set(scaledRolesInAncestors);
           if (edge.componentRole !== 'STANDARD' && roleScaleMap.has(edge.componentRole)) {
             nextScaledRoles.add(edge.componentRole);
           }
           expandBom(childVariant.id, cumulativeQtyMilli, nextScaledRoles);
         } else if (cumulativeQtyMilli > 0n) {
+          // BUG-15: Empty nested composite sub-recipe without BOM edges falls back to deducting itself as leaf
           const prev = leafQtyByVariantId.get(childVariant.id) ?? 0n;
           leafQtyByVariantId.set(childVariant.id, prev + cumulativeQtyMilli);
         }
@@ -348,6 +375,10 @@ export function calculateOrderLineDeductions(
         unitCostMicroBaht: leafVariant.averageCostMicroBaht,
         lineCogsMicroBaht: toSafeFixedPointNumber(cogs, 'calculateOrderLineDeductions bom cogs'),
       });
+      deductedQtyByVariant.set(
+        variantId,
+        (deductedQtyByVariant.get(variantId) ?? 0n) + totalQtyMilli
+      );
     }
   }
 
@@ -361,19 +392,43 @@ export function calculateOrderLineDeductions(
       if (!modVariant) {
         throw new Error(`Missing component variant ${mod.componentVariantId}`);
       }
-      const deltaMilli = roundDivBigInt(qSold * BigInt(mod.quantityDeltaMilli), SCALE_MILLI);
-      if (deltaMilli === 0n) continue;
+      const rawDeltaMilli = roundDivBigInt(qSold * BigInt(mod.quantityDeltaMilli), SCALE_MILLI);
+      if (rawDeltaMilli === 0n) continue;
+
+      let effectiveDeltaMilli = rawDeltaMilli;
+      if (rawDeltaMilli < 0n) {
+        // BUG-14: Negative FIXED_QTY_DELTA cannot conjure stock out of thin air — clamp to deducted BOM/line qty
+        const alreadyDeducted = deductedQtyByVariant.get(modVariant.id) ?? 0n;
+        const requestedRemoval = -rawDeltaMilli;
+        const clampedRemoval =
+          requestedRemoval > alreadyDeducted ? alreadyDeducted : requestedRemoval;
+        if (clampedRemoval === 0n) continue;
+        deductedQtyByVariant.set(modVariant.id, alreadyDeducted - clampedRemoval);
+        effectiveDeltaMilli = -clampedRemoval;
+      } else {
+        deductedQtyByVariant.set(
+          modVariant.id,
+          (deductedQtyByVariant.get(modVariant.id) ?? 0n) + rawDeltaMilli
+        );
+      }
+
       // Preserve sign on COGS: positive deltaMilli adds COGS; negative deltaMilli (ingredient removal) reduces COGS
       const signedCogs = roundDivBigInt(
-        deltaMilli * BigInt(modVariant.averageCostMicroBaht),
+        effectiveDeltaMilli * BigInt(modVariant.averageCostMicroBaht),
         SCALE_MILLI
       );
       deductions.push({
         variantId: modVariant.id,
         transactionType: 'SALE_MODIFIER',
-        quantityChangeMilli: -Number(deltaMilli),
+        quantityChangeMilli: -toSafeFixedPointNumber(
+          effectiveDeltaMilli,
+          'calculateOrderLineDeductions modifier qty'
+        ),
         unitCostMicroBaht: modVariant.averageCostMicroBaht,
-        lineCogsMicroBaht: Number(signedCogs),
+        lineCogsMicroBaht: toSafeFixedPointNumber(
+          signedCogs,
+          'calculateOrderLineDeductions modifier cogs'
+        ),
       });
     }
   }

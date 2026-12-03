@@ -114,7 +114,7 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
                         variantId: purchasableVariants[0]?.id ?? '',
                         qtyInput: '10.000',
                         unitCostBahtInput: purchasableVariants[0]
-                          ? formatMicroUnitCostForInput(purchasableVariants[0].defaultPurchaseCostMicroBaht, currencyCode)
+                          ? formatMicroUnitCostForInput(purchasableVariants[0].defaultPurchaseCostMicroBaht ?? 0, currencyCode)
                           : isLaos
                             ? '10000'
                             : '10.0000',

@@ -81,6 +81,7 @@ export interface ServerRouteContext {
   sendJson(res: http.ServerResponse, statusCode: number, payload: unknown): void;
   setCorsHeaders(res: http.ServerResponse, req?: http.IncomingMessage): void;
   getSafeRequestLocale(req?: http.IncomingMessage): 'th' | 'lo' | 'en';
+  resolveTerminalId(req?: http.IncomingMessage, explicitTerminalId?: string | null): string;
 
   requireRole(
     sessionUser: StaffUserDto | null,
@@ -108,7 +109,11 @@ export interface ServerRouteContext {
   executeWithUniqueDocRetry<T>(uniqueColumnHint: string, attemptFn: () => Promise<T>): Promise<T>;
 
   ensureSeededIfAppropriate(): Promise<void>;
-  ensureActiveShiftOpen(outletId?: string): Promise<void>;
+  ensureActiveShiftOpen(
+    outletId?: string,
+    terminalId?: string,
+    openerUserId?: string
+  ): Promise<void>;
 
   getPrinterConfig(): PrinterHardwareConfig;
   savePrinterConfig(cfg: PrinterHardwareConfig): Promise<PrinterHardwareConfig>;
@@ -170,7 +175,11 @@ export interface ServerRouteContext {
     }>,
     discountSatang: number,
     taxMode: TaxMode,
-    options?: { applyCashRounding?: boolean | undefined }
+    options?: {
+      applyCashRounding?: boolean | undefined;
+      enforceCatalogPricing?: boolean | undefined;
+      outletId?: string | undefined;
+    }
   ): {
     subtotalSatang: number;
     discountSatang: number;

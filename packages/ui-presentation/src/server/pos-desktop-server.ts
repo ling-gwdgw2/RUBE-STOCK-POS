@@ -32,12 +32,18 @@ import {
 } from '../../../hal-drivers/src/printer/mod.ts';
 import { UpsPowerHidMonitor } from '../../../hal-drivers/src/ups/mod.ts';
 import {
+  assertNonNegativeSafeInt,
+  assertPositiveSafeInt,
   formatMilliUnitsToQtyString,
   roundDivBigInt,
   SCALE_MILLI,
   type TaxMode,
 } from '../../../shared-contracts/src/fixed-point.ts';
-import { computeOrderFinancialTotals, formatMoney } from '../../../shared-contracts/src/currency.ts';
+import {
+  computeOrderFinancialTotals,
+  formatMoney,
+  getDefaultOpeningCashSatangForCountry,
+} from '../../../shared-contracts/src/currency.ts';
 import type { UserRole } from '../../../shared-contracts/src/ipc-commands.ts';
 import {
   normalizeBarcodeLabelConfig,
@@ -105,6 +111,11 @@ const DEFAULT_PRINTER_CONFIG: PrinterHardwareConfig = {
 export interface RubePosInteractiveServerOptions {
   dbPath: string;
   usbBackupDir?: string | undefined;
+  /**
+   * Optional logical POS terminal identifier (defaults to `'POS-TERM-01'`).
+   * Requests may also override per-terminal context via `X-Rube-Terminal-Id` or body/query `terminalId`.
+   */
+  terminalId?: string | undefined;
   /**
    * When true (used in real production launches via `npm start` / Tauri desktop),
    * an empty database boots into the First-Run Setup Wizard instead of auto-seeding demo products.
@@ -177,7 +188,8 @@ export class RubePosInteractiveAppServer {
   private sessionHmacSecretPersisted = false;
   private persistSecretPromise: Promise<void> | null = null;
   private readonly fallbackProcessSessionSecret = randomBytes(32).toString('hex');
-  private readonly revokedTokenNonces = new Set<string>();
+  /** Maps revoked token nonce -> token expiration timestamp (ms) so pruning never resurrects unexpired tokens (NEW-07) */
+  private readonly revokedTokenNonces = new Map<string, number>();
   private readonly pinFailTrackers = new Map<
     string,
     { count: number; firstFailedAtMs: number; lockedUntilMs: number }
@@ -216,10 +228,11 @@ export class RubePosInteractiveAppServer {
       DEV_SQLCIPHER_RAW_HEX_KEY_64,
       4
     );
+    const defaultTerminalId = this.sanitizeTerminalId(options.terminalId) ?? 'POS-TERM-01';
     this.clusterCoordinator = new LanClusterCoordinator({
       engine: this.engine,
       outletId: 'OUTLET-HQ',
-      terminalId: 'POS-TERM-01',
+      terminalId: defaultTerminalId,
     });
     this.ipc = new LocalIpcBridge(this.engine, this.clusterCoordinator);
     this.mediaHelper = new ServerMediaStorageHelper({
@@ -248,13 +261,13 @@ export class RubePosInteractiveAppServer {
         ? { nowProvider: options.guestQrNowProvider }
         : {}),
     });
-    this.posController = new PosTerminalViewController(this.ipc, 'OUTLET-HQ', 'POS-TERM-01');
+    this.posController = new PosTerminalViewController(this.ipc, 'OUTLET-HQ', defaultTerminalId);
     this.reportsController = new FinancialAndBackupReportViewController(this.ipc);
     this.securityController = new SystemSecurityAndProfileViewController(this.ipc);
     this.printerSpooler = new ThermalPrinterSpoolerQueue();
     this.upsMonitor = new UpsPowerHidMonitor({
       onTriggerEmergencyWalCheckpoint: async () => {
-        await this.ipc.triggerEmergencyUpsWalCheckpoint('POS-TERM-01');
+        await this.ipc.triggerEmergencyUpsWalCheckpoint(this.clusterCoordinator.getTerminalId());
       },
       onStateChanged: (newState, event) => {
         if (this.cloudEventPublisher) {
@@ -284,6 +297,7 @@ export class RubePosInteractiveAppServer {
       ipc: this.ipc,
       store: this.cloudOutboxStore,
       worker: this.cloudSyncWorker,
+      getTerminalId: () => this.clusterCoordinator.getTerminalId(),
       nowProvider: options.cloudNowProvider,
       dailySummaryThrottleMs: options.cloudDailySummaryThrottleMs,
     });
@@ -534,10 +548,36 @@ export class RubePosInteractiveAppServer {
     };
   }
 
+  private sanitizeTerminalId(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length < 2 || trimmed.length > 64) return null;
+    return /^[A-Za-z0-9._-]+$/.test(trimmed) ? trimmed : null;
+  }
+
+  private resolveTerminalId(
+    req?: http.IncomingMessage,
+    explicitTerminalId?: string | null
+  ): string {
+    const explicit = this.sanitizeTerminalId(explicitTerminalId);
+    if (explicit) return explicit;
+    if (req) {
+      const headerRaw = req.headers['x-rube-terminal-id'];
+      const headerVal = Array.isArray(headerRaw) ? headerRaw[0] : headerRaw;
+      const fromHeader = this.sanitizeTerminalId(headerVal);
+      if (fromHeader) return fromHeader;
+    }
+    return this.clusterCoordinator.getTerminalId();
+  }
+
   private verifyAuthToken(rawToken: string, expectedPurpose: 'SESSION' | 'OVERRIDE'): StaffUserDto {
+    // BUG-07: Override token failures return HTTP 403 (never HTTP 401) so the client never logs out an active cashier session!
+    const statusPrefix =
+      expectedPurpose === 'OVERRIDE' ? 'HTTP 403 Forbidden' : 'HTTP 401 Unauthorized';
+    const tokenLabel = expectedPurpose === 'OVERRIDE' ? 'Override Token' : 'Session Token';
     const parts = rawToken.trim().split('.');
     if (parts.length !== 2 || !parts[0] || !parts[1]) {
-      throw new Error('HTTP 401 Unauthorized: รูปแบบ Session Token ไม่ถูกต้อง');
+      throw new Error(`${statusPrefix}: รูปแบบ ${tokenLabel} ไม่ถูกต้อง`);
     }
     const [payloadB64, providedSigHex] = parts;
     const expectedSigHex = createHmac('sha256', this.getOrCreateSessionHmacSecret())
@@ -551,7 +591,7 @@ export class RubePosInteractiveAppServer {
       providedBuf.length !== expectedBuf.length ||
       !timingSafeEqual(providedBuf, expectedBuf)
     ) {
-      throw new Error('HTTP 401 Unauthorized: ลายเซ็น Session Token ไม่ถูกต้อง');
+      throw new Error(`${statusPrefix}: ลายเซ็น ${tokenLabel} ไม่ถูกต้อง`);
     }
 
     let parsed: { uid?: unknown; purpose?: unknown; exp?: unknown; nonce?: unknown };
@@ -563,7 +603,7 @@ export class RubePosInteractiveAppServer {
         nonce?: unknown;
       };
     } catch {
-      throw new Error('HTTP 401 Unauthorized: ไม่สามารถอ่าน Session Token ได้');
+      throw new Error(`${statusPrefix}: ไม่สามารถอ่าน ${tokenLabel} ได้`);
     }
 
     if (
@@ -572,20 +612,24 @@ export class RubePosInteractiveAppServer {
       typeof parsed.exp !== 'number' ||
       typeof parsed.nonce !== 'string'
     ) {
-      throw new Error('HTTP 401 Unauthorized: ข้อมูล Session Token ไม่สมบูรณ์');
+      throw new Error(`${statusPrefix}: ข้อมูล ${tokenLabel} ไม่สมบูรณ์`);
     }
     if (Date.now() >= parsed.exp) {
-      throw new Error('HTTP 401 Unauthorized: เซสชันหมดอายุแล้ว กรุณากดรหัส PIN ใหม่');
+      throw new Error(
+        expectedPurpose === 'OVERRIDE'
+          ? 'HTTP 403 Forbidden: รหัสอนุมัติผู้จัดการหมดอายุแล้ว กรุณากดรหัส PIN ผู้จัดการใหม่'
+          : 'HTTP 401 Unauthorized: เซสชันหมดอายุแล้ว กรุณากดรหัส PIN ใหม่'
+      );
     }
     if (this.revokedTokenNonces.has(parsed.nonce)) {
-      throw new Error('HTTP 401 Unauthorized: เซสชันถูกออกจากระบบแล้ว');
+      throw new Error(`${statusPrefix}: เซสชันถูกออกจากระบบแล้ว`);
     }
 
     const activeUser = this.ipc
       .listStaffUsers()
       .find((u) => u.id === parsed.uid && u.active);
     if (!activeUser) {
-      throw new Error('HTTP 401 Unauthorized: ไม่พบบัญชีพนักงานหรือบัญชีถูกระงับการใช้งาน');
+      throw new Error(`${statusPrefix}: ไม่พบบัญชีพนักงานหรือบัญชีถูกระงับการใช้งาน`);
     }
     return activeUser;
   }
@@ -632,12 +676,25 @@ export class RubePosInteractiveAppServer {
       if (!payloadB64) return;
       const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
         nonce?: unknown;
+        exp?: unknown;
       };
       if (typeof parsed.nonce === 'string' && parsed.nonce) {
-        if (this.revokedTokenNonces.size >= 2000) {
-          this.revokedTokenNonces.clear();
+        const now = Date.now();
+        // NEW-07: Prune ONLY expired tokens instead of clearing unexpired revoked tokens!
+        if (this.revokedTokenNonces.size >= 500) {
+          for (const [n, expMs] of this.revokedTokenNonces.entries()) {
+            if (expMs <= now) {
+              this.revokedTokenNonces.delete(n);
+            }
+          }
         }
-        this.revokedTokenNonces.add(parsed.nonce);
+        const expMs =
+          typeof parsed.exp === 'number' && Number.isFinite(parsed.exp)
+            ? parsed.exp
+            : now + 16 * 60 * 60 * 1000;
+        if (expMs > now) {
+          this.revokedTokenNonces.set(parsed.nonce, expMs);
+        }
       }
     } catch {
       // ignore malformed token on logout
@@ -677,6 +734,10 @@ export class RubePosInteractiveAppServer {
       paperWidthMm: cfg.paperWidthMm === 58 ? 58 : 80,
       autoKickDrawerOnCash: cfg.autoKickDrawerOnCash !== false,
     };
+    // NEW-07 #3: SSRF guard on receipt printer LAN_TCP_9100 target (matching saveBarcodeLabelConfig)
+    if (clean.mode === 'LAN_TCP_9100') {
+      this.validatePrinterTcpTarget(clean.tcpHost, clean.tcpPort);
+    }
     await this.engine.executeWriteImmediate((db) => {
       db.prepare(
         `INSERT INTO store_config (key, value, is_protected, updated_by)
@@ -842,6 +903,20 @@ export class RubePosInteractiveAppServer {
         await this.engine.seedDefaultWarehouseAndCatalog('OUTLET-HQ');
       }
       if (this.ipc.isSystemOnboarded()) {
+        const ownTerminalId = this.clusterCoordinator.getTerminalId();
+        if (ownTerminalId !== 'POS-TERM-01') {
+          await this.engine.executeWriteImmediate((db) => {
+            const outlet = db
+              .prepare(`SELECT id FROM outlets ORDER BY rowid ASC LIMIT 1`)
+              .get() as { id?: string } | undefined;
+            if (outlet?.id) {
+              db.prepare(
+                `INSERT OR IGNORE INTO pos_terminals (id, outlet_id, terminal_name, role, cluster_epoch)
+                 VALUES (?, ?, ?, 'LEADER', 1)`
+              ).run(ownTerminalId, outlet.id, `POS Terminal ${ownTerminalId}`);
+            }
+          });
+        }
         this.seeded = true;
       }
     })();
@@ -852,7 +927,11 @@ export class RubePosInteractiveAppServer {
     }
   }
 
-  private async ensureActiveShiftOpen(outletId = 'OUTLET-HQ'): Promise<void> {
+  private async ensureActiveShiftOpen(
+    outletId = 'OUTLET-HQ',
+    terminalId = this.clusterCoordinator.getTerminalId(),
+    openerUserId?: string
+  ): Promise<void> {
     if (this.requireFirstRunWizard && !this.ipc.isSystemOnboarded()) {
       return;
     }
@@ -860,33 +939,39 @@ export class RubePosInteractiveAppServer {
     if (!this.ipc.isSystemOnboarded()) {
       return;
     }
-    if (this.ipc.getActiveShift(outletId, 'POS-TERM-01')) {
+    const cleanTerminalId = this.sanitizeTerminalId(terminalId) ?? this.clusterCoordinator.getTerminalId();
+    if (this.ipc.getActiveShift(outletId, cleanTerminalId)) {
       return;
     }
-    const inflight = this.openingShiftByOutlet.get(outletId);
+    const lockKey = `${outletId}::${cleanTerminalId}`;
+    const inflight = this.openingShiftByOutlet.get(lockKey);
     if (inflight) {
       return inflight;
     }
 
     const openTask = (async () => {
-      const active = this.ipc.getActiveShift(outletId, 'POS-TERM-01');
+      const active = this.ipc.getActiveShift(outletId, cleanTerminalId);
       if (active) {
         return;
       }
       const users = this.ipc.listStaffUsers();
       const openerId =
+        (openerUserId && users.some((u) => u.id === openerUserId) ? openerUserId : undefined) ??
         users.find((u) => u.id === 'USR-CASHIER-01')?.id ??
         users[0]?.id ??
         'USR-OWNER-01';
+      // BUG-09: Use country-appropriate default opening float (TH: ฿1,000 / LA: 500,000 ₭)
+      const fiscal = this.ipc.getFiscalConfig();
+      const defaultOpeningCash = getDefaultOpeningCashSatangForCountry(fiscal.countryCode);
       await this.executeWithUniqueDocRetry('shift_number', async () => {
         const shiftNo = `SHF-LIVE-${String(this.shiftSequenceCounter++).padStart(3, '0')}`;
         try {
           await this.ipc.openPosShift({
             outletId,
-            terminalId: 'POS-TERM-01',
+            terminalId: cleanTerminalId,
             shiftNumber: shiftNo,
             openedByUserId: openerId,
-            openingCashSatang: 100_000,
+            openingCashSatang: defaultOpeningCash,
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -898,11 +983,11 @@ export class RubePosInteractiveAppServer {
       });
     })();
 
-    this.openingShiftByOutlet.set(outletId, openTask);
+    this.openingShiftByOutlet.set(lockKey, openTask);
     try {
       await openTask;
     } finally {
-      this.openingShiftByOutlet.delete(outletId);
+      this.openingShiftByOutlet.delete(lockKey);
     }
   }
 
@@ -946,38 +1031,71 @@ export class RubePosInteractiveAppServer {
     }>,
     discountSatang: number,
     taxMode: TaxMode,
-    options?: { applyCashRounding?: boolean | undefined }
+    options?: {
+      applyCashRounding?: boolean | undefined;
+      enforceCatalogPricing?: boolean | undefined;
+      outletId?: string | undefined;
+    }
   ) {
+    assertNonNegativeSafeInt(discountSatang, 'discountSatang');
     const fiscal = this.ipc.getFiscalConfig();
     const modifiersMap = new Map(this.ipc.listModifiers().map((m) => [m.id, m]));
+    const catalogById = options?.enforceCatalogPricing
+      ? new Map(
+          this.ipc.getInventoryCatalog(options.outletId ?? 'OUTLET-HQ').map((v) => [v.id, v])
+        )
+      : null;
     let subtotalSatang = 0;
 
     const formattedLines = lines.map((line) => {
+      const qtyMilli = assertPositiveSafeInt(line.quantityMilli, 'lines[].quantityMilli');
+      const requestedUnitPrice = assertNonNegativeSafeInt(
+        line.unitPriceSatang,
+        'lines[].unitPriceSatang'
+      );
+      let validatedOverride: number | undefined;
+      if (line.overrideLineTotalSatang !== undefined) {
+        validatedOverride = assertNonNegativeSafeInt(
+          line.overrideLineTotalSatang,
+          'lines[].overrideLineTotalSatang'
+        );
+      }
+      const catalogItem = catalogById?.get(line.variantId);
+      const effectiveUnitPrice =
+        options?.enforceCatalogPricing && catalogItem
+          ? catalogItem.priceSatang
+          : requestedUnitPrice;
+      const effectiveOverride =
+        options?.enforceCatalogPricing && catalogItem && !catalogItem.isWeightedScale
+          ? undefined
+          : validatedOverride;
+
       const mods = (line.selectedModifierIds ?? [])
         .map((id) => modifiersMap.get(id))
         .filter((m): m is NonNullable<typeof m> => m !== undefined);
       const singleUnitModPriceSatang = mods.reduce((sum, m) => sum + m.priceDeltaSatang, 0);
       const baseLinePriceSatang = Number(
-        roundDivBigInt(BigInt(line.quantityMilli) * BigInt(line.unitPriceSatang), SCALE_MILLI)
+        roundDivBigInt(BigInt(qtyMilli) * BigInt(effectiveUnitPrice), SCALE_MILLI)
       );
       const modifiersTotalSatang = Number(
         roundDivBigInt(
-          BigInt(line.quantityMilli) * BigInt(singleUnitModPriceSatang),
+          BigInt(qtyMilli) * BigInt(singleUnitModPriceSatang),
           SCALE_MILLI
         )
       );
-      const lineTotalSatang = this.isValidOverrideLineTotalSatang(line.overrideLineTotalSatang)
-        ? line.overrideLineTotalSatang
-        : Math.max(0, baseLinePriceSatang + modifiersTotalSatang);
+      // BUG-04: Always add modifiersTotalSatang onto overrideLineTotalSatang (matches Engine & UI!)
+      const baseOrOverrideSatang =
+        effectiveOverride !== undefined ? effectiveOverride : baseLinePriceSatang;
+      const lineTotalSatang = Math.max(0, baseOrOverrideSatang + modifiersTotalSatang);
       subtotalSatang += lineTotalSatang;
       const modsJoined = mods.map((m) => m.name).join(', ');
       const defaultUnit =
         fiscal.receiptLocale === 'en' ? 'pcs' : fiscal.countryCode === 'LA' ? 'ອັນ' : 'ชิ้น';
       return {
-        itemName: line.itemName ?? line.variantId,
+        itemName: line.itemName ?? catalogItem?.itemName ?? line.variantId,
         quantityFormatted: formatMilliUnitsToQtyString(
-          line.quantityMilli,
-          line.unitName ?? defaultUnit
+          qtyMilli,
+          line.unitName ?? catalogItem?.unitName ?? defaultUnit
         ),
         lineTotalFormatted: formatMoney(lineTotalSatang, fiscal.currencyCode),
         ...(modsJoined ? { modifiersText: modsJoined } : {}),
@@ -986,7 +1104,7 @@ export class RubePosInteractiveAppServer {
 
     const financials = computeOrderFinancialTotals({
       subtotalSatang,
-      discountSatang: Math.max(0, discountSatang),
+      discountSatang,
       vatRateBps: fiscal.vatRateBps,
       taxMode,
       currencyCode: fiscal.currencyCode,
@@ -1086,6 +1204,8 @@ export class RubePosInteractiveAppServer {
       sendJson: (res, statusCode, payload) => self.sendJson(res, statusCode, payload),
       setCorsHeaders: (res, req) => self.setCorsHeaders(res, req),
       getSafeRequestLocale: (req) => self.getSafeRequestLocale(req),
+      resolveTerminalId: (req, explicitTerminalId) =>
+        self.resolveTerminalId(req, explicitTerminalId),
       requireRole: (sessionUser, allowedRoles) => self.requireRole(sessionUser, allowedRoles),
       issueAuthToken: (userId, purpose) => self.issueAuthToken(userId, purpose),
       revokeAuthTokenFromRequest: (req) => self.revokeAuthTokenFromRequest(req),
@@ -1100,7 +1220,8 @@ export class RubePosInteractiveAppServer {
       executeWithUniqueDocRetry: (uniqueColumnHint, attemptFn) =>
         self.executeWithUniqueDocRetry(uniqueColumnHint, attemptFn),
       ensureSeededIfAppropriate: () => self.ensureSeededIfAppropriate(),
-      ensureActiveShiftOpen: (outletId) => self.ensureActiveShiftOpen(outletId),
+      ensureActiveShiftOpen: (outletId, terminalId, openerUserId) =>
+        self.ensureActiveShiftOpen(outletId, terminalId, openerUserId),
       getPrinterConfig: () => self.getPrinterConfig(),
       savePrinterConfig: (cfg) => self.savePrinterConfig(cfg),
       getBarcodeLabelConfig: () => self.getBarcodeLabelConfig(),
@@ -1163,7 +1284,7 @@ export class RubePosInteractiveAppServer {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, X-Rube-Override-Token, X-Rube-Locale'
+        'Content-Type, Authorization, X-Rube-Override-Token, X-Rube-Locale, X-Rube-Terminal-Id'
       );
     }
   }
@@ -1407,7 +1528,7 @@ export class RubePosInteractiveAppServer {
     if (!this.engineClosed) {
       this.engineClosed = true;
       try {
-        this.engine.close();
+        await this.engine.closeAsync();
       } catch {
         // ignore if already closed
       }

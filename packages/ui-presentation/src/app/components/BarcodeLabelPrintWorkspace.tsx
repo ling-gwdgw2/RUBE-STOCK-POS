@@ -357,7 +357,7 @@ function buildAssignBarcodeUpsertInput(
     barcode,
     unitName: variant.unitName,
     priceSatang: variant.priceSatang,
-    defaultPurchaseCostMicroBaht: variant.defaultPurchaseCostMicroBaht,
+    defaultPurchaseCostMicroBaht: variant.defaultPurchaseCostMicroBaht ?? 0,
     initialStockMilli: 0,
     lowStockThresholdMilli: variant.lowStockThresholdMilli,
     optimalStockMilli: variant.optimalStockMilli,

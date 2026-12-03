@@ -6,17 +6,30 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { dispatchEscPosPayloadToHardware } from '../../../../hal-drivers/src/printer/mod.ts';
-import type {
-  CashRoundingStepMajor,
-  CountryCode,
-  FiscalConfigDto,
-  FxRatesConfigDto,
-  LaoQrVerificationPolicy,
-  LocaleCode,
+import {
+  getDefaultOpeningCashSatangForCountry,
+  type CashRoundingStepMajor,
+  type CountryCode,
+  type FiscalConfigDto,
+  type FxRatesConfigDto,
+  type LaoQrVerificationPolicy,
+  type LocaleCode,
 } from '../../../../shared-contracts/src/currency.ts';
-import type { TaxMode } from '../../../../shared-contracts/src/fixed-point.ts';
+import {
+  assertNonNegativeSafeInt,
+  assertPositiveSafeInt,
+  assertSafeInt,
+  type TaxMode,
+} from '../../../../shared-contracts/src/fixed-point.ts';
 import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { localizeServerMessage } from '../server-error-i18n.ts';
+import {
+  canViewSensitiveFinancials,
+  sanitizeDrawerMovementForRole,
+  sanitizeDrawerMovementsForRole,
+  sanitizeShiftForRole,
+  sanitizeZReportForRole,
+} from '../server-rbac-sanitizers.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 export async function tryHandleShiftReportsAndSettingsRoutes(
@@ -84,10 +97,17 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const body = await ctx.readJsonBody<{
       outletId?: string;
+      terminalId?: string;
       openedByUserId?: string;
-      openingCashSatang: number;
+      openingCashSatang?: number;
       notes?: string;
     }>(req);
+    const fiscal = ctx.ipc.getFiscalConfig();
+    const openingCashSatang =
+      body.openingCashSatang === undefined
+        ? getDefaultOpeningCashSatangForCountry(fiscal.countryCode)
+        : assertNonNegativeSafeInt(body.openingCashSatang, 'openingCashSatang');
+    const terminalId = ctx.resolveTerminalId(req, body.terminalId);
     const actorId =
       sessionUser?.id ??
       body.openedByUserId ??
@@ -97,49 +117,80 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
       const shiftNo = `SHF-LIVE-${String(ctx.shiftSequenceCounter++).padStart(3, '0')}`;
       return ctx.ipc.openPosShift({
         outletId: body.outletId ?? 'OUTLET-HQ',
-        terminalId: 'POS-TERM-01',
+        terminalId,
         shiftNumber: shiftNo,
         openedByUserId: actorId,
-        openingCashSatang: Math.max(0, Number(body.openingCashSatang ?? 100_000)),
+        openingCashSatang,
         ...(body.notes ? { notes: body.notes } : {}),
       });
     });
-    ctx.sendJson(res, 200, { shift });
+    ctx.sendJson(res, 200, { shift: sanitizeShiftForRole(shift, sessionUser) });
     return true;
   }
 
   if (method === 'POST' && url.pathname === '/api/shift/cash-movement') {
+    await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const body = await ctx.readJsonBody<{
       outletId?: string;
+      terminalId?: string;
       shiftId?: string;
       movementType: 'PAID_IN' | 'PAID_OUT' | 'CASH_DROP';
       amountSatang: number;
-      reason: string;
+      reason?: string;
       performedByUserId?: string;
     }>(req);
     const outletId = body.outletId ?? 'OUTLET-HQ';
-    await ctx.ensureActiveShiftOpen(outletId);
-    const activeShift = ctx.ipc.getActiveShift(outletId, 'POS-TERM-01');
-    const shiftId = body.shiftId ?? activeShift?.id;
+    const terminalId = ctx.resolveTerminalId(req, body.terminalId);
+    if (
+      body.movementType !== 'PAID_IN' &&
+      body.movementType !== 'PAID_OUT' &&
+      body.movementType !== 'CASH_DROP'
+    ) {
+      throw new Error(
+        `HTTP 400 Invalid movementType '${String(body.movementType)}' (allowed: PAID_IN, PAID_OUT, CASH_DROP)`
+      );
+    }
+    const amountSatang = assertPositiveSafeInt(body.amountSatang, 'amountSatang');
+    const cleanReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!cleanReason) {
+      throw new Error('HTTP 400 กรุณาระบุเหตุผลสำหรับรายการเคลื่อนไหวเงินสดในลิ้นชัก');
+    }
+
+    // NEW-01 / BUG-09: Do NOT auto-create phantom shifts; verify shift belongs to outletId & terminalId
+    const activeShift = ctx.ipc.getActiveShift(outletId, terminalId);
+    const shiftId =
+      typeof body.shiftId === 'string' && body.shiftId.trim()
+        ? body.shiftId.trim()
+        : activeShift?.id;
     if (!shiftId) {
-      throw new Error('No active OPEN shift found for cash drawer movement');
+      throw new Error(
+        `HTTP 409 No active OPEN shift found on terminal ${terminalId} for cash drawer movement`
+      );
     }
     const movement = await ctx.ipc.recordCashDrawerMovement({
       shiftId,
       movementType: body.movementType,
-      amountSatang: Number(body.amountSatang),
-      reason: body.reason.trim(),
+      amountSatang,
+      reason: cleanReason,
       performedByUserId:
         sessionUser?.id ??
         body.performedByUserId ??
         ctx.ipc.listStaffUsers()[0]?.id ??
         'USR-OWNER-01',
+      expectedOutletId: outletId,
+      expectedTerminalId: terminalId,
     });
+    const updatedActiveShift = ctx.ipc.getActiveShift(outletId, terminalId);
+    const isShiftOpen = updatedActiveShift?.status === 'OPEN';
     ctx.sendJson(res, 200, {
-      movement,
-      activeShift: ctx.ipc.getActiveShift(outletId, 'POS-TERM-01'),
-      drawerMovements: ctx.ipc.listCashDrawerMovements(shiftId),
+      movement: sanitizeDrawerMovementForRole(movement, isShiftOpen, sessionUser),
+      activeShift: sanitizeShiftForRole(updatedActiveShift, sessionUser),
+      drawerMovements: sanitizeDrawerMovementsForRole(
+        ctx.ipc.listCashDrawerMovements(shiftId),
+        isShiftOpen,
+        sessionUser
+      ),
     });
     return true;
   }
@@ -148,8 +199,16 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const shiftId = url.searchParams.get('shiftId') ?? '';
+    const shiftInfo = shiftId ? ctx.ipc.getShiftById(shiftId) : null;
+    const isShiftOpen = shiftInfo ? shiftInfo.status === 'OPEN' : true;
     ctx.sendJson(res, 200, {
-      movements: shiftId ? ctx.ipc.listCashDrawerMovements(shiftId) : [],
+      movements: shiftId
+        ? sanitizeDrawerMovementsForRole(
+            ctx.ipc.listCashDrawerMovements(shiftId),
+            isShiftOpen,
+            sessionUser
+          )
+        : [],
     });
     return true;
   }
@@ -175,9 +234,12 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
   }
 
   if (method === 'POST' && url.pathname === '/api/shift/close-and-reopen') {
+    await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const body = await ctx.readJsonBody<{
       outletId?: string;
+      terminalId?: string;
+      shiftId?: string;
       countedCashSatang?: number;
       cashVarianceOffsetSatang?: number;
       closedByUserId?: string;
@@ -185,28 +247,59 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
       notes?: string;
     }>(req);
     const outletId = body.outletId ?? 'OUTLET-HQ';
-    await ctx.ensureActiveShiftOpen(outletId);
-    const activeShift = ctx.ipc.getActiveShift(outletId, 'POS-TERM-01')!;
-    let countedCashSatang = activeShift.expectedCashSatang;
-    if (typeof body.countedCashSatang === 'number') {
-      countedCashSatang = body.countedCashSatang;
-    } else if (typeof body.cashVarianceOffsetSatang === 'number') {
-      countedCashSatang = Math.max(
-        0,
-        activeShift.expectedCashSatang + Number(body.cashVarianceOffsetSatang)
+    const terminalId = ctx.resolveTerminalId(req, body.terminalId);
+
+    // BUG-09: Never auto-create a phantom shift just to close it; accept explicit shiftId to prevent TOCTOU
+    const targetShift =
+      typeof body.shiftId === 'string' && body.shiftId.trim()
+        ? ctx.ipc.getShiftById(body.shiftId.trim())
+        : ctx.ipc.getActiveShift(outletId, terminalId);
+    if (!targetShift || targetShift.status !== 'OPEN') {
+      throw new Error(
+        `HTTP 409 No active OPEN shift found to close on outlet ${outletId} / terminal ${terminalId}`
       );
     }
+    if (targetShift.outletId !== outletId || targetShift.terminalId !== terminalId) {
+      throw new Error(
+        `HTTP 403 Forbidden: Shift ${targetShift.id} belongs to ${targetShift.outletId}/${targetShift.terminalId}, not ${outletId}/${terminalId}`
+      );
+    }
+
+    // BUG-08 + BUG-03: Enforce True Blind Drop (explicit non-negative safe integer countedCashSatang)
+    let countedCashSatang: number;
+    if (body.countedCashSatang !== undefined) {
+      countedCashSatang = assertNonNegativeSafeInt(body.countedCashSatang, 'countedCashSatang');
+    } else if (body.cashVarianceOffsetSatang !== undefined) {
+      if (sessionUser && sessionUser.role !== 'OWNER' && sessionUser.role !== 'MANAGER') {
+        throw new Error(
+          'HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องกรอกยอดเงินสดที่นับได้จริง (countedCashSatang) สำหรับการปิดกะแบบ Blind Drop'
+        );
+      }
+      const offset = assertSafeInt(body.cashVarianceOffsetSatang, 'cashVarianceOffsetSatang');
+      countedCashSatang = Math.max(0, targetShift.expectedCashSatang + offset);
+    } else if (!ctx.enforceApiSessionAuth && sessionUser === null) {
+      // Legacy unauthenticated E2E fallback when auth is disabled
+      countedCashSatang = targetShift.expectedCashSatang;
+    } else {
+      throw new Error(
+        'HTTP 400 กรุณาระบุยอดเงินสดที่นับได้จริง (countedCashSatang) เพื่อปิดกะแบบ Blind Drop'
+      );
+    }
+
+    const closedByUserId =
+      sessionUser?.id ??
+      body.closedByUserId ??
+      ctx.ipc.listStaffUsers()[0]?.id ??
+      'USR-OWNER-01';
     const closedShift = await ctx.ipc.closePosShiftBlindDrop({
-      shiftId: activeShift.id,
-      closedByUserId:
-        sessionUser?.id ??
-        body.closedByUserId ??
-        ctx.ipc.listStaffUsers()[0]?.id ??
-        'USR-OWNER-01',
+      shiftId: targetShift.id,
+      closedByUserId,
       countedCashSatang,
       notes: body.notes ?? 'Closed from POS Shift Drawer',
+      expectedOutletId: outletId,
+      expectedTerminalId: terminalId,
     });
-    const zReport = ctx.reportsController.getShiftZReportView(activeShift.id);
+    const zReport = ctx.reportsController.getShiftZReportView(targetShift.id);
     const backupRes = await ctx.executeResilientBackupForLabel(closedShift.shiftNumber);
     try {
       await ctx.cloudEventPublisher.onShiftClosed({
@@ -219,7 +312,7 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
     }
     const reqLocale = ctx.getSafeRequestLocale(req);
     if (body.reopenNextShift !== false) {
-      await ctx.ensureActiveShiftOpen(outletId);
+      await ctx.ensureActiveShiftOpen(outletId, terminalId, closedByUserId);
     }
     ctx.sendJson(res, 200, {
       closedShift,
@@ -238,9 +331,10 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
   // 9. Financial Reports, Store Settings, Security Audit & Cluster Mode
   // ----------------------------------------------------------------------
   if (method === 'GET' && url.pathname === '/api/reports') {
+    await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const outletId = url.searchParams.get('outletId') ?? 'OUTLET-HQ';
-    await ctx.ensureActiveShiftOpen(outletId);
+    const terminalId = ctx.resolveTerminalId(req, url.searchParams.get('terminalId'));
     const requestedShiftId = url.searchParams.get('shiftId');
     const startDate = url.searchParams.get('startDate') || undefined;
     const endDate = url.searchParams.get('endDate') || undefined;
@@ -248,22 +342,30 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
       ...(startDate ? { startDate } : {}),
       ...(endDate ? { endDate } : {}),
     };
-    const activeShift = ctx.ipc.getActiveShift(outletId, 'POS-TERM-01');
-    const shiftsHistory = ctx.ipc.listShiftsHistory(outletId, 20);
-    const targetShiftId = requestedShiftId || activeShift?.id || shiftsHistory[0]?.id;
+    // BUG-09: Never auto-create a phantom shift on a read-only GET /api/reports request
+    const activeShift = ctx.ipc.getActiveShift(outletId, terminalId);
+    const rawShiftsHistory = ctx.ipc.listShiftsHistory(outletId, 20);
+    const targetShiftId = requestedShiftId || activeShift?.id || rawShiftsHistory[0]?.id;
 
-    const zReport = targetShiftId
+    const rawZReport = targetShiftId
       ? ctx.formatZReportForUi(ctx.reportsController.getShiftZReportView(targetShiftId))
       : null;
+    const zReport = sanitizeZReportForRole(rawZReport, sessionUser);
     const abbReport = ctx.formatAbbReportForUi(
       ctx.reportsController.getAbbSalesTaxReportView(outletId, dateRangeFilter)
     );
-    const valuationReport = ctx.formatValuationReportForUi(
-      ctx.reportsController.getInventoryValuationReportView(outletId)
-    );
-    const marginReport = ctx.formatMarginReportForUi(
-      ctx.reportsController.getMenuCogsAndMarginReportView(outletId, dateRangeFilter)
-    );
+    const allowCostReports = canViewSensitiveFinancials(sessionUser);
+    const valuationReport = allowCostReports
+      ? ctx.formatValuationReportForUi(
+          ctx.reportsController.getInventoryValuationReportView(outletId)
+        )
+      : null;
+    const marginReport = allowCostReports
+      ? ctx.formatMarginReportForUi(
+          ctx.reportsController.getMenuCogsAndMarginReportView(outletId, dateRangeFilter)
+        )
+      : null;
+    const shiftsHistory = rawShiftsHistory.map((s) => sanitizeShiftForRole(s, sessionUser)!);
     ctx.sendJson(res, 200, {
       zReport,
       abbReport,

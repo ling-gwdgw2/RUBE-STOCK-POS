@@ -130,9 +130,14 @@ pub fn compute_multilevel_bom_deductions(
     }
 
     let mut results = Vec::new();
+    let mut deducted_qty_by_variant: HashMap<String, i128> = HashMap::new();
     let q_sold = sold_qty_milli as i128;
 
-    if !root_variant.is_composite || root_variant.use_production {
+    let root_has_bom_edges = edges
+        .iter()
+        .any(|e| e.composite_variant_id == root_variant.variant_id);
+
+    if !root_variant.is_composite || root_variant.use_production || !root_has_bom_edges {
         let cogs = round_div_to_i64(
             q_sold * (root_variant.average_cost_micro_baht as i128),
             SCALE_MILLI,
@@ -144,6 +149,9 @@ pub fn compute_multilevel_bom_deductions(
             unit_cost_micro_baht: root_variant.average_cost_micro_baht,
             line_cogs_micro_baht: cogs,
         });
+        *deducted_qty_by_variant
+            .entry(root_variant.variant_id.clone())
+            .or_insert(0) += q_sold;
     } else {
         // Accumulate total leaf quantities first to avoid diamond DAG multi-path rounding drift
         let mut leaf_qty_by_id: HashMap<String, i128> = HashMap::new();
@@ -184,7 +192,13 @@ pub fn compute_multilevel_bom_deductions(
                     SCALE_MILLI * SCALE_BASIS_POINTS,
                 )?;
 
-                if child.is_composite && !child.use_production {
+                let child_has_edges = child.is_composite
+                    && !child.use_production
+                    && edges
+                        .iter()
+                        .any(|e| e.composite_variant_id == child.variant_id);
+
+                if child_has_edges {
                     let mut next_scaled_roles = scaled_roles_in_ancestors.clone();
                     if edge.component_role != ComponentRole::Standard
                         && role_scales.contains_key(&edge.component_role)
@@ -202,6 +216,7 @@ pub fn compute_multilevel_bom_deductions(
                         leaf_order,
                     )?;
                 } else if cumulative_qty > 0 {
+                    // BUG-15: Empty nested composite sub-recipe without BOM edges falls back to deducting itself as leaf
                     match leaf_qty_by_id.get_mut(&child.variant_id) {
                         Some(total) => *total += cumulative_qty,
                         None => {
@@ -236,6 +251,9 @@ pub fn compute_multilevel_bom_deductions(
                 total_qty * (leaf_variant.average_cost_micro_baht as i128),
                 SCALE_MILLI,
             )?;
+            *deducted_qty_by_variant
+                .entry(variant_id.clone())
+                .or_insert(0) += total_qty;
             results.push(ComputedBomDeduction {
                 variant_id,
                 transaction_type: "SALE_BOM",
@@ -252,23 +270,48 @@ pub fn compute_multilevel_bom_deductions(
                 let Some(comp) = catalog.get(comp_id) else {
                     return Err(FixedPointError::MissingComponentVariant(comp_id.clone()));
                 };
-                let delta = round_div_to_i64(
+                let raw_delta = round_div_i128(
                     q_sold * (m.quantity_delta_milli as i128),
                     SCALE_MILLI,
                 )?;
-                if delta != 0 {
-                    let signed_cogs = round_div_to_i64(
-                        (delta as i128) * (comp.average_cost_micro_baht as i128),
-                        SCALE_MILLI,
-                    )?;
-                    results.push(ComputedBomDeduction {
-                        variant_id: comp.variant_id.clone(),
-                        transaction_type: "SALE_MODIFIER",
-                        quantity_change_milli: -delta,
-                        unit_cost_micro_baht: comp.average_cost_micro_baht,
-                        line_cogs_micro_baht: signed_cogs,
-                    });
+                if raw_delta == 0 {
+                    continue;
                 }
+                let effective_delta = if raw_delta < 0 {
+                    // BUG-14: Negative FIXED_QTY_DELTA cannot conjure stock out of thin air — clamp to deducted qty
+                    let already_deducted = deducted_qty_by_variant
+                        .get(&comp.variant_id)
+                        .copied()
+                        .unwrap_or(0);
+                    let requested_removal = -raw_delta;
+                    let clamped_removal = requested_removal.min(already_deducted);
+                    if clamped_removal == 0 {
+                        continue;
+                    }
+                    deducted_qty_by_variant.insert(
+                        comp.variant_id.clone(),
+                        already_deducted - clamped_removal,
+                    );
+                    -clamped_removal
+                } else {
+                    *deducted_qty_by_variant
+                        .entry(comp.variant_id.clone())
+                        .or_insert(0) += raw_delta;
+                    raw_delta
+                };
+                let delta_i64 = i64::try_from(effective_delta)
+                    .map_err(|_| FixedPointError::OverflowI64(effective_delta))?;
+                let signed_cogs = round_div_to_i64(
+                    effective_delta * (comp.average_cost_micro_baht as i128),
+                    SCALE_MILLI,
+                )?;
+                results.push(ComputedBomDeduction {
+                    variant_id: comp.variant_id.clone(),
+                    transaction_type: "SALE_MODIFIER",
+                    quantity_change_milli: -delta_i64,
+                    unit_cost_micro_baht: comp.average_cost_micro_baht,
+                    line_cogs_micro_baht: signed_cogs,
+                });
             }
         }
     }
@@ -489,5 +532,160 @@ mod tests {
         assert_eq!(diamond_deds[0].variant_id, "LEAF");
         assert_eq!(diamond_deds[0].quantity_change_milli, -2);
         assert_eq!(diamond_deds[0].line_cogs_micro_baht, 1);
+    }
+
+    #[test]
+    fn test_negative_fixed_qty_delta_clamps_to_deducted_qty_no_stock_creation() {
+        let mut catalog = HashMap::new();
+        catalog.insert(
+            "COFFEE".to_string(),
+            VariantStockSnapshot {
+                variant_id: "COFFEE".to_string(),
+                is_composite: true,
+                use_production: false,
+                average_cost_micro_baht: 0,
+            },
+        );
+        catalog.insert(
+            "BEANS".to_string(),
+            VariantStockSnapshot {
+                variant_id: "BEANS".to_string(),
+                is_composite: false,
+                use_production: false,
+                average_cost_micro_baht: 500_000,
+            },
+        );
+        catalog.insert(
+            "ICE".to_string(),
+            VariantStockSnapshot {
+                variant_id: "ICE".to_string(),
+                is_composite: false,
+                use_production: false,
+                average_cost_micro_baht: 100_000,
+            },
+        );
+
+        let edges = vec![BomComponentEdge {
+            composite_variant_id: "COFFEE".to_string(),
+            component_variant_id: "BEANS".to_string(),
+            component_role: ComponentRole::CoffeeShot,
+            quantity_milli: 18_000,
+            wastage_basis_points: 0,
+        }];
+
+        // Case 1: Modifier removes ICE (-30,000), which is NOT in COFFEE's BOM -> must clamp to 0 (no stock created!)
+        // Case 2: Modifier removes BEANS (-50,000), exceeding BOM deduction of 18,000 -> must clamp to +18,000 (net 0)
+        let modifiers = vec![
+            AppliedModifierInput {
+                modifier_mode: ModifierMode::FixedQtyDelta,
+                component_variant_id: Some("ICE".to_string()),
+                quantity_delta_milli: -30_000,
+                target_component_role: None,
+                scale_basis_points: 0,
+            },
+            AppliedModifierInput {
+                modifier_mode: ModifierMode::FixedQtyDelta,
+                component_variant_id: Some("BEANS".to_string()),
+                quantity_delta_milli: -50_000,
+                target_component_role: None,
+                scale_basis_points: 0,
+            },
+        ];
+
+        let deds = compute_multilevel_bom_deductions(
+            catalog.get("COFFEE").unwrap(),
+            1_000,
+            &modifiers,
+            &catalog,
+            &edges,
+        )
+        .unwrap();
+
+        assert!(
+            !deds.iter().any(|d| d.variant_id == "ICE"),
+            "Negative modifier on non-BOM ingredient must never conjure positive stock"
+        );
+        let net_beans: i64 = deds
+            .iter()
+            .filter(|d| d.variant_id == "BEANS")
+            .map(|d| d.quantity_change_milli)
+            .sum();
+        assert_eq!(net_beans, 0, "Clamped negative modifier must net to 0, never positive");
+        let net_beans_cogs: i64 = deds
+            .iter()
+            .filter(|d| d.variant_id == "BEANS")
+            .map(|d| d.line_cogs_micro_baht)
+            .sum();
+        assert_eq!(net_beans_cogs, 0);
+    }
+
+    #[test]
+    fn test_empty_nested_composite_and_empty_root_composite_deduct_self_as_leaf() {
+        let mut catalog = HashMap::new();
+        catalog.insert(
+            "COMBO".to_string(),
+            VariantStockSnapshot {
+                variant_id: "COMBO".to_string(),
+                is_composite: true,
+                use_production: false,
+                average_cost_micro_baht: 0,
+            },
+        );
+        catalog.insert(
+            "EMPTY_SUB".to_string(),
+            VariantStockSnapshot {
+                variant_id: "EMPTY_SUB".to_string(),
+                is_composite: true,
+                use_production: false,
+                average_cost_micro_baht: 12_000_000,
+            },
+        );
+        catalog.insert(
+            "EMPTY_ROOT".to_string(),
+            VariantStockSnapshot {
+                variant_id: "EMPTY_ROOT".to_string(),
+                is_composite: true,
+                use_production: false,
+                average_cost_micro_baht: 5_000_000,
+            },
+        );
+
+        let edges = vec![BomComponentEdge {
+            composite_variant_id: "COMBO".to_string(),
+            component_variant_id: "EMPTY_SUB".to_string(),
+            component_role: ComponentRole::Standard,
+            quantity_milli: 2_000,
+            wastage_basis_points: 0,
+        }];
+
+        // Nested sub-recipe with 0 BOM edges must deduct itself as leaf (NOT silently 0!)
+        let combo_deds = compute_multilevel_bom_deductions(
+            catalog.get("COMBO").unwrap(),
+            1_000,
+            &[],
+            &catalog,
+            &edges,
+        )
+        .unwrap();
+        assert_eq!(combo_deds.len(), 1);
+        assert_eq!(combo_deds[0].variant_id, "EMPTY_SUB");
+        assert_eq!(combo_deds[0].transaction_type, "SALE_BOM");
+        assert_eq!(combo_deds[0].quantity_change_milli, -2_000);
+        assert_eq!(combo_deds[0].line_cogs_micro_baht, 24_000_000);
+
+        // Top-level composite with 0 BOM edges must fall back to SALE_DIRECT on itself
+        let root_deds = compute_multilevel_bom_deductions(
+            catalog.get("EMPTY_ROOT").unwrap(),
+            1_000,
+            &[],
+            &catalog,
+            &edges,
+        )
+        .unwrap();
+        assert_eq!(root_deds.len(), 1);
+        assert_eq!(root_deds[0].variant_id, "EMPTY_ROOT");
+        assert_eq!(root_deds[0].transaction_type, "SALE_DIRECT");
+        assert_eq!(root_deds[0].quantity_change_milli, -1_000);
+        assert_eq!(root_deds[0].line_cogs_micro_baht, 5_000_000);
     }
 }

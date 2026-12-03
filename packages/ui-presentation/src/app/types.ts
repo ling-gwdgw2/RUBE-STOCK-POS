@@ -103,8 +103,9 @@ export interface ProfileFeatureFlagsDto {
   enableKitchenDisplaySystem: boolean;
 }
 
-export interface CatalogVariantDetailDto extends ItemVariantDto {
-  defaultPurchaseCostMicroBaht: number;
+export interface CatalogVariantDetailDto extends Omit<ItemVariantDto, 'averageCostMicroBaht'> {
+  averageCostMicroBaht: number | null;
+  defaultPurchaseCostMicroBaht: number | null;
   optimalStockMilli: number;
   lowStockThresholdMilli: number;
   categoryId: string | null;
@@ -231,8 +232,14 @@ export interface DrawerMovementDto {
   reason: string;
   performedByUserId: string;
   performedByName: string;
-  expectedCashAfterSatang: number;
+  expectedCashAfterSatang: number | null;
+  expectedCashRedacted?: boolean | undefined;
   createdAt: string;
+}
+
+export interface RedactablePosShiftDto extends Omit<PosShiftDto, 'expectedCashSatang'> {
+  expectedCashSatang: number | null;
+  expectedCashRedacted?: boolean | undefined;
 }
 
 export interface StaffUserDto {
@@ -297,8 +304,8 @@ export interface BootstrapPayload {
   profile: BusinessProfile;
   fiscalConfig?: FiscalConfigDto | undefined;
   featureFlags: ProfileFeatureFlagsDto;
-  activeShift: PosShiftDto | null;
-  catalog: ItemVariantDto[];
+  activeShift: RedactablePosShiftDto | null;
+  catalog: Array<Omit<ItemVariantDto, 'averageCostMicroBaht'> & { averageCostMicroBaht: number | null }>;
   catalogDetailed: CatalogVariantDetailDto[];
   categories: CategoryDto[];
   suppliers: SupplierDto[];
@@ -309,7 +316,7 @@ export interface BootstrapPayload {
   kdsTickets: KdsTicketDto[];
   recentOrders: SalesOrderHistoryDto[];
   heldBills?: HeldBillRecordDto[] | undefined;
-  shiftsHistory: PosShiftDto[];
+  shiftsHistory: RedactablePosShiftDto[];
   drawerMovements: DrawerMovementDto[];
   staffUsers: StaffUserDto[];
   storeSettings: StoreIdentitySettingsDto;

@@ -251,6 +251,13 @@ export class HeldBillsDomain {
     return deficits;
   }
 
+  public isHeldBillKitchenDispatched(bill: HeldBillRecordDto): boolean {
+    if (Array.isArray(bill.linkedKdsSalesOrderIds) && bill.linkedKdsSalesOrderIds.length > 0) {
+      return true;
+    }
+    return Array.isArray(bill.cart) && bill.cart.some((line) => line.kdsDispatched === true);
+  }
+
   public computeHeldBillLineTotalSatang(
     item: HeldBillCartLineDto,
     modPriceMap: ReadonlyMap<string, number>
@@ -260,13 +267,12 @@ export class HeldBillsDomain {
     const modIds = Array.isArray(item.selectedModifierIds) ? item.selectedModifierIds : [];
     const override = item.overrideLineTotalSatang;
     if (typeof override === 'number' && Number.isSafeInteger(override) && override >= 0) {
-      const modsTotal = modIds.reduce(
-        (sum, id) =>
-          sum +
-          Number(
-            roundDivBigInt(BigInt(qMilli) * BigInt(modPriceMap.get(id) ?? 0), SCALE_MILLI)
-          ),
+      const singleUnitModDelta = modIds.reduce(
+        (sum, id) => sum + (modPriceMap.get(id) ?? 0),
         0
+      );
+      const modsTotal = Number(
+        roundDivBigInt(BigInt(qMilli) * BigInt(singleUnitModDelta), SCALE_MILLI)
       );
       return Math.max(0, override + modsTotal);
     }
@@ -278,13 +284,12 @@ export class HeldBillsDomain {
     }).lineTotalSatang;
   }
 
-  public computeHeldBillTotalSatangOnDb(
+  public computeHeldBillDiscountBreakdownOnDb(
     db: DatabaseSync,
     cart: ReadonlyArray<HeldBillCartLineDto>,
-    taxMode: TaxMode,
     discountMode?: 'BAHT' | 'PERCENT' | undefined,
     discountInput?: string | undefined
-  ): Satang {
+  ): { subtotalSatang: Satang; discountSatang: Satang } {
     const fiscal = this.host.getFiscalConfigOnDb(db);
     const modRows = db
       .prepare(`SELECT id, price_delta_satang AS priceDeltaSatang FROM modifiers`)
@@ -317,6 +322,24 @@ export class HeldBillsDomain {
         discountSatang = 0;
       }
     }
+
+    return { subtotalSatang, discountSatang };
+  }
+
+  public computeHeldBillTotalSatangOnDb(
+    db: DatabaseSync,
+    cart: ReadonlyArray<HeldBillCartLineDto>,
+    taxMode: TaxMode,
+    discountMode?: 'BAHT' | 'PERCENT' | undefined,
+    discountInput?: string | undefined
+  ): Satang {
+    const fiscal = this.host.getFiscalConfigOnDb(db);
+    const { subtotalSatang, discountSatang } = this.computeHeldBillDiscountBreakdownOnDb(
+      db,
+      cart,
+      discountMode,
+      discountInput
+    );
 
     return computeOrderFinancialTotals({
       subtotalSatang,
@@ -432,6 +455,7 @@ export class HeldBillsDomain {
     claimToken?: string | undefined;
     keepClaim?: boolean | undefined;
     authorizedByManagerId?: string | undefined;
+    enforceCashierDiscountPolicy?: boolean | undefined;
     voidReason?: string | undefined;
   }): Promise<HeldBillRecordDto[]> {
     const outletId = input.outletId ?? 'OUTLET-HQ';
@@ -583,6 +607,56 @@ export class HeldBillsDomain {
             : []),
         ])
       );
+
+      const nextDiscBreakdown = this.computeHeldBillDiscountBreakdownOnDb(
+        db,
+        normalizedCart,
+        discountMode,
+        discountInput
+      );
+
+      // NEW-03: Enforce Cashier Discount RBAC on held bills (0% increase on kitchen-dispatched held bills; <=10% on normal bills)
+      const existingIsKitchenDispatched =
+        existingBill !== null && this.isHeldBillKitchenDispatched(existingBill);
+      const prevDiscSatang = existingBill
+        ? this.computeHeldBillDiscountBreakdownOnDb(
+            db,
+            existingBill.cart,
+            existingBill.discountMode,
+            existingBill.discountInput
+          ).discountSatang
+        : 0;
+
+      if (input.enforceCashierDiscountPolicy && !input.authorizedByManagerId) {
+        if (existingIsKitchenDispatched && nextDiscBreakdown.discountSatang > prevDiscSatang) {
+          throw new Error(
+            'HTTP 403 Forbidden: ห้ามใส่หรือเพิ่มส่วนลดบนบิลพักที่ส่งครัวแล้วโดยไม่มีรหัสอนุมัติ PIN ผู้จัดการ'
+          );
+        }
+        if (
+          BigInt(nextDiscBreakdown.discountSatang) * 10_000n >
+          BigInt(nextDiscBreakdown.subtotalSatang) * 1_000n
+        ) {
+          throw new Error(
+            'HTTP 403 Forbidden: สิทธิ์ CASHIER สามารถให้ส่วนลดได้สูงสุด 10% ต่อบิล หากเกินกว่านี้ต้องให้ MANAGER หรือ OWNER กดรหัส PIN อนุมัติ'
+          );
+        }
+      } else if (
+        existingIsKitchenDispatched &&
+        input.authorizedByManagerId &&
+        nextDiscBreakdown.discountSatang > prevDiscSatang
+      ) {
+        db.prepare(
+          `INSERT INTO security_audit_logs (
+             event_type, actor_user_id, target_key, old_value_redacted, new_value_redacted
+           ) VALUES ('HELD_BILL_DISCOUNT_AUTHORIZED', ?, ?, ?, ?)`
+        ).run(
+          input.authorizedByManagerId,
+          `${billId} (${existingBill.referenceLabel})`,
+          String(prevDiscSatang),
+          String(nextDiscBreakdown.discountSatang)
+        );
+      }
 
       const recomputedTotalSatang =
         normalizedCart.length > 0

@@ -6,6 +6,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   allocateLandedCostExact,
+  assertNonNegativeSafeInt,
+  assertPositiveSafeInt,
+  assertSafeInt,
   computeNewMovingAverageCost,
   type MicroBaht,
   type MilliUnit,
@@ -92,6 +95,17 @@ export class InventoryPoTransferDomain {
   public async receivePurchaseOrderWithLandedCosts(
     input: CreatePurchaseOrderInput
   ): Promise<PoReceiveResult> {
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      throw new Error('HTTP 400 receivePurchaseOrderWithLandedCosts requires at least 1 item');
+    }
+    for (const item of input.items) {
+      assertPositiveSafeInt(item.orderedQtyMilli, 'items[].orderedQtyMilli');
+      assertPositiveSafeInt(item.receivedQtyMilli, 'items[].receivedQtyMilli');
+      assertNonNegativeSafeInt(item.baseUnitCostMicroBaht, 'items[].baseUnitCostMicroBaht');
+    }
+    for (const lc of input.landedCosts) {
+      assertNonNegativeSafeInt(lc.amountSatang, 'landedCosts[].amountSatang');
+    }
     return this.host.executeWriteImmediate((db) => {
       const poId = `PO-${randomUUID()}`;
       const totalLandedCostSatang = input.landedCosts.reduce((s, c) => s + c.amountSatang, 0);
@@ -254,6 +268,7 @@ export class InventoryPoTransferDomain {
     referenceId: string;
     performedByUserId: string;
   }): Promise<{ stockBeforeMilli: MilliUnit; stockAfterMilli: MilliUnit; unitCostMicroBaht: MicroBaht }> {
+    assertSafeInt(params.quantityDeltaMilli, 'quantityDeltaMilli');
     return this.host.executeWriteImmediate((db) => {
       const lvl = db
         .prepare(
@@ -320,19 +335,27 @@ export class InventoryPoTransferDomain {
     mismatches: Array<{ variantId: string; ledgerSumMilli: number; levelStockMilli: number }>;
   } {
     return this.host.executeRead((db) => {
+      // BUG-18: Check UNION of inventory_levels AND inventory_transactions so orphan ledger rows are always caught
       const rows = db
         .prepare(
-          `SELECT
-             il.variant_id AS variantId,
-             il.in_stock_milli AS levelStockMilli,
-             COALESCE(SUM(tx.quantity_change_milli), 0) AS ledgerSumMilli
-           FROM inventory_levels il
-           LEFT JOIN inventory_transactions tx
-             ON tx.outlet_id = il.outlet_id AND tx.variant_id = il.variant_id
-           WHERE il.outlet_id = ?
-           GROUP BY il.variant_id, il.in_stock_milli`
+          `WITH all_variants AS (
+             SELECT variant_id FROM inventory_levels WHERE outlet_id = ?
+             UNION
+             SELECT variant_id FROM inventory_transactions WHERE outlet_id = ?
+           )
+           SELECT
+             av.variant_id AS variantId,
+             COALESCE(il.in_stock_milli, 0) AS levelStockMilli,
+             COALESCE((
+               SELECT SUM(tx.quantity_change_milli)
+               FROM inventory_transactions tx
+               WHERE tx.outlet_id = ? AND tx.variant_id = av.variant_id
+             ), 0) AS ledgerSumMilli
+           FROM all_variants av
+           LEFT JOIN inventory_levels il
+             ON il.outlet_id = ? AND il.variant_id = av.variant_id`
         )
-        .all(outletId) as Array<{
+        .all(outletId, outletId, outletId, outletId) as Array<{
           variantId: string;
           levelStockMilli: number;
           ledgerSumMilli: number;
@@ -387,9 +410,14 @@ export class InventoryPoTransferDomain {
         input.destinationOutletId
       );
 
+      // BUG-17: Fall back to item_variants.default_purchase_cost_micro_baht when inventory_levels row does not yet exist
       const getLevel = db.prepare(
-        `SELECT in_stock_milli, average_cost_micro_baht
-         FROM inventory_levels WHERE outlet_id = ? AND variant_id = ?`
+        `SELECT
+           il.in_stock_milli,
+           COALESCE(il.average_cost_micro_baht, v.default_purchase_cost_micro_baht, 0) AS average_cost_micro_baht
+         FROM item_variants v
+         LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?
+         WHERE v.id = ?`
       );
       const upsertLevel = db.prepare(
         `INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
@@ -419,15 +447,19 @@ export class InventoryPoTransferDomain {
       }> = [];
 
       for (const item of input.items) {
-        if (item.quantityMilli <= 0) {
-          throw new RangeError(`Transfer quantityMilli must be > 0 for ${item.variantId}`);
-        }
+        const quantityMilli = assertPositiveSafeInt(
+          item.quantityMilli,
+          `items[].quantityMilli (${item.variantId})`
+        );
         const lvl = getLevel.get(input.sourceOutletId, item.variantId) as
-          | { in_stock_milli: number; average_cost_micro_baht: number }
+          | { in_stock_milli: number | null; average_cost_micro_baht: number }
           | undefined;
-        const stockBefore = Number(lvl?.in_stock_milli ?? 0);
-        const unitCostMicro = Number(lvl?.average_cost_micro_baht ?? 0);
-        const stockAfter = stockBefore - item.quantityMilli;
+        if (!lvl) {
+          throw new Error(`HTTP 404 Variant not found: ${item.variantId}`);
+        }
+        const stockBefore = Number(lvl.in_stock_milli ?? 0);
+        const unitCostMicro = Number(lvl.average_cost_micro_baht ?? 0);
+        const stockAfter = stockBefore - quantityMilli;
 
         insertTransferItem.run(
           `TOI-${randomUUID()}`,
@@ -611,9 +643,14 @@ export class InventoryPoTransferDomain {
          ) VALUES (?, ?, ?, 'IN_PROGRESS', 0, ?)`
       ).run(inventoryCountId, input.countNumber, input.outletId, input.createdByUserId);
 
+      // BUG-17: Fall back to item_variants.default_purchase_cost_micro_baht when inventory_levels row does not yet exist
       const getLevel = db.prepare(
-        `SELECT in_stock_milli, average_cost_micro_baht
-         FROM inventory_levels WHERE outlet_id = ? AND variant_id = ?`
+        `SELECT
+           il.in_stock_milli,
+           COALESCE(il.average_cost_micro_baht, v.default_purchase_cost_micro_baht, 0) AS average_cost_micro_baht
+         FROM item_variants v
+         LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?
+         WHERE v.id = ?`
       );
       const upsertLevel = db.prepare(
         `INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
@@ -647,12 +684,19 @@ export class InventoryPoTransferDomain {
       }> = [];
 
       for (const item of input.items) {
+        const countedStockMilli = assertNonNegativeSafeInt(
+          item.countedStockMilli,
+          `items[].countedStockMilli (${item.variantId})`
+        );
         const lvl = getLevel.get(input.outletId, item.variantId) as
-          | { in_stock_milli: number; average_cost_micro_baht: number }
+          | { in_stock_milli: number | null; average_cost_micro_baht: number }
           | undefined;
-        const expectedStockMilli = Number(lvl?.in_stock_milli ?? 0);
-        const snapshotUnitCostMicroBaht = Number(lvl?.average_cost_micro_baht ?? 0);
-        const varianceMilli = item.countedStockMilli - expectedStockMilli;
+        if (!lvl) {
+          throw new Error(`HTTP 404 Variant not found: ${item.variantId}`);
+        }
+        const expectedStockMilli = Number(lvl.in_stock_milli ?? 0);
+        const snapshotUnitCostMicroBaht = Number(lvl.average_cost_micro_baht ?? 0);
+        const varianceMilli = countedStockMilli - expectedStockMilli;
 
         // varianceCostSatang = round(varianceMilli * snapshotUnitCostMicroBaht / 10,000,000)
         const varianceCostSatang = Number(

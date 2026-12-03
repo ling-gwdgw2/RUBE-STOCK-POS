@@ -238,7 +238,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   };
 
   const shiftTooltipLabel = bootstrap.activeShift
-    ? showExpectedDrawer
+    ? showExpectedDrawer && bootstrap.activeShift.expectedCashSatang !== null
       ? `${bootstrap.activeShift.shiftNumber} · ${formatMoney(bootstrap.activeShift.expectedCashSatang, fiscal.currencyCode)}`
       : `${bootstrap.activeShift.shiftNumber} · ${t('nav.shiftOpenBadge')}`
     : '';
@@ -391,7 +391,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               showRailTooltip(
                 e.currentTarget,
                 bootstrap.activeShift!.shiftNumber,
-                showExpectedDrawer
+                showExpectedDrawer && bootstrap.activeShift!.expectedCashSatang !== null
                   ? formatMoney(bootstrap.activeShift!.expectedCashSatang, fiscal.currencyCode)
                   : t('nav.shiftOpenBadge')
               );
@@ -403,7 +403,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               showRailTooltip(
                 e.currentTarget,
                 bootstrap.activeShift!.shiftNumber,
-                showExpectedDrawer
+                showExpectedDrawer && bootstrap.activeShift!.expectedCashSatang !== null
                   ? formatMoney(bootstrap.activeShift!.expectedCashSatang, fiscal.currencyCode)
                   : t('nav.shiftOpenBadge')
               );
@@ -427,7 +427,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 {bootstrap.activeShift.shiftNumber}
               </div>
               <div className="truncate text-[11px] text-ink-muted tabular-nums-google">
-                {showExpectedDrawer
+                {showExpectedDrawer && bootstrap.activeShift.expectedCashSatang !== null
                   ? formatMoney(bootstrap.activeShift.expectedCashSatang, fiscal.currencyCode)
                   : t('nav.shiftOpenBadge')}
               </div>

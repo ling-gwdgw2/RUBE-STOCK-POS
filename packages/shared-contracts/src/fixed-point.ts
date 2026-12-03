@@ -42,6 +42,33 @@ export function toSafeFixedPointNumber(value: bigint, context = 'Fixed-point con
 }
 
 /**
+ * Strict integer validation guards to ensure NaN, Infinity, strings, or floating-point values
+ * never enter SQLite INTEGER fixed-point columns (`*_satang`, `*_milli`, `*_micro_baht`).
+ */
+export function assertSafeInt(value: unknown, fieldName: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw new RangeError(`HTTP 400 Invalid integer for ${fieldName}: ${String(value)}`);
+  }
+  return value;
+}
+
+export function assertNonNegativeSafeInt(value: unknown, fieldName: string): number {
+  const n = assertSafeInt(value, fieldName);
+  if (n < 0) {
+    throw new RangeError(`HTTP 400 ${fieldName} must be >= 0, got ${n}`);
+  }
+  return n;
+}
+
+export function assertPositiveSafeInt(value: unknown, fieldName: string): number {
+  const n = assertSafeInt(value, fieldName);
+  if (n <= 0) {
+    throw new RangeError(`HTTP 400 ${fieldName} must be > 0, got ${n}`);
+  }
+  return n;
+}
+
+/**
  * 128-bit Intermediate Round-Half-Away-From-Zero Division (`round_div(a, b)` in ARCHITECTURE.md Section 5).
  * Prevents 64-bit integer overflow and guarantees symmetric rounding for positive and negative values.
  */

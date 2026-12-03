@@ -9,6 +9,12 @@ import { DEV_SQLCIPHER_RAW_HEX_KEY_64, type FirstRunOnboardingInput } from '../.
 import type { PrinterHardwareConfig } from '../../../../hal-drivers/src/printer/mod.ts';
 import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { resolveProfileFeatureFlags } from '../../profiles/profile-config.ts';
+import {
+  sanitizeCatalogForRole,
+  sanitizeDrawerMovementsForRole,
+  sanitizeRecentOrdersForRole,
+  sanitizeShiftForRole,
+} from '../server-rbac-sanitizers.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 export async function tryHandleOnboardingAndBootstrapRoutes(
@@ -225,19 +231,22 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
       return true;
     }
 
+    const terminalId = ctx.resolveTerminalId(req, url.searchParams.get('terminalId'));
     const autoOpenShift = url.searchParams.get('autoOpenShift') !== 'false';
     if (autoOpenShift) {
-      await ctx.ensureActiveShiftOpen(outletId);
+      await ctx.ensureActiveShiftOpen(outletId, terminalId, sessionUser?.id);
     } else {
       await ctx.ensureSeededIfAppropriate();
     }
 
     const { profile, featureFlags } =
       ctx.securityController.getActiveProfileWithFeatureFlags();
-    const activeShift = ctx.ipc.getActiveShift(outletId, 'POS-TERM-01');
-    const catalog = ctx.ipc.getInventoryCatalog(outletId);
-    const catalogDetailed = ctx.hydrateCatalogVariantImages(
-      ctx.ipc.listCatalogVariantsDetailed(outletId)
+    const rawActiveShift = ctx.ipc.getActiveShift(outletId, terminalId);
+    const activeShift = sanitizeShiftForRole(rawActiveShift, sessionUser);
+    const catalog = sanitizeCatalogForRole(ctx.ipc.getInventoryCatalog(outletId), sessionUser);
+    const catalogDetailed = sanitizeCatalogForRole(
+      ctx.hydrateCatalogVariantImages(ctx.ipc.listCatalogVariantsDetailed(outletId)),
+      sessionUser
     );
     const categories = ctx.ipc.listCategories();
     const suppliers = ctx.ipc.listSuppliers();
@@ -246,11 +255,20 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
     const modifiers = ctx.ipc.listModifiers();
     const modifierGroups = ctx.ipc.listModifierGroupsWithModifiers();
     const kdsTickets = ctx.ipc.listKitchenOrdersAllStations(outletId, false);
-    const recentOrders = ctx.ipc.listRecentSalesOrders(outletId, 100);
+    const recentOrders = sanitizeRecentOrdersForRole(
+      ctx.ipc.listRecentSalesOrders(outletId, 100),
+      sessionUser
+    );
     const heldBills = ctx.getHeldBillsForOutlet(outletId);
-    const shiftsHistory = ctx.ipc.listShiftsHistory(outletId, 15);
-    const drawerMovements = activeShift
-      ? ctx.ipc.listCashDrawerMovements(activeShift.id)
+    const shiftsHistory = ctx.ipc
+      .listShiftsHistory(outletId, 15)
+      .map((s) => sanitizeShiftForRole(s, sessionUser)!);
+    const drawerMovements = rawActiveShift
+      ? sanitizeDrawerMovementsForRole(
+          ctx.ipc.listCashDrawerMovements(rawActiveShift.id),
+          rawActiveShift.status === 'OPEN',
+          sessionUser
+        )
       : [];
     const staffUsers = ctx.ipc.listStaffUsers();
     const storeSettings = ctx.ipc.getStoreIdentitySettings(outletId);

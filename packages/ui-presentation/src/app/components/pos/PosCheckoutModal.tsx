@@ -49,12 +49,16 @@ export interface PosCheckoutModalProps {
   setSlipMiniQrInput: Dispatch<SetStateAction<string>>;
   setSlipVerificationModal: Dispatch<SetStateAction<SlipConfirmationModalDto | null>>;
   setSplitCashBahtInput: Dispatch<SetStateAction<string>>;
+  setSplitCashTenderedBahtInput: Dispatch<SetStateAction<string>>;
   setSplitSecondMethod: Dispatch<SetStateAction<"PROMPTPAY_QR" | "CARD">>;
   simulationModeEnabled: boolean;
   slipMiniQrInput: string;
   slipVerificationModal: SlipConfirmationModalDto | null;
   splitCashBahtInput: string;
+  splitCashTenderedBahtInput: string;
   splitCashSatang: number;
+  splitCashTenderedSatang: number;
+  splitCashChangeSatang: number;
   splitRemainingSatang: number;
   splitSecondMethod: "PROMPTPAY_QR" | "CARD";
   taxMode: TaxMode;
@@ -98,12 +102,16 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
   setSlipMiniQrInput,
   setSlipVerificationModal,
   setSplitCashBahtInput,
+  setSplitCashTenderedBahtInput,
   setSplitSecondMethod,
   simulationModeEnabled,
   slipMiniQrInput,
   slipVerificationModal,
   splitCashBahtInput,
+  splitCashTenderedBahtInput,
   splitCashSatang,
+  splitCashTenderedSatang,
+  splitCashChangeSatang,
   splitRemainingSatang,
   splitSecondMethod,
   taxMode,
@@ -129,9 +137,10 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
             ].map((tabItem) => {
               const Icon = tabItem.icon;
               const active = paymentTab === tabItem.id;
+              // BUG-01: When net payable is 0 (100% discount / complimentary), restrict to Cash complimentary checkout
               const tabDisabled =
                 cartSummary.totalSatang <= 0 &&
-                (tabItem.id === 'PROMPTPAY_QR' || tabItem.id === 'SPLIT');
+                (tabItem.id === 'PROMPTPAY_QR' || tabItem.id === 'CARD' || tabItem.id === 'SPLIT');
               return (
                 <button
                   key={tabItem.id}
@@ -803,6 +812,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                               type="button"
                               onClick={() => {
                                 setSplitCashBahtInput(moneyInput(preset.satang));
+                                setSplitCashTenderedBahtInput('');
                                 setSlipVerificationModal(null);
                                 const rem = Math.max(0, cartSummary.totalSatang - preset.satang);
                                 if (splitSecondMethod === 'PROMPTPAY_QR' && rem > 0) {
@@ -814,6 +824,47 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                               {preset.label}
                             </button>
                           ))}
+                      </div>
+
+                      {/* BUG-07: Optional actual cash tendered + live change calculation for Split CASH leg */}
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-[4px] border border-hairline bg-surface-1 p-3">
+                        <div>
+                          <label
+                            htmlFor={`${uid}-split-cash-tendered`}
+                            className="block text-[11px] font-medium text-ink-muted mb-1"
+                          >
+                            {pick(
+                              'เงินสดที่ลูกค้ายื่นให้จริง (เว้นว่าง = พอดี)',
+                              'ເງິນສົດທີ່ລູກຄ້າຍື່ນໃຫ້ຈິງ (ປະຫວ່າງ = ພໍດີ)',
+                              'Cash Tendered for Part 1 (blank = exact)'
+                            )}
+                          </label>
+                          <input
+                            id={`${uid}-split-cash-tendered`}
+                            type="text"
+                            inputMode="decimal"
+                            value={splitCashTenderedBahtInput}
+                            onChange={(e) => setSplitCashTenderedBahtInput(e.target.value)}
+                            placeholder={moneyInput(splitCashSatang)}
+                            className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-sm font-medium text-ink tabular-nums-google ${UI_INTERACTION.focusControl}`}
+                          />
+                        </div>
+                        <div className="flex flex-col justify-center rounded-[4px] border border-hairline bg-canvas px-3 py-1.5">
+                          <span className="text-[11px] text-ink-muted">
+                            {pick('เงินทอนส่วนเงินสด', 'ເງິນທອນສ່ວນເງິນສົດ', 'Cash Leg Change')}
+                          </span>
+                          <span
+                            className={`font-google-display text-lg font-medium tabular-nums-google ${
+                              splitCashTenderedSatang < splitCashSatang
+                                ? 'text-danger'
+                                : 'text-primary'
+                            }`}
+                          >
+                            {splitCashTenderedSatang < splitCashSatang
+                              ? pick('รับเงินไม่พอ', 'ຮັບເງິນບໍ່ພໍ', 'Insufficient')
+                              : money(splitCashChangeSatang)}
+                          </span>
+                        </div>
                       </div>
                     </div>
 

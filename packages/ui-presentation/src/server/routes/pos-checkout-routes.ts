@@ -20,6 +20,8 @@ import {
   type ForeignTenderCurrencyCode,
 } from '../../../../shared-contracts/src/currency.ts';
 import {
+  assertNonNegativeSafeInt,
+  assertPositiveSafeInt,
   formatMilliUnitsToQtyString,
   type TaxMode,
 } from '../../../../shared-contracts/src/fixed-point.ts';
@@ -28,6 +30,7 @@ import type {
   SplitPaymentLegInput,
 } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { localizeServerMessage } from '../server-error-i18n.ts';
+import { sanitizeRecentOrdersForRole } from '../server-rbac-sanitizers.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 export async function tryHandlePosCheckoutAndHeldRoutes(
@@ -135,16 +138,25 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
         selectedModifierIds?: string[];
       }>;
     }>(req);
-    const settings = ctx.ipc.getStoreIdentitySettings(body.outletId ?? 'OUTLET-HQ');
+    const outletId = body.outletId ?? 'OUTLET-HQ';
+    const settings = ctx.ipc.getStoreIdentitySettings(outletId);
     const fiscal = ctx.ipc.getFiscalConfig();
+    const discountSatang =
+      body.discountSatang === undefined
+        ? 0
+        : assertNonNegativeSafeInt(body.discountSatang, 'discountSatang');
     const totals = ctx.computeCartTotals(
       body.lines ?? [],
-      Number(body.discountSatang ?? 0),
-      body.taxMode ?? fiscal.defaultTaxMode
+      discountSatang,
+      body.taxMode ?? fiscal.defaultTaxMode,
+      {
+        enforceCatalogPricing: sessionUser?.role === 'CASHIER',
+        outletId,
+      }
     );
     const targetAmountSatang =
-      body.overrideAmountSatang && body.overrideAmountSatang > 0
-        ? Number(body.overrideAmountSatang)
+      body.overrideAmountSatang !== undefined
+        ? assertPositiveSafeInt(body.overrideAmountSatang, 'overrideAmountSatang')
         : totals.totalSatang;
 
     if (fiscal.countryCode === 'LA') {
@@ -199,14 +211,21 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       }>;
     }>(req);
     const fiscal = ctx.ipc.getFiscalConfig();
+    const discountSatang =
+      body.discountSatang === undefined
+        ? 0
+        : assertNonNegativeSafeInt(body.discountSatang, 'discountSatang');
     const totals = ctx.computeCartTotals(
       body.lines ?? [],
-      Number(body.discountSatang ?? 0),
-      body.taxMode ?? fiscal.defaultTaxMode
+      discountSatang,
+      body.taxMode ?? fiscal.defaultTaxMode,
+      {
+        enforceCatalogPricing: sessionUser?.role === 'CASHIER',
+      }
     );
     const expectedSatang =
-      body.overrideAmountSatang && body.overrideAmountSatang > 0
-        ? Number(body.overrideAmountSatang)
+      body.overrideAmountSatang !== undefined
+        ? assertPositiveSafeInt(body.overrideAmountSatang, 'overrideAmountSatang')
         : totals.totalSatang;
 
     const reqLocale = ctx.getSafeRequestLocale(req);
@@ -278,6 +297,8 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     const body = await ctx.readJsonBody<{
       idempotencyKey?: string;
       outletId?: string;
+      terminalId?: string;
+      shiftId?: string;
       cashierId?: string;
       orderType?: CheckoutOrderRequest['orderType'];
       tableOrQueueNo?: string;
@@ -309,47 +330,96 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     }>(req);
 
     const outletId = body.outletId ?? 'OUTLET-HQ';
-    await ctx.ensureActiveShiftOpen(outletId);
-    const activeShift = ctx.ipc.getActiveShift(outletId, 'POS-TERM-01');
-    if (!activeShift) {
-      throw new Error('No active OPEN cashier shift found. Please open a shift before checkout.');
+    const terminalId = ctx.resolveTerminalId(req, body.terminalId);
+    const explicitShiftId =
+      typeof body.shiftId === 'string' && body.shiftId.trim() ? body.shiftId.trim() : undefined;
+    if (!explicitShiftId) {
+      await ctx.ensureActiveShiftOpen(outletId, terminalId, sessionUser?.id ?? body.cashierId);
+    }
+    const activeShift = explicitShiftId
+      ? null
+      : ctx.ipc.getActiveShift(outletId, terminalId);
+    const resolvedShiftId = explicitShiftId ?? activeShift?.id;
+    if (!resolvedShiftId) {
+      throw new Error(
+        `HTTP 409 No active OPEN cashier shift found for terminal ${terminalId}. Please open a shift before checkout.`
+      );
     }
 
     const fiscal = ctx.ipc.getFiscalConfig();
     const taxMode: TaxMode = body.taxMode ?? fiscal.defaultTaxMode;
-    const discountSatang = Number(body.discountSatang ?? 0);
+    // BUG-03: Strict safe-integer validation (reject NaN, strings, floats, negative values)
+    const discountSatang =
+      body.discountSatang === undefined
+        ? 0
+        : assertNonNegativeSafeInt(body.discountSatang, 'discountSatang');
     const hasSplit = Boolean(body.splitPayments && body.splitPayments.length > 0);
     const isPureCash = !hasSplit && body.paymentMethod === 'CASH';
-    const totals = ctx.computeCartTotals(body.lines ?? [], discountSatang, taxMode, {
-      applyCashRounding: isPureCash,
+    const { managerUserId } = ctx.resolveOptionalOverrideApprover(req, sessionUser);
+    const isCashierWithoutOverride =
+      (sessionUser?.role === 'CASHIER' || (ctx.enforceApiSessionAuth && !sessionUser)) &&
+      !managerUserId;
+
+    const checkoutLines = (body.lines ?? []).map((l) => {
+      const qtyMilli = assertPositiveSafeInt(l.quantityMilli, 'lines[].quantityMilli');
+      const unitPriceSatang = assertNonNegativeSafeInt(l.unitPriceSatang, 'lines[].unitPriceSatang');
+      let overrideLineTotalSatang: number | undefined;
+      if (l.overrideLineTotalSatang !== undefined) {
+        overrideLineTotalSatang = assertNonNegativeSafeInt(
+          l.overrideLineTotalSatang,
+          'lines[].overrideLineTotalSatang'
+        );
+      }
+      return {
+        variantId: l.variantId,
+        quantityMilli: qtyMilli,
+        unitPriceSatang,
+        ...(overrideLineTotalSatang !== undefined ? { overrideLineTotalSatang } : {}),
+        selectedModifierIds: l.selectedModifierIds ?? [],
+        ...(l.skipKds ? { skipKds: true } : {}),
+        ...(typeof l.notes === 'string' && l.notes.trim() ? { notes: l.notes.trim() } : {}),
+      };
     });
-    const checkoutLines = (body.lines ?? []).map((l) => ({
-      variantId: l.variantId,
-      quantityMilli: Number(l.quantityMilli),
-      unitPriceSatang: Number(l.unitPriceSatang),
-      ...(ctx.isValidOverrideLineTotalSatang(l.overrideLineTotalSatang)
-        ? { overrideLineTotalSatang: l.overrideLineTotalSatang }
-        : {}),
-      selectedModifierIds: l.selectedModifierIds ?? [],
-      ...(l.skipKds ? { skipKds: true } : {}),
-      ...(typeof l.notes === 'string' && l.notes.trim() ? { notes: l.notes.trim() } : {}),
-    }));
+
+    let validatedSplitPayments: SplitPaymentLegInput[] | undefined;
+    if (hasSplit && body.splitPayments) {
+      validatedSplitPayments = body.splitPayments.map((leg) => ({
+        ...leg,
+        amountSatang: assertPositiveSafeInt(leg.amountSatang, 'splitPayments[].amountSatang'),
+        ...(leg.cashTenderedSatang !== undefined
+          ? {
+              cashTenderedSatang: assertNonNegativeSafeInt(
+                leg.cashTenderedSatang,
+                'splitPayments[].cashTenderedSatang'
+              ),
+            }
+          : {}),
+      }));
+    }
 
     const idempotencyKey =
       typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8
         ? body.idempotencyKey.trim()
         : `IDEM-UI-${Date.now()}-${ctx.checkoutSequenceCounter++}`;
     const hasForeignCashTender = isPureCash && Boolean(body.foreignTenderCurrency);
-    const cashTendered =
-      isPureCash && !hasForeignCashTender
-        ? Math.max(totals.totalSatang, Number(body.cashTenderedSatang ?? totals.totalSatang))
-        : undefined;
+    // BUG-03: NEVER silently round up insufficient cashTenderedSatang with Math.max(); pass validated integer directly to Engine!
+    let cashTendered: number | undefined;
+    if (isPureCash && !hasForeignCashTender && body.cashTenderedSatang !== undefined) {
+      cashTendered = assertNonNegativeSafeInt(body.cashTenderedSatang, 'cashTenderedSatang');
+    }
+    let validatedForeignAmount: number | undefined;
+    if (hasForeignCashTender && body.foreignTenderCurrency) {
+      validatedForeignAmount = assertPositiveSafeInt(
+        body.foreignTenderAmountSatang,
+        'foreignTenderAmountSatang'
+      );
+    }
 
     const order = await ctx.ipc.checkoutSalesOrder({
       idempotencyKey,
       outletId,
-      terminalId: 'POS-TERM-01',
-      shiftId: activeShift.id,
+      terminalId,
+      shiftId: resolvedShiftId,
       cashierId: sessionUser?.id ?? body.cashierId ?? 'USR-CASHIER-01',
       orderType: body.orderType ?? 'TAKEAWAY',
       ...(body.tableOrQueueNo !== undefined ? { tableOrQueueNo: body.tableOrQueueNo } : {}),
@@ -357,30 +427,45 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       discountSatang,
       paymentMethod: body.paymentMethod,
       ...(cashTendered !== undefined ? { cashTenderedSatang: cashTendered } : {}),
-      ...(hasForeignCashTender && body.foreignTenderCurrency
+      ...(hasForeignCashTender && body.foreignTenderCurrency && validatedForeignAmount !== undefined
         ? {
             foreignTenderCurrency: body.foreignTenderCurrency,
-            foreignTenderAmountSatang: Number(body.foreignTenderAmountSatang ?? 0),
+            foreignTenderAmountSatang: validatedForeignAmount,
           }
         : {}),
       ...(body.slipTransRefRaw !== undefined ? { slipTransRefRaw: body.slipTransRefRaw } : {}),
       ...(body.slipSenderBankCode !== undefined
         ? { slipSenderBankCode: body.slipSenderBankCode }
         : {}),
-      ...(hasSplit ? { splitPayments: body.splitPayments } : {}),
+      ...(validatedSplitPayments ? { splitPayments: validatedSplitPayments } : {}),
       ...(body.skipKdsEnqueue ? { skipKdsEnqueue: true } : {}),
       ...(body.heldBillId?.trim() ? { heldBillId: body.heldBillId.trim() } : {}),
       ...(body.expectedHeldBillVersion !== undefined
-        ? { expectedHeldBillVersion: Number(body.expectedHeldBillVersion) }
+        ? {
+            expectedHeldBillVersion: assertPositiveSafeInt(
+              body.expectedHeldBillVersion,
+              'expectedHeldBillVersion'
+            ),
+          }
         : {}),
       ...(body.heldBillClaimToken?.trim()
         ? { heldBillClaimToken: body.heldBillClaimToken.trim() }
         : {}),
+      enforceCatalogPricing: isCashierWithoutOverride,
+      enforceCashierDiscountPolicy: isCashierWithoutOverride,
+      ...(managerUserId ? { authorizedByManagerId: managerUserId } : {}),
       lines: checkoutLines,
     });
 
-    if (order.slipTransRefHash) {
-      commitVerifiedBotSlipHash(order.slipTransRefHash, ctx.usedSlipHashes);
+    // BUG-05: Commit ALL verified QR slip hashes across single & multi-QR split legs
+    const slipHashesToCommit =
+      order.slipTransRefHashes && order.slipTransRefHashes.length > 0
+        ? order.slipTransRefHashes
+        : order.slipTransRefHash
+          ? [order.slipTransRefHash]
+          : [];
+    for (const h of slipHashesToCommit) {
+      commitVerifiedBotSlipHash(h, ctx.usedSlipHashes);
     }
 
     // Automatically settle table QR orders/service calls and revoke active Table QR session when that table settles its bill
@@ -403,6 +488,43 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     const hasCashLeg = order.payments.some((p) => p.paymentMethod === 'CASH');
     const fmt = (satang: number) => formatMoney(satang, fiscal.currencyCode);
     const vatPctLabel = formatVatRatePercent(fiscal.vatRateBps);
+    const defaultUnit =
+      fiscal.receiptLocale === 'en' ? 'pcs' : fiscal.countryCode === 'LA' ? 'ອັນ' : 'ชิ้น';
+
+    // NEW-04: Always construct receipt lines from committed `order.lines` (NEVER from incoming request body!)
+    const receiptLines = order.lines.map((l) => {
+      const modsText = l.selectedModifiers.map((m) => m.name).join(', ');
+      return {
+        itemName: l.itemName,
+        quantityFormatted: formatMilliUnitsToQtyString(l.quantityMilli, l.unitName ?? defaultUnit),
+        lineTotalFormatted: fmt(l.lineTotalSatang),
+        ...(modsText ? { modifiersText: modsText } : {}),
+      };
+    });
+
+    // BUG-06: Pass splitPaymentLines BEFORE rasterization so split legs are encoded into 203-DPI ESC/POS bitmap
+    const splitPaymentLines =
+      order.payments.length > 1
+        ? (() => {
+            const splitPrefix =
+              fiscal.receiptLocale === 'lo'
+                ? '  • ແຍກຈ່າຍ'
+                : fiscal.receiptLocale === 'en'
+                  ? '  • Split'
+                  : '  • แยกจ่าย';
+            return order.payments.map((p) => {
+              const methodDisplay =
+                p.paymentMethod === 'PROMPTPAY_QR' && fiscal.countryCode === 'LA'
+                  ? 'LAOQR / OnePay'
+                  : p.paymentMethod;
+              return `${splitPrefix} ${methodDisplay}: ${fmt(p.amountSatang)}${p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''}`;
+            });
+          })()
+        : undefined;
+
+    const displayedManualDiscountSatang =
+      order.manualDiscountSatang ??
+      Math.max(0, order.discountSatang - (order.cashRoundingDiscountSatang ?? 0));
 
     const renderedJob = renderThaiReceiptAbbEscPosJob({
       storeName: settings.storeName,
@@ -416,9 +538,9 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       receiptLocale: fiscal.receiptLocale,
       vatRatePercentLabel: vatPctLabel,
       taxMode: order.taxMode,
-      lines: totals.formattedLines,
+      lines: receiptLines,
       subtotalFormatted: fmt(order.subtotalSatang),
-      discountFormatted: fmt(order.discountSatang),
+      discountFormatted: fmt(displayedManualDiscountSatang),
       ...(order.cashRoundingDiscountSatang && order.cashRoundingDiscountSatang > 0
         ? { cashRoundingDiscountFormatted: fmt(order.cashRoundingDiscountSatang) }
         : {}),
@@ -426,6 +548,8 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       taxFormatted: fmt(order.taxSatang),
       totalFormatted: fmt(order.totalSatang),
       paymentMethod: order.paymentMethod,
+      paymentSummaryLabel: order.paymentSummaryLabel,
+      ...(splitPaymentLines ? { splitPaymentLines } : {}),
       ...(order.cashTenderedSatang !== null
         ? { cashTenderedFormatted: fmt(order.cashTenderedSatang) }
         : {}),
@@ -439,27 +563,6 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       kickCashDrawer: hasCashLeg && printerCfg.autoKickDrawerOnCash,
       widthPx,
     });
-
-    // Append explicit split payment lines onto formattedTextLines when multiple legs exist
-    if (order.payments.length > 1) {
-      const splitPrefix =
-        fiscal.receiptLocale === 'lo'
-          ? '  • ແຍກຈ່າຍ'
-          : fiscal.receiptLocale === 'en'
-            ? '  • Split'
-            : '  • แยกจ่าย';
-      renderedJob.formattedTextLines.splice(
-        renderedJob.formattedTextLines.length - 1,
-        0,
-        ...order.payments.map((p) => {
-          const methodDisplay =
-            p.paymentMethod === 'PROMPTPAY_QR' && fiscal.countryCode === 'LA'
-              ? 'LAOQR / OnePay'
-              : p.paymentMethod;
-          return `${splitPrefix} ${methodDisplay}: ${fmt(p.amountSatang)}${p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''}`;
-        })
-      );
-    }
 
     const spoolResult = ctx.printerSpooler.submitPrintJob({
       salesOrderId: order.salesOrderId,
@@ -495,7 +598,10 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     const outletId = url.searchParams.get('outletId') ?? 'OUTLET-HQ';
     const limit = Number(url.searchParams.get('limit') ?? 100);
     ctx.sendJson(res, 200, {
-      orders: ctx.ipc.listRecentSalesOrders(outletId, limit),
+      orders: sanitizeRecentOrdersForRole(
+        ctx.ipc.listRecentSalesOrders(outletId, limit),
+        sessionUser
+      ),
     });
     return true;
   }
@@ -523,6 +629,9 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     }>(req);
     const outletId = body.outletId ?? 'OUTLET-HQ';
     const { managerUserId } = ctx.resolveOptionalOverrideApprover(req, sessionUser);
+    const enforceCashierDiscountPolicy =
+      (sessionUser?.role === 'CASHIER' || (ctx.enforceApiSessionAuth && !sessionUser)) &&
+      !managerUserId;
     const heldBills = await ctx.ipc.upsertHeldBill({
       outletId,
       actorUserId: sessionUser?.id ?? body.actorUserId ?? 'USR-CASHIER-01',
@@ -530,6 +639,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       ...(body.claimToken ? { claimToken: body.claimToken } : {}),
       ...(body.keepClaim ? { keepClaim: true } : {}),
       ...(managerUserId ? { authorizedByManagerId: managerUserId } : {}),
+      enforceCashierDiscountPolicy,
       ...(body.voidReason ? { voidReason: body.voidReason } : {}),
     });
     ctx.sendJson(res, 200, { ok: true, heldBills });
@@ -684,6 +794,25 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
         : fiscal.receiptLocale === 'en'
           ? '[COPY/REPRINT]'
           : '[สำเนา/REPRINT]';
+    const reprintSplitPaymentLines =
+      target.payments && target.payments.length > 1
+        ? (() => {
+            const splitPrefix =
+              fiscal.receiptLocale === 'lo'
+                ? '  • ແຍກຈ່າຍ'
+                : fiscal.receiptLocale === 'en'
+                  ? '  • Split'
+                  : '  • แยกจ่าย';
+            return target.payments.map(
+              (p) =>
+                `${splitPrefix} ${p.paymentMethod === 'PROMPTPAY_QR' && fiscal.countryCode === 'LA' ? 'LAOQR / OnePay' : p.paymentMethod}: ${fmt(p.amountSatang)}${p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''}`
+            );
+          })()
+        : undefined;
+    const reprintManualDiscountSatang =
+      target.manualDiscountSatang ??
+      Math.max(0, target.discountSatang - (target.cashRoundingDiscountSatang ?? 0));
+
     const renderedJob = renderThaiReceiptAbbEscPosJob({
       storeName: `${settings.storeName} ${copyTag}`,
       storeAddress: fiscal.storeAddress,
@@ -706,9 +835,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
         };
       }),
       subtotalFormatted: fmt(target.subtotalSatang),
-      discountFormatted: fmt(
-        Math.max(0, target.discountSatang - (target.cashRoundingDiscountSatang ?? 0))
-      ),
+      discountFormatted: fmt(reprintManualDiscountSatang),
       ...(target.cashRoundingDiscountSatang && target.cashRoundingDiscountSatang > 0
         ? { cashRoundingDiscountFormatted: fmt(target.cashRoundingDiscountSatang) }
         : {}),
@@ -716,6 +843,8 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       taxFormatted: fmt(target.taxSatang),
       totalFormatted: fmt(target.totalSatang),
       paymentMethod: target.paymentMethod,
+      paymentSummaryLabel: target.paymentSummaryLabel,
+      ...(reprintSplitPaymentLines ? { splitPaymentLines: reprintSplitPaymentLines } : {}),
       ...(target.cashTenderedSatang !== null
         ? { cashTenderedFormatted: fmt(target.cashTenderedSatang) }
         : {}),
@@ -730,23 +859,6 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       widthPx: printerCfg.paperWidthMm === 58 ? 384 : 576,
     });
 
-    if (target.payments && target.payments.length > 1) {
-      const splitPrefix =
-        fiscal.receiptLocale === 'lo'
-          ? '  • ແຍກຈ່າຍ'
-          : fiscal.receiptLocale === 'en'
-            ? '  • Split'
-            : '  • แยกจ่าย';
-      renderedJob.formattedTextLines.splice(
-        renderedJob.formattedTextLines.length - 1,
-        0,
-        ...target.payments.map(
-          (p) =>
-            `${splitPrefix} ${p.paymentMethod === 'PROMPTPAY_QR' && fiscal.countryCode === 'LA' ? 'LAOQR / OnePay' : p.paymentMethod}: ${fmt(p.amountSatang)}${p.slipTransRefLast4 ? ` (Ref *${p.slipTransRefLast4})` : ''}`
-        )
-      );
-    }
-
     const spoolResult = ctx.printerSpooler.submitPrintJob({
       salesOrderId: target.salesOrderId,
       receiptNumber: `${target.receiptNumber}-COPY`,
@@ -758,6 +870,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
         formattedTextLines: renderedJob.formattedTextLines,
         packetsCount: renderedJob.packets.length,
         maxPacketByteLength: renderedJob.maxPacketByteLength,
+        totalHeightPx: renderedJob.totalHeightPx,
       },
       spoolResult,
     });
@@ -769,6 +882,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const body = await ctx.readJsonBody<{
       salesOrderId: string;
+      outletId?: string;
       voidedByUserId?: string;
       voidReason?: string;
     }>(req);
@@ -781,6 +895,14 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     const effectiveVoidedByUserId =
       approver?.id ?? sessionUser?.id ?? body.voidedByUserId ?? 'USR-OWNER-01';
 
+    // BUG-07: Look up the order's real outletId instead of hardcoding 'OUTLET-HQ' for cloud event hooks
+    const orderOutletRow = ctx.engine.executeRead((db) =>
+      db
+        .prepare(`SELECT outlet_id AS outletId FROM sales_orders WHERE id = ?`)
+        .get(String(body.salesOrderId))
+    ) as { outletId?: string } | undefined;
+    const resolvedVoidOutletId = body.outletId?.trim() || orderOutletRow?.outletId || 'OUTLET-HQ';
+
     const voidRes = await ctx.ipc.voidSalesOrder({
       salesOrderId: String(body.salesOrderId),
       voidedByUserId: effectiveVoidedByUserId,
@@ -789,7 +911,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
 
     try {
       await ctx.cloudEventPublisher.onOrderVoided({
-        outletId: 'OUTLET-HQ',
+        outletId: resolvedVoidOutletId,
         salesOrderId: voidRes.salesOrderId,
         receiptNumber: voidRes.receiptNumber,
         totalSatang: voidRes.refundedTotalSatang,
