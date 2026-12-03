@@ -72,6 +72,7 @@ import type {
   ServerRouteContext,
 } from './server-route-context.ts';
 import { tryHandleCatalogAndKdsRoutes } from './routes/catalog-kds-routes.ts';
+import { tryHandleConstructionRoutes } from './routes/construction-routes.ts';
 import { tryHandleOnboardingAndBootstrapRoutes } from './routes/onboarding-bootstrap-routes.ts';
 import { tryHandlePosCheckoutAndHeldRoutes } from './routes/pos-checkout-routes.ts';
 import { tryHandlePrinterAndAuthRoutes } from './routes/printer-auth-routes.ts';
@@ -1464,6 +1465,7 @@ export class RubePosInteractiveAppServer {
       if (await tryHandleWarehouseAndBarcodeRoutes(routeCtx, reqCtx)) return;
       if (await tryHandleShiftReportsAndSettingsRoutes(routeCtx, reqCtx)) return;
       if (await tryHandleQrCloudAndUpdateRoutes(routeCtx, reqCtx)) return;
+      if (await tryHandleConstructionRoutes(routeCtx, reqCtx)) return;
 
       this.sendJson(res, 404, { error: `Route not found: ${method} ${url.pathname}` });
     } catch (err) {

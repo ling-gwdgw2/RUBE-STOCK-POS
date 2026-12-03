@@ -752,4 +752,247 @@ export class LocalIpcBridge {
     this.totalWritesRouted++;
     return this.engine.voidHeldBillItem(input);
   }
+
+  // --------------------------------------------------------------------------
+  // Construction Materials Mode (`CONSTRUCTION`) Bridge Methods (All Writes Quarantine-Fenced)
+  // --------------------------------------------------------------------------
+  public listVariantConstructionSpecs() {
+    this.totalReadsRouted++;
+    return this.engine.listVariantConstructionSpecs();
+  }
+
+  public async upsertVariantConstructionSpec(
+    input: Parameters<SqliteReadWritePoolEngine['upsertVariantConstructionSpec']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.upsertVariantConstructionSpec(input);
+  }
+
+  public listVariantUomPacks(variantId?: string, includeInactive = false) {
+    this.totalReadsRouted++;
+    return this.engine.listVariantUomPacks(variantId, includeInactive);
+  }
+
+  public findUomPackByBarcode(barcode: string) {
+    this.totalReadsRouted++;
+    return this.engine.findUomPackByBarcode(barcode);
+  }
+
+  public async upsertVariantUomPack(
+    input: Parameters<SqliteReadWritePoolEngine['upsertVariantUomPack']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.upsertVariantUomPack(input);
+  }
+
+  public async deleteVariantUomPack(packId: string) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.deleteVariantUomPack(packId);
+  }
+
+  public listVariantPriceTiers(variantId?: string) {
+    this.totalReadsRouted++;
+    return this.engine.listVariantPriceTiers(variantId);
+  }
+
+  public async upsertVariantPriceTier(
+    input: Parameters<SqliteReadWritePoolEngine['upsertVariantPriceTier']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.upsertVariantPriceTier(input);
+  }
+
+  public async deleteVariantPriceTier(tierRuleId: string) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.deleteVariantPriceTier(tierRuleId);
+  }
+
+  public async executeBulkPriceUpdate(
+    input: Parameters<SqliteReadWritePoolEngine['executeBulkPriceUpdate']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.executeBulkPriceUpdate(input);
+  }
+
+  public listCustomers(search?: string, includeInactive = false) {
+    this.totalReadsRouted++;
+    return this.engine.listCustomers(search, includeInactive);
+  }
+
+  public async upsertCustomer(
+    input: Parameters<SqliteReadWritePoolEngine['upsertCustomer']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.upsertCustomer(input);
+  }
+
+  public listCustomerProjects(customerId?: string, includeInactive = false) {
+    this.totalReadsRouted++;
+    return this.engine.listCustomerProjects(customerId, includeInactive);
+  }
+
+  public async upsertCustomerProject(
+    input: Parameters<SqliteReadWritePoolEngine['upsertCustomerProject']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.upsertCustomerProject(input);
+  }
+
+  public getCustomerArSummary(customerId: string) {
+    this.totalReadsRouted++;
+    return this.engine.getCustomerArSummary(customerId);
+  }
+
+  public estimateMaterialQuantity(
+    params: Parameters<SqliteReadWritePoolEngine['estimateMaterialQuantity']>[0]
+  ) {
+    this.totalReadsRouted++;
+    return this.engine.estimateMaterialQuantity(params);
+  }
+
+  public searchSerialLotOrTintHistory(outletId = 'OUTLET-HQ', query = '', limit = 50) {
+    this.totalReadsRouted++;
+    return this.engine.searchSerialLotOrTintHistory(outletId, query, limit);
+  }
+
+  public listPendingCustomerPickupsByVariant(outletId = 'OUTLET-HQ') {
+    this.totalReadsRouted++;
+    return this.engine.listPendingCustomerPickupsByVariant(outletId);
+  }
+
+  public listQuotations(outletId = 'OUTLET-HQ', limit = 50) {
+    this.totalReadsRouted++;
+    return this.engine.listQuotations(outletId, limit);
+  }
+
+  public getQuotationById(quotationId: string) {
+    this.totalReadsRouted++;
+    return this.engine.getQuotationById(quotationId);
+  }
+
+  public async upsertQuotation(
+    input: Parameters<SqliteReadWritePoolEngine['upsertQuotation']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.upsertQuotation(input);
+  }
+
+  public async updateQuotationStatus(
+    quotationId: string,
+    status: Parameters<SqliteReadWritePoolEngine['updateQuotationStatus']>[1]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.updateQuotationStatus(quotationId, status);
+  }
+
+  public listOrderRemainingDeliveries(outletId = 'OUTLET-HQ', salesOrderId?: string) {
+    this.totalReadsRouted++;
+    return this.engine.listOrderRemainingDeliveries(outletId, salesOrderId);
+  }
+
+  public listDeliveryOrders(outletId = 'OUTLET-HQ', salesOrderId?: string, limit = 50) {
+    this.totalReadsRouted++;
+    return this.engine.listDeliveryOrders(outletId, salesOrderId, limit);
+  }
+
+  public getDeliveryOrderById(deliveryOrderId: string) {
+    this.totalReadsRouted++;
+    return this.engine.getDeliveryOrderById(deliveryOrderId);
+  }
+
+  public async createPartialDelivery(
+    input: Parameters<SqliteReadWritePoolEngine['createPartialDelivery']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.createPartialDelivery(input);
+  }
+
+  public async updateDeliveryOrderStatus(
+    input: Parameters<SqliteReadWritePoolEngine['updateDeliveryOrderStatus']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.updateDeliveryOrderStatus(input);
+  }
+
+  public listArInvoices(params?: Parameters<SqliteReadWritePoolEngine['listArInvoices']>[0]) {
+    this.totalReadsRouted++;
+    return this.engine.listArInvoices(params);
+  }
+
+  public listArPayments(outletId = 'OUTLET-HQ', customerId?: string, limit = 50) {
+    this.totalReadsRouted++;
+    return this.engine.listArPayments(outletId, customerId, limit);
+  }
+
+  public async recordArPayment(
+    input: Parameters<SqliteReadWritePoolEngine['recordArPayment']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.recordArPayment(input);
+  }
+
+  public async reverseArPayment(
+    input: Parameters<SqliteReadWritePoolEngine['reverseArPayment']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.reverseArPayment(input);
+  }
+
+  public listArBillingStatements(outletId = 'OUTLET-HQ', customerId?: string, limit = 50) {
+    this.totalReadsRouted++;
+    return this.engine.listArBillingStatements(outletId, customerId, limit);
+  }
+
+  public async createArBillingStatement(
+    input: Parameters<SqliteReadWritePoolEngine['createArBillingStatement']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.createArBillingStatement(input);
+  }
+
+  public listSalesReturns(outletId = 'OUTLET-HQ', salesOrderId?: string, limit = 50) {
+    this.totalReadsRouted++;
+    return this.engine.listSalesReturns(outletId, salesOrderId, limit);
+  }
+
+  public getSalesReturnById(salesReturnId: string) {
+    this.totalReadsRouted++;
+    return this.engine.getSalesReturnById(salesReturnId);
+  }
+
+  public async createPartialSalesReturn(
+    input: Parameters<SqliteReadWritePoolEngine['createPartialSalesReturn']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.createPartialSalesReturn(input);
+  }
+
+  public async reverseSalesReturn(
+    input: Parameters<SqliteReadWritePoolEngine['reverseSalesReturn']>[0]
+  ) {
+    this.assertNotQuarantined();
+    this.totalWritesRouted++;
+    return this.engine.reverseSalesReturn(input);
+  }
+
+  public generateArAgingReport(outletId = 'OUTLET-HQ', asOfLocalDate?: string) {
+    this.totalReadsRouted++;
+    return this.engine.generateArAgingReport(outletId, asOfLocalDate);
+  }
 }

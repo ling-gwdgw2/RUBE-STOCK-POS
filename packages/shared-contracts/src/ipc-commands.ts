@@ -2,6 +2,7 @@
  * RUBE-STOCK-POS v3.1 Type-Safe IPC Commands & Domain DTOs
  */
 
+import type { CheckoutConstructionMetaInput } from './construction.ts';
 import {
   type BasisPoints,
   type MicroBaht,
@@ -14,7 +15,7 @@ import {
   toSafeFixedPointNumber,
 } from './fixed-point.ts';
 
-export type BusinessProfile = 'RETAIL' | 'HOSPITALITY' | 'HYBRID';
+export type BusinessProfile = 'RETAIL' | 'HOSPITALITY' | 'HYBRID' | 'CONSTRUCTION';
 export type UserRole = 'OWNER' | 'MANAGER' | 'CASHIER' | 'WAREHOUSE' | 'KITCHEN';
 export type TerminalRole = 'LEADER' | 'FOLLOWER_POS' | 'FOLLOWER_KDS';
 
@@ -147,6 +148,10 @@ export interface CheckoutOrderRequest {
    * Optional Manager/Owner user ID who approved an override (high discount / price override).
    */
   authorizedByManagerId?: string | undefined;
+  /**
+   * Optional Construction Materials B2B/Site/AR/Delivery metadata (`CONSTRUCTION` mode).
+   */
+  constructionMeta?: CheckoutConstructionMetaInput | undefined;
   lines: ReadonlyArray<{
     variantId: string;
     quantityMilli: MilliUnit;
@@ -155,6 +160,14 @@ export interface CheckoutOrderRequest {
     selectedModifierIds: readonly string[];
     skipKds?: boolean | undefined;
     notes?: string | undefined;
+    uomPackId?: string | null | undefined;
+    soldQtyMilli?: MilliUnit | undefined;
+    soldUnitPriceSatang?: Satang | undefined;
+    cutInstructions?: string | undefined;
+    cuttingFeeSatang?: Satang | undefined;
+    serialOrLotTag?: string | undefined;
+    warrantyUntilIso?: string | undefined;
+    tintFormulaCode?: string | undefined;
   }>;
 }
 

@@ -17,6 +17,13 @@ import {
   SCALE_MILLI,
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import {
+  type CustomerPriceTier,
+  type SalesOrderConstructionSummaryDto,
+  computeConstructionFinancialTotals,
+  computeLineWeightGrams,
+  isBelowFloorPrice,
+} from '../../../../shared-contracts/src/construction.ts';
+import {
   type FxCashTenderDetailDto,
   computeOrderFinancialTotals,
   foreignMinorToBaseLakMinor,
@@ -54,6 +61,86 @@ export class SalesShiftDomain {
 
   constructor(host: SqliteReadWritePoolEngine) {
     this.host = host;
+  }
+
+  private readSalesOrderConstructionMetaOnDb(
+    db: DatabaseSync,
+    salesOrderId: string
+  ): SalesOrderConstructionSummaryDto | null {
+    const r = db
+      .prepare(
+        `SELECT
+           cm.sales_order_id AS salesOrderId,
+           cm.customer_id AS customerId,
+           cm.project_id AS projectId,
+           cm.customer_name_snapshot AS customerNameSnapshot,
+           cm.customer_tax_id_snapshot AS customerTaxIdSnapshot,
+           cm.customer_branch_code_snapshot AS customerBranchCodeSnapshot,
+           cm.customer_address_snapshot AS customerAddressSnapshot,
+           cm.project_name_snapshot AS projectNameSnapshot,
+           cm.price_tier_applied AS priceTierApplied,
+           cm.merchandise_subtotal_satang AS merchandiseSubtotalSatang,
+           cm.cutting_fee_total_satang AS cuttingFeeTotalSatang,
+           cm.delivery_fee_satang AS deliveryFeeSatang,
+           cm.delivery_fee_taxable AS deliveryFeeTaxable,
+           cm.total_weight_grams AS totalWeightGrams,
+           cm.site_address AS siteAddress,
+           cm.truck_driver_note AS truckDriverNote,
+           cm.document_type AS documentType,
+           cm.full_tax_invoice_no AS fullTaxInvoiceNo,
+           cm.payment_terms_mode AS paymentTermsMode,
+           cm.quotation_id AS quotationId,
+           cm.credit_warning_bypassed AS creditWarningBypassed,
+           ai.id AS arInvoiceId,
+           ai.invoice_number AS arInvoiceNumber,
+           ai.balance_satang AS arBalanceSatang
+         FROM sales_order_construction_meta cm
+         LEFT JOIN ar_invoices ai ON ai.sales_order_id = cm.sales_order_id
+         WHERE cm.sales_order_id = ?`
+      )
+      .get(salesOrderId) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    return {
+      salesOrderId: String(r.salesOrderId),
+      customerId:
+        r.customerId === null || r.customerId === undefined ? null : String(r.customerId),
+      projectId:
+        r.projectId === null || r.projectId === undefined ? null : String(r.projectId),
+      customerNameSnapshot: String(r.customerNameSnapshot ?? ''),
+      customerTaxIdSnapshot: String(r.customerTaxIdSnapshot ?? ''),
+      customerBranchCodeSnapshot: String(r.customerBranchCodeSnapshot ?? '00000'),
+      customerAddressSnapshot: String(r.customerAddressSnapshot ?? ''),
+      projectNameSnapshot: String(r.projectNameSnapshot ?? ''),
+      priceTierApplied: String(r.priceTierApplied) as CustomerPriceTier,
+      merchandiseSubtotalSatang: Number(r.merchandiseSubtotalSatang ?? 0),
+      cuttingFeeTotalSatang: Number(r.cuttingFeeTotalSatang ?? 0),
+      deliveryFeeSatang: Number(r.deliveryFeeSatang ?? 0),
+      deliveryFeeTaxable: Number(r.deliveryFeeTaxable ?? 0) === 1,
+      totalWeightGrams: Number(r.totalWeightGrams ?? 0),
+      siteAddress: String(r.siteAddress ?? ''),
+      truckDriverNote: String(r.truckDriverNote ?? ''),
+      documentType: String(r.documentType) as SalesOrderConstructionSummaryDto['documentType'],
+      fullTaxInvoiceNo:
+        r.fullTaxInvoiceNo === null || r.fullTaxInvoiceNo === undefined
+          ? null
+          : String(r.fullTaxInvoiceNo),
+      paymentTermsMode: String(
+        r.paymentTermsMode
+      ) as SalesOrderConstructionSummaryDto['paymentTermsMode'],
+      quotationId:
+        r.quotationId === null || r.quotationId === undefined ? null : String(r.quotationId),
+      creditWarningBypassed: Number(r.creditWarningBypassed ?? 0) === 1,
+      arInvoiceId:
+        r.arInvoiceId === null || r.arInvoiceId === undefined ? null : String(r.arInvoiceId),
+      arInvoiceNumber:
+        r.arInvoiceNumber === null || r.arInvoiceNumber === undefined
+          ? null
+          : String(r.arInvoiceNumber),
+      arBalanceSatang:
+        r.arBalanceSatang === null || r.arBalanceSatang === undefined
+          ? undefined
+          : Number(r.arBalanceSatang),
+    };
   }
 
   public insertOpenPosShiftOnDb(db: DatabaseSync, input: OpenPosShiftInput): PosShiftDto {
@@ -451,13 +538,20 @@ export class SalesShiftDomain {
           slipTransRefHash:
             p.slip_trans_ref_hash === null ? null : String(p.slip_trans_ref_hash),
         }));
+        const replayCMeta = this.readSalesOrderConstructionMetaOnDb(db, existingOrderId);
         const firstPay = existingPayments[0];
         const replayPaymentSummary =
-          existingPayments.length === 0 && totalSatang === 0
-            ? 'COMPLIMENTARY (0)'
-            : existingPayments.length > 1
-              ? existingPayments.map((p) => p.paymentMethod).join(' + ')
-              : (firstPay?.paymentMethod ?? request.paymentMethod);
+          replayCMeta?.paymentTermsMode === 'CREDIT_AR' && existingPayments.length === 0
+            ? 'CREDIT_AR'
+            : replayCMeta?.paymentTermsMode === 'DEPOSIT' && existingPayments.length === 0
+              ? 'DEPOSIT (0)'
+              : replayCMeta && replayCMeta.paymentTermsMode !== 'IMMEDIATE'
+                ? `${replayCMeta.paymentTermsMode} (${existingPayments.map((p) => p.paymentMethod).join(' + ')})`
+                : existingPayments.length === 0 && totalSatang === 0
+                  ? 'COMPLIMENTARY (0)'
+                  : existingPayments.length > 1
+                    ? existingPayments.map((p) => p.paymentMethod).join(' + ')
+                    : (firstPay?.paymentMethod ?? request.paymentMethod);
 
         // BUG-06: Aggregate cashTendered & changeGiven across ALL CASH legs (not just [0])
         const cashLegs = existingPayments.filter((p) => p.paymentMethod === 'CASH');
@@ -474,7 +568,7 @@ export class SalesShiftDomain {
               ? cashLegs.reduce((s, p) => s + (p.changeGivenSatang ?? 0), 0)
               : null;
 
-        // BUG-06 / NEW-04: Hydrate committed order lines + modifiers + fxTender so replays return exact committed data
+        // BUG-06 / NEW-04: Hydrate committed order lines + modifiers + UOM meta + fxTender so replays return exact committed data
         const rawReplayLines = db
           .prepare(
             `SELECT
@@ -487,10 +581,22 @@ export class SalesShiftDomain {
                soi.modifiers_total_satang AS modifiersTotalSatang,
                soi.line_total_satang AS lineTotalSatang,
                soi.line_cogs_micro_baht AS lineCogsMicroBaht,
-               soi.notes AS notes
+               soi.notes AS notes,
+               um.uom_pack_id AS uomPackId,
+               um.sold_uom_name AS soldUomName,
+               um.sold_qty_milli AS soldQtyMilli,
+               um.conversion_factor_milli AS conversionFactorMilli,
+               um.sold_unit_price_satang AS soldUnitPriceSatang,
+               um.cut_instructions AS cutInstructions,
+               um.cutting_fee_satang AS cuttingFeeSatang,
+               um.serial_or_lot_tag AS serialOrLotTag,
+               um.warranty_until_iso AS warrantyUntilIso,
+               um.tint_formula_code AS tintFormulaCode,
+               um.bin_location_snapshot AS binLocationSnapshot
              FROM sales_order_items soi
              JOIN item_variants v ON v.id = soi.variant_id
              JOIN items i ON i.id = v.item_id
+             LEFT JOIN sales_order_item_uom_meta um ON um.sales_order_item_id = soi.id
              WHERE soi.sales_order_id = ?
              ORDER BY soi.rowid ASC`
           )
@@ -508,17 +614,37 @@ export class SalesShiftDomain {
             name: String(m.name),
             priceDeltaSatang: Number(m.priceDeltaSatang),
           }));
+          const hasUomMeta = l.soldUomName !== null && l.soldUomName !== undefined;
           return {
             salesOrderItemId: itemId,
             variantId: String(l.variantId),
             itemName: String(l.itemName),
-            unitName: String(l.unitName),
+            unitName: hasUomMeta ? String(l.soldUomName) : String(l.unitName),
             quantityMilli: Number(l.quantityMilli),
             unitPriceSatang: Number(l.unitPriceSatang),
             modifiersTotalSatang: Number(l.modifiersTotalSatang),
             lineTotalSatang: Number(l.lineTotalSatang),
             lineCogsMicroBaht: Number(l.lineCogsMicroBaht),
             notes: l.notes === null || l.notes === undefined ? null : String(l.notes),
+            ...(hasUomMeta
+              ? {
+                  uomPackId:
+                    l.uomPackId === null || l.uomPackId === undefined ? null : String(l.uomPackId),
+                  soldUomName: String(l.soldUomName),
+                  soldQtyMilli: Number(l.soldQtyMilli),
+                  conversionFactorMilli: Number(l.conversionFactorMilli ?? 1_000),
+                  soldUnitPriceSatang: Number(l.soldUnitPriceSatang),
+                  cutInstructions: String(l.cutInstructions ?? ''),
+                  cuttingFeeSatang: Number(l.cuttingFeeSatang ?? 0),
+                  serialOrLotTag: String(l.serialOrLotTag ?? ''),
+                  warrantyUntilIso:
+                    l.warrantyUntilIso === null || l.warrantyUntilIso === undefined
+                      ? null
+                      : String(l.warrantyUntilIso),
+                  tintFormulaCode: String(l.tintFormulaCode ?? ''),
+                  binLocationSnapshot: String(l.binLocationSnapshot ?? ''),
+                }
+              : {}),
             selectedModifiers: mods,
           };
         });
@@ -608,6 +734,7 @@ export class SalesShiftDomain {
             existingOrder.table_or_queue_no === null || existingOrder.table_or_queue_no === undefined
               ? null
               : String(existingOrder.table_or_queue_no),
+          constructionMeta: this.readSalesOrderConstructionMetaOnDb(db, existingOrderId),
           lines: replayLines,
           stockDeductions: [],
           createdAt: String(existingOrder.created_at),
@@ -786,9 +913,68 @@ export class SalesShiftDomain {
       }));
       const modifierMap = new Map(modifierRows.map((m) => [m.id, m]));
 
+      // 3.5. Resolve Construction Materials Customer, Project & Tier RBAC (when applicable)
+      const cMeta = request.constructionMeta;
+      const hasAnyLineConstructionField = request.lines.some(
+        (l) =>
+          Boolean(l.uomPackId) ||
+          l.soldQtyMilli !== undefined ||
+          l.soldUnitPriceSatang !== undefined ||
+          Boolean(l.cutInstructions) ||
+          (l.cuttingFeeSatang ?? 0) > 0 ||
+          Boolean(l.serialOrLotTag) ||
+          Boolean(l.tintFormulaCode)
+      );
+      const isConstructionOrder =
+        cMeta !== undefined ||
+        hasAnyLineConstructionField ||
+        this.host.getVerifiedBusinessProfileMode() === 'CONSTRUCTION';
+
+      const customer = cMeta?.customerId?.trim()
+        ? this.host.constructionCatalogDomain.getCustomerByIdOnDb(db, cMeta.customerId.trim())
+        : null;
+      if (cMeta?.customerId?.trim() && !customer) {
+        throw new Error(`HTTP 404 Customer not found: ${cMeta.customerId}`);
+      }
+      const project = cMeta?.projectId?.trim()
+        ? this.host.constructionCatalogDomain.getCustomerProjectByIdOnDb(db, cMeta.projectId.trim())
+        : null;
+      if (cMeta?.projectId?.trim() && !project) {
+        throw new Error(`HTTP 404 Customer project not found: ${cMeta.projectId}`);
+      }
+      if (project && customer && project.customerId !== customer.id) {
+        throw new Error(
+          `HTTP 400 Project '${project.projectName}' does not belong to customer '${customer.name}'`
+        );
+      }
+
+      const tierRank: Record<CustomerPriceTier, number> = {
+        RETAIL: 0,
+        CONTRACTOR: 1,
+        WHOLESALE: 2,
+      };
+      const baseCustomerTier: CustomerPriceTier = customer?.priceTier ?? 'RETAIL';
+      const effectivePriceTier: CustomerPriceTier =
+        cMeta?.requestedPriceTier ?? baseCustomerTier;
+      const tierElevatedOverCustomer =
+        tierRank[effectivePriceTier] > tierRank[baseCustomerTier];
+      if (
+        tierElevatedOverCustomer &&
+        request.enforceCatalogPricing &&
+        !request.authorizedByManagerId
+      ) {
+        throw new Error(
+          `HTTP 403 Forbidden: ไม่อนุญาตให้สลับเรทราคา '${effectivePriceTier}' ให้ลูกค้าที่ไม่มีสิทธิ์เรทดังกล่าวโดยไม่มีรหัสอนุมัติ PIN ผู้จัดการ`
+        );
+      }
+
       // 4. Calculate Line Totals, Modifiers, Stock Deductions, and COGS
+      let merchandiseSubtotalSatang = 0;
+      let cuttingFeeTotalSatang = 0;
+      let totalWeightGrams = 0;
       let subtotalSatang = 0;
       let totalCogsMicroBaht = 0;
+      const belowCostOverrideAuditItems: string[] = [];
       const lineSummaries: CheckoutOrderLineSummary[] = [];
       const allDeductions: StockDeductionEntry[] = [];
       const lineModifierRecords: Array<{
@@ -807,12 +993,17 @@ export class SalesShiftDomain {
           throw new Error(`HTTP 409 Variant ${reqLine.variantId} is inactive or deleted`);
         }
 
+        const lineUsesConstructionPricing =
+          cMeta !== undefined ||
+          Boolean(reqLine.uomPackId) ||
+          reqLine.soldQtyMilli !== undefined ||
+          reqLine.soldUnitPriceSatang !== undefined ||
+          Boolean(reqLine.cutInstructions) ||
+          (reqLine.cuttingFeeSatang ?? 0) > 0 ||
+          Boolean(reqLine.serialOrLotTag) ||
+          Boolean(reqLine.tintFormulaCode);
+
         // BUG-03: Strict integer validation on line quantities & prices
-        const qtyMilli = assertPositiveSafeInt(reqLine.quantityMilli, 'lines[].quantityMilli');
-        const requestedUnitPriceSatang = assertNonNegativeSafeInt(
-          reqLine.unitPriceSatang,
-          'lines[].unitPriceSatang'
-        );
         const rawOverrideLineTotal = (reqLine as { overrideLineTotalSatang?: unknown })
           .overrideLineTotalSatang;
         let validatedOverrideLineTotal: number | undefined;
@@ -821,23 +1012,6 @@ export class SalesShiftDomain {
             rawOverrideLineTotal,
             'lines[].overrideLineTotalSatang'
           );
-        }
-
-        // BUG-02: Enforce SQLite catalog pricing for CASHIER without Manager Override:
-        // - Undercutting catalog price (`requestedUnitPriceSatang < variant.priceSatang`) is rejected with HTTP 403.
-        // - Non-weighted manual line total override is rejected with HTTP 403.
-        // - Server always authoritatively charges `variant.priceSatang` from SQLite (never trusts client price).
-        if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
-          if (requestedUnitPriceSatang < variant.priceSatang) {
-            throw new Error(
-              `HTTP 403 Forbidden: ไม่อนุญาตให้ลดราคาสินค้า '${variant.itemName}' ต่ำกว่าราคาในระบบ (ราคาในระบบ=${variant.priceSatang}, ส่งมา=${requestedUnitPriceSatang})`
-            );
-          }
-          if (validatedOverrideLineTotal !== undefined && !variant.isWeightedScale) {
-            throw new Error(
-              `HTTP 403 Forbidden: ไม่อนุญาตให้กำหนดราคารวมเองสำหรับสินค้าที่ไม่ใช่สินค้าชั่งน้ำหนัก (${variant.itemName})`
-            );
-          }
         }
 
         // BUG-02: Validate modifiers (no duplicate IDs, item group membership, SINGLE & maxSelections)
@@ -860,7 +1034,6 @@ export class SalesShiftDomain {
 
         if (selectedMods.length > 0) {
           const explicitGroupIds = this.host.resolveItemModifierGroupIdsOnDb(db, variant.itemId);
-          // Match QrGuestDomain modifier policy: enforce explicit item_modifier_groups bindings (including explicit empty [])
           const allowedGroupSet =
             explicitGroupIds !== undefined ? new Set<string>(explicitGroupIds) : null;
           const countByGroup = new Map<string, number>();
@@ -888,32 +1061,227 @@ export class SalesShiftDomain {
           }
         }
 
-        const effectiveUnitPriceSatang =
-          request.enforceCatalogPricing && !request.authorizedByManagerId
-            ? variant.priceSatang
-            : requestedUnitPriceSatang;
+        let qtyMilli: number;
+        let effectiveUnitPriceSatang: number;
+        let modifiersTotalSatang: number;
+        let lineTotalSatang: number;
+        let uomMetaSummary: {
+          uomPackId: string | null;
+          soldUomName: string;
+          soldQtyMilli: number;
+          conversionFactorMilli: number;
+          soldUnitPriceSatang: number;
+          cutInstructions: string;
+          cuttingFeeSatang: number;
+          serialOrLotTag: string;
+          warrantyUntilIso: string | null;
+          tintFormulaCode: string;
+          binLocationSnapshot: string;
+        } | null = null;
 
-        const baseLinePriceSatang =
-          validatedOverrideLineTotal !== undefined
-            ? validatedOverrideLineTotal
-            : Number(
-                roundDivBigInt(
-                  BigInt(qtyMilli) * BigInt(effectiveUnitPriceSatang),
-                  SCALE_MILLI
+        if (lineUsesConstructionPricing) {
+          const soldQtyMilli =
+            reqLine.soldQtyMilli !== undefined
+              ? assertPositiveSafeInt(reqLine.soldQtyMilli, 'lines[].soldQtyMilli')
+              : assertPositiveSafeInt(reqLine.quantityMilli, 'lines[].quantityMilli');
+          const resolved =
+            this.host.constructionCatalogDomain.resolveAuthoritativeConstructionLineOnDb(db, {
+              outletId: request.outletId,
+              variantId: variant.id,
+              baseVariantUnitName: variant.unitName,
+              baseVariantPriceSatang: variant.priceSatang,
+              uomPackId: reqLine.uomPackId,
+              soldQtyMilli,
+              effectivePriceTier,
+            });
+
+          const requestedSoldUnitPrice =
+            reqLine.soldUnitPriceSatang !== undefined
+              ? assertNonNegativeSafeInt(
+                  reqLine.soldUnitPriceSatang,
+                  'lines[].soldUnitPriceSatang'
                 )
+              : reqLine.uomPackId || effectivePriceTier !== 'RETAIL'
+                ? resolved.authoritativeSoldUnitPriceSatang
+                : assertNonNegativeSafeInt(reqLine.unitPriceSatang, 'lines[].unitPriceSatang');
+
+          if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
+            if (requestedSoldUnitPrice < resolved.authoritativeSoldUnitPriceSatang) {
+              throw new Error(
+                `HTTP 403 Forbidden: ไม่อนุญาตให้ลดราคาสินค้า '${variant.itemName}' ต่ำกว่าเรทราคาในระบบ (เรท=${resolved.authoritativeSoldUnitPriceSatang}, ส่งมา=${requestedSoldUnitPrice})`
               );
-        const singleUnitModPriceSatang = selectedMods.reduce(
-          (acc, m) => acc + m.priceDeltaSatang,
-          0
-        );
-        const modifiersTotalSatang = Number(
-          roundDivBigInt(
-            BigInt(qtyMilli) * BigInt(singleUnitModPriceSatang),
-            SCALE_MILLI
-          )
-        );
-        const lineTotalSatang = Math.max(0, baseLinePriceSatang + modifiersTotalSatang);
-        subtotalSatang += lineTotalSatang;
+            }
+            if (validatedOverrideLineTotal !== undefined && !variant.isWeightedScale) {
+              throw new Error(
+                `HTTP 403 Forbidden: ไม่อนุญาตให้กำหนดราคารวมเองสำหรับสินค้าที่ไม่ใช่สินค้าชั่งน้ำหนัก (${variant.itemName})`
+              );
+            }
+          }
+
+          const effectiveSoldUnitPrice =
+            request.enforceCatalogPricing && !request.authorizedByManagerId
+              ? resolved.authoritativeSoldUnitPriceSatang
+              : requestedSoldUnitPrice;
+
+          // MAC Floor-Price Guard (`block_below_cost`)
+          const actualFloorCheck = isBelowFloorPrice({
+            soldUnitPriceSatang: effectiveSoldUnitPrice,
+            conversionFactorMilli: resolved.conversionFactorMilli,
+            macMicroBaht: resolved.macMicroBaht,
+            minMarginBps: resolved.spec?.minMarginBps ?? 0,
+          });
+          if ((resolved.spec?.blockBelowCost ?? true) && actualFloorCheck.belowFloor) {
+            if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
+              throw new Error(
+                `HTTP 403 Forbidden: ราคาขายของ '${variant.itemName}' ต่ำกว่าต้นทุนขั้นต่ำ (MAC Floor Price Guard) ต้องขอรหัส PIN ผู้จัดการอนุมัติ`
+              );
+            }
+            belowCostOverrideAuditItems.push(
+              `${variant.sku}:eff=${actualFloorCheck.effectiveBasePriceMicroBaht}<min=${actualFloorCheck.minRequiredBasePriceMicroBaht}`
+            );
+          }
+
+          const cleanSerialOrLot = reqLine.serialOrLotTag?.trim() ?? '';
+          if (resolved.spec?.requireSerialOrLot && !cleanSerialOrLot) {
+            throw new Error(
+              `HTTP 400 กรุณาระบุ Serial Number หรือหมายเลข Lot สำหรับสินค้า '${variant.itemName}'`
+            );
+          }
+
+          const cuttingFeeSatang = assertNonNegativeSafeInt(
+            reqLine.cuttingFeeSatang ?? 0,
+            'lines[].cuttingFeeSatang'
+          );
+          qtyMilli = resolved.baseQtyMilli;
+          const singleUnitModPriceSatang = selectedMods.reduce(
+            (acc, m) => acc + m.priceDeltaSatang,
+            0
+          );
+          modifiersTotalSatang = Number(
+            roundDivBigInt(
+              BigInt(qtyMilli) * BigInt(singleUnitModPriceSatang),
+              SCALE_MILLI
+            )
+          );
+          const merchLineSatang =
+            validatedOverrideLineTotal !== undefined
+              ? validatedOverrideLineTotal
+              : Number(
+                  roundDivBigInt(
+                    BigInt(soldQtyMilli) * BigInt(effectiveSoldUnitPrice),
+                    SCALE_MILLI
+                  )
+                );
+          lineTotalSatang = Math.max(0, merchLineSatang + cuttingFeeSatang + modifiersTotalSatang);
+          effectiveUnitPriceSatang = Number(
+            roundDivBigInt(
+              BigInt(merchLineSatang + cuttingFeeSatang) * SCALE_MILLI,
+              BigInt(qtyMilli)
+            )
+          );
+
+          merchandiseSubtotalSatang += merchLineSatang + modifiersTotalSatang;
+          cuttingFeeTotalSatang += cuttingFeeSatang;
+          subtotalSatang += lineTotalSatang;
+          totalWeightGrams += computeLineWeightGrams(
+            qtyMilli,
+            resolved.spec?.weightGramsPerBaseUnit ?? 0
+          );
+
+          const defaultWarrantyDays = resolved.spec?.defaultWarrantyDays ?? 0;
+          const warrantyUntilIso =
+            reqLine.warrantyUntilIso?.trim() ||
+            (defaultWarrantyDays > 0
+              ? new Date(Date.now() + defaultWarrantyDays * 86_400_000)
+                  .toISOString()
+                  .slice(0, 10)
+              : null);
+
+          uomMetaSummary = {
+            uomPackId: resolved.uomPack?.id ?? null,
+            soldUomName: resolved.soldUomName,
+            soldQtyMilli,
+            conversionFactorMilli: resolved.conversionFactorMilli,
+            soldUnitPriceSatang: effectiveSoldUnitPrice,
+            cutInstructions: reqLine.cutInstructions?.trim() ?? '',
+            cuttingFeeSatang,
+            serialOrLotTag: cleanSerialOrLot,
+            warrantyUntilIso,
+            tintFormulaCode: reqLine.tintFormulaCode?.trim() ?? '',
+            binLocationSnapshot: resolved.spec?.binLocation ?? '',
+          };
+        } else {
+          qtyMilli = assertPositiveSafeInt(reqLine.quantityMilli, 'lines[].quantityMilli');
+          const requestedUnitPriceSatang = assertNonNegativeSafeInt(
+            reqLine.unitPriceSatang,
+            'lines[].unitPriceSatang'
+          );
+          if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
+            if (requestedUnitPriceSatang < variant.priceSatang) {
+              throw new Error(
+                `HTTP 403 Forbidden: ไม่อนุญาตให้ลดราคาสินค้า '${variant.itemName}' ต่ำกว่าราคาในระบบ (ราคาในระบบ=${variant.priceSatang}, ส่งมา=${requestedUnitPriceSatang})`
+              );
+            }
+            if (validatedOverrideLineTotal !== undefined && !variant.isWeightedScale) {
+              throw new Error(
+                `HTTP 403 Forbidden: ไม่อนุญาตให้กำหนดราคารวมเองสำหรับสินค้าที่ไม่ใช่สินค้าชั่งน้ำหนัก (${variant.itemName})`
+              );
+            }
+          }
+          effectiveUnitPriceSatang =
+            request.enforceCatalogPricing && !request.authorizedByManagerId
+              ? variant.priceSatang
+              : requestedUnitPriceSatang;
+
+          const baseLinePriceSatang =
+            validatedOverrideLineTotal !== undefined
+              ? validatedOverrideLineTotal
+              : Number(
+                  roundDivBigInt(
+                    BigInt(qtyMilli) * BigInt(effectiveUnitPriceSatang),
+                    SCALE_MILLI
+                  )
+                );
+          const singleUnitModPriceSatang = selectedMods.reduce(
+            (acc, m) => acc + m.priceDeltaSatang,
+            0
+          );
+          modifiersTotalSatang = Number(
+            roundDivBigInt(
+              BigInt(qtyMilli) * BigInt(singleUnitModPriceSatang),
+              SCALE_MILLI
+            )
+          );
+          lineTotalSatang = Math.max(0, baseLinePriceSatang + modifiersTotalSatang);
+          merchandiseSubtotalSatang += lineTotalSatang;
+          subtotalSatang += lineTotalSatang;
+
+          if (isConstructionOrder) {
+            const spec = this.host.constructionCatalogDomain.getVariantConstructionSpecOnDb(
+              db,
+              variant.id
+            );
+            if (spec) {
+              totalWeightGrams += computeLineWeightGrams(qtyMilli, spec.weightGramsPerBaseUnit);
+              const floorCheck = isBelowFloorPrice({
+                soldUnitPriceSatang: effectiveUnitPriceSatang,
+                conversionFactorMilli: 1_000,
+                macMicroBaht: variant.averageCostMicroBaht,
+                minMarginBps: spec.minMarginBps,
+              });
+              if (spec.blockBelowCost && floorCheck.belowFloor) {
+                if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
+                  throw new Error(
+                    `HTTP 403 Forbidden: ราคาขายของ '${variant.itemName}' ต่ำกว่าต้นทุนขั้นต่ำ (MAC Floor Price Guard) ต้องขอรหัส PIN ผู้จัดการอนุมัติ`
+                  );
+                }
+                belowCostOverrideAuditItems.push(
+                  `${variant.sku}:eff=${floorCheck.effectiveBasePriceMicroBaht}<min=${floorCheck.minRequiredBasePriceMicroBaht}`
+                );
+              }
+            }
+          }
+        }
 
         const hasBomEdges = bomEdges.some((e) => e.compositeVariantId === variant.id);
         const effectiveVariantForDeduction =
@@ -966,7 +1334,7 @@ export class SalesShiftDomain {
           salesOrderItemId,
           variantId: variant.id,
           itemName: variant.itemName,
-          unitName: variant.unitName,
+          unitName: uomMetaSummary?.soldUomName ?? variant.unitName,
           quantityMilli: qtyMilli,
           unitPriceSatang: effectiveUnitPriceSatang,
           modifiersTotalSatang,
@@ -974,6 +1342,21 @@ export class SalesShiftDomain {
           lineCogsMicroBaht,
           skipKds: Boolean(reqLine.skipKds),
           notes: reqLine.notes ? sanitizeGuestText(reqLine.notes, 160) || null : null,
+          ...(uomMetaSummary
+            ? {
+                uomPackId: uomMetaSummary.uomPackId,
+                soldUomName: uomMetaSummary.soldUomName,
+                soldQtyMilli: uomMetaSummary.soldQtyMilli,
+                conversionFactorMilli: uomMetaSummary.conversionFactorMilli,
+                soldUnitPriceSatang: uomMetaSummary.soldUnitPriceSatang,
+                cutInstructions: uomMetaSummary.cutInstructions,
+                cuttingFeeSatang: uomMetaSummary.cuttingFeeSatang,
+                serialOrLotTag: uomMetaSummary.serialOrLotTag,
+                warrantyUntilIso: uomMetaSummary.warrantyUntilIso,
+                tintFormulaCode: uomMetaSummary.tintFormulaCode,
+                binLocationSnapshot: uomMetaSummary.binLocationSnapshot,
+              }
+            : {}),
           selectedModifiers: selectedMods.map((m) => ({
             modifierId: m.id,
             name: m.name,
@@ -1013,24 +1396,98 @@ export class SalesShiftDomain {
       }
 
       const fiscal = this.host.getFiscalConfigOnDb(db);
+      const deliveryFeeSatang = assertNonNegativeSafeInt(
+        cMeta?.deliveryFeeSatang ?? 0,
+        'constructionMeta.deliveryFeeSatang'
+      );
+      const deliveryFeeTaxable = Boolean(cMeta?.deliveryFeeTaxable);
+      const paymentTermsMode = cMeta?.paymentTermsMode ?? 'IMMEDIATE';
       const isPureCashOrder =
+        paymentTermsMode === 'IMMEDIATE' &&
         (!request.splitPayments || request.splitPayments.length === 0) &&
         request.paymentMethod === 'CASH';
-      const financials = computeOrderFinancialTotals({
-        subtotalSatang,
-        discountSatang: request.discountSatang,
-        vatRateBps: fiscal.vatRateBps,
-        taxMode: request.taxMode,
-        currencyCode: fiscal.currencyCode,
-        applyCashRounding: isPureCashOrder,
-        cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
-      });
-      const discountSatang = financials.effectiveDiscountSatang;
-      const manualDiscountSatang = financials.discountSatang;
-      const cashRoundingDiscountSatang = financials.cashRoundingDiscountSatang;
-      const taxSatang = financials.taxSatang;
-      const netBeforeTaxSatang = financials.netBeforeTaxSatang;
-      const totalSatang = financials.totalSatang;
+
+      let subtotalForOrder: number;
+      let discountSatang: number;
+      let manualDiscountSatang: number;
+      let cashRoundingDiscountSatang: number;
+      let taxSatang: number;
+      let netBeforeTaxSatang: number;
+      let totalSatang: number;
+
+      if (deliveryFeeSatang > 0) {
+        const cFin = computeConstructionFinancialTotals({
+          merchandiseAndCutSubtotalSatang: subtotalSatang,
+          discountSatang: request.discountSatang,
+          deliveryFeeSatang,
+          deliveryFeeTaxable,
+          vatRateBps: fiscal.vatRateBps,
+          taxMode: request.taxMode,
+          currencyCode: fiscal.currencyCode,
+          applyCashRounding: isPureCashOrder,
+          cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
+        });
+        subtotalForOrder = cFin.subtotalSatang;
+        discountSatang = cFin.effectiveDiscountSatang;
+        manualDiscountSatang = cFin.effectiveDiscountSatang - cFin.cashRoundingDiscountSatang;
+        cashRoundingDiscountSatang = cFin.cashRoundingDiscountSatang;
+        taxSatang = cFin.taxSatang;
+        netBeforeTaxSatang = cFin.netBeforeTaxSatang;
+        totalSatang = cFin.totalSatang;
+      } else {
+        const financials = computeOrderFinancialTotals({
+          subtotalSatang,
+          discountSatang: request.discountSatang,
+          vatRateBps: fiscal.vatRateBps,
+          taxMode: request.taxMode,
+          currencyCode: fiscal.currencyCode,
+          applyCashRounding: isPureCashOrder,
+          cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
+        });
+        subtotalForOrder = subtotalSatang;
+        discountSatang = financials.effectiveDiscountSatang;
+        manualDiscountSatang = financials.discountSatang;
+        cashRoundingDiscountSatang = financials.cashRoundingDiscountSatang;
+        taxSatang = financials.taxSatang;
+        netBeforeTaxSatang = financials.netBeforeTaxSatang;
+        totalSatang = financials.totalSatang;
+      }
+      subtotalSatang = subtotalForOrder;
+
+      let payableNowSatang = totalSatang;
+      if (paymentTermsMode === 'DEPOSIT') {
+        if (!customer) {
+          throw new Error('HTTP 400 Customer selection is required for DEPOSIT checkout mode');
+        }
+        payableNowSatang = assertNonNegativeSafeInt(
+          cMeta?.immediatePaidSatang ?? 0,
+          'constructionMeta.immediatePaidSatang'
+        );
+        if (payableNowSatang > totalSatang) {
+          throw new Error(
+            `HTTP 400 Deposit immediatePaidSatang (${payableNowSatang}) cannot exceed totalSatang (${totalSatang})`
+          );
+        }
+      } else if (paymentTermsMode === 'CREDIT_AR') {
+        if (!customer) {
+          throw new Error('HTTP 400 Customer selection is required for CREDIT_AR checkout mode');
+        }
+        if (!customer.creditEnabled) {
+          throw new Error(
+            `HTTP 400 Customer '${customer.name}' does not have Credit AR enabled`
+          );
+        }
+        payableNowSatang = assertNonNegativeSafeInt(
+          cMeta?.immediatePaidSatang ?? 0,
+          'constructionMeta.immediatePaidSatang'
+        );
+        if (payableNowSatang > totalSatang) {
+          throw new Error(
+            `HTTP 400 Credit AR immediatePaidSatang (${payableNowSatang}) cannot exceed totalSatang (${totalSatang})`
+          );
+        }
+      }
+      const arBalanceSatang = Math.max(0, totalSatang - payableNowSatang);
 
       // 5. Validate Payment Method (Single Tender or Multi-Leg Split Tender + Country-Aware Slip Anti-Fraud)
       const parseAndVerifySlip = (rawSlip: string, explicitBankCode?: string) => {
@@ -1119,12 +1576,12 @@ export class SalesShiftDomain {
       const requiresVerifiedSlip =
         fiscal.countryCode === 'TH' || fiscal.laoQrVerificationPolicy === 'STRICT_REF';
 
-      if (totalSatang === 0) {
-        // BUG-01: Zero-total / 100% discount complimentary checkout without violating CHECK (amount_satang > 0)
+      if (payableNowSatang === 0) {
+        // BUG-01 + Construction Credit AR / 0-deposit: insert 0 rows in payment_transactions without violating CHECK (amount_satang > 0)
         if (request.splitPayments && request.splitPayments.length > 0) {
-          throw new Error('HTTP 400 Split payment is not allowed when order totalSatang is 0');
+          throw new Error('HTTP 400 Split payment is not allowed when immediate payable amount is 0');
         }
-        if (request.paymentMethod === 'CASH') {
+        if (request.paymentMethod === 'CASH' && totalSatang === 0) {
           const tendered =
             request.cashTenderedSatang !== undefined
               ? assertNonNegativeSafeInt(request.cashTenderedSatang, 'cashTenderedSatang')
@@ -1138,9 +1595,9 @@ export class SalesShiftDomain {
         for (const leg of request.splitPayments) {
           sumLegs += assertPositiveSafeInt(leg.amountSatang, 'splitPayments[].amountSatang');
         }
-        if (sumLegs !== totalSatang) {
+        if (sumLegs !== payableNowSatang) {
           throw new Error(
-            `HTTP 400 Split payment sum (${sumLegs}) must equal order totalSatang (${totalSatang})`
+            `HTTP 400 Split payment sum (${sumLegs}) must equal payable amount (${payableNowSatang})`
           );
         }
         const seenInOrderHashes = new Set<string>();
@@ -1223,14 +1680,14 @@ export class SalesShiftDomain {
               foreignAmt,
               exchangeRateWholeLak
             );
-            if (equivalentBaseSatang < totalSatang) {
+            if (equivalentBaseSatang < payableNowSatang) {
               throw new Error(
-                `HTTP 400 Insufficient foreign cash tendered (${requestedForeignCurr}): converted=${equivalentBaseSatang}, required=${totalSatang}`
+                `HTTP 400 Insufficient foreign cash tendered (${requestedForeignCurr}): converted=${equivalentBaseSatang}, required=${payableNowSatang}`
               );
             }
             cashTenderedSatang = equivalentBaseSatang;
-            changeGivenSatang = equivalentBaseSatang - totalSatang;
-            netCashAddedToDrawerSatang = totalSatang;
+            changeGivenSatang = equivalentBaseSatang - payableNowSatang;
+            netCashAddedToDrawerSatang = payableNowSatang;
             fxTender = {
               currency: requestedForeignCurr,
               foreignAmountSatang: foreignAmt,
@@ -1242,15 +1699,15 @@ export class SalesShiftDomain {
             const tendered =
               request.cashTenderedSatang !== undefined
                 ? assertNonNegativeSafeInt(request.cashTenderedSatang, 'cashTenderedSatang')
-                : totalSatang;
-            if (tendered < totalSatang) {
+                : payableNowSatang;
+            if (tendered < payableNowSatang) {
               throw new Error(
-                `HTTP 400 Insufficient cash tendered: tendered=${tendered}, total=${totalSatang}`
+                `HTTP 400 Insufficient cash tendered: tendered=${tendered}, total=${payableNowSatang}`
               );
             }
             cashTenderedSatang = tendered;
-            changeGivenSatang = tendered - totalSatang;
-            netCashAddedToDrawerSatang = totalSatang;
+            changeGivenSatang = tendered - payableNowSatang;
+            netCashAddedToDrawerSatang = payableNowSatang;
           }
         } else if (request.paymentMethod === 'PROMPTPAY_QR') {
           if (request.slipTransRefRaw && request.slipTransRefRaw.trim()) {
@@ -1270,7 +1727,7 @@ export class SalesShiftDomain {
 
         validatedPaymentRows.push({
           paymentMethod: request.paymentMethod,
-          amountSatang: totalSatang,
+          amountSatang: payableNowSatang,
           cashTenderedSatang,
           changeGivenSatang,
           senderBankCode,
@@ -1587,6 +2044,282 @@ export class SalesShiftDomain {
         this.host.writeHeldBillsOnDb(db, request.outletId, nextHeldBills, request.cashierId);
       }
 
+      // 10. Persist Construction Materials B2B Metadata, Multi-UOM line snapshots, AR Invoice & Initial Delivery (`DN-`)
+      let savedConstructionMeta: SalesOrderConstructionSummaryDto | null = null;
+      let initialDeliveryOrderId: string | null = null;
+
+      if (cMeta !== undefined || hasAnyLineConstructionField) {
+        if (tierElevatedOverCustomer && request.authorizedByManagerId) {
+          db.prepare(
+            `INSERT INTO security_audit_logs (
+               event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+             ) VALUES ('PRICE_TIER_OVERRIDE', ?, ?, ?, ?, ?)`
+          ).run(
+            request.authorizedByManagerId,
+            request.terminalId,
+            salesOrderId,
+            baseCustomerTier,
+            effectivePriceTier
+          );
+        }
+        if (belowCostOverrideAuditItems.length > 0 && request.authorizedByManagerId) {
+          db.prepare(
+            `INSERT INTO security_audit_logs (
+               event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+             ) VALUES ('BELOW_COST_PRICE_OVERRIDE', ?, ?, ?, 'MAC_FLOOR', ?)`
+          ).run(
+            request.authorizedByManagerId,
+            request.terminalId,
+            salesOrderId,
+            belowCostOverrideAuditItems.join(';')
+          );
+        }
+
+        const docType = cMeta?.documentType ?? 'ABB_RECEIPT';
+        let fullTaxInvoiceNo: string | null = null;
+        if (docType === 'FULL_TAX_INVOICE') {
+          const fullPrefix = fiscal.countryCode === 'LA' ? 'INV-LA-FULL' : 'INV';
+          const cntFull = db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM sales_order_construction_meta WHERE full_tax_invoice_no IS NOT NULL`
+            )
+            .get() as { cnt: number };
+          const checkFull = db.prepare(
+            `SELECT 1 FROM sales_order_construction_meta WHERE full_tax_invoice_no = ? LIMIT 1`
+          );
+          let fSeq = Number(cntFull.cnt) + 1;
+          while (true) {
+            const candidate = branchPrefix
+              ? `${fullPrefix}-${branchPrefix}-${dateStr}-${String(fSeq).padStart(5, '0')}`
+              : `${fullPrefix}-${dateStr}-${String(fSeq).padStart(5, '0')}`;
+            if (!checkFull.get(candidate)) {
+              fullTaxInvoiceNo = candidate;
+              break;
+            }
+            fSeq++;
+          }
+        }
+
+        let creditWarningBypassed = false;
+        if (arBalanceSatang > 0 && customer) {
+          const arSummaryBefore = this.host.constructionCatalogDomain.getCustomerArSummaryOnDb(
+            db,
+            customer.id
+          );
+          const exceedsLimit =
+            customer.creditLimitSatang > 0 &&
+            arSummaryBefore.totalUnpaidBalanceSatang + arBalanceSatang > customer.creditLimitSatang;
+          const hasOverdue = arSummaryBefore.overdueInvoicesCount > 0;
+          if (exceedsLimit || hasOverdue) {
+            creditWarningBypassed = true;
+            db.prepare(
+              `INSERT INTO security_audit_logs (
+                 event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+               ) VALUES ('AR_CREDIT_LIMIT_WARNING_BYPASSED', ?, ?, ?, ?, ?)`
+            ).run(
+              request.cashierId,
+              request.terminalId,
+              salesOrderId,
+              `limit=${customer.creditLimitSatang},prevUnpaid=${arSummaryBefore.totalUnpaidBalanceSatang},overdue=${arSummaryBefore.overdueInvoicesCount}`,
+              `newArBalance=${arBalanceSatang}`
+            );
+          }
+        }
+
+        const customerNameSnapshot =
+          cMeta?.customerNameOverride?.trim() || customer?.name || '';
+        const customerTaxIdSnapshot =
+          cMeta?.customerTaxIdOverride?.trim() || customer?.taxId || '';
+        const customerBranchCodeSnapshot =
+          cMeta?.customerBranchCodeOverride?.trim() || customer?.branchCode || '00000';
+        const customerAddressSnapshot =
+          cMeta?.customerAddressOverride?.trim() || customer?.billingAddress || '';
+        const projectNameSnapshot = project?.projectName ?? '';
+        const siteAddress =
+          cMeta?.siteAddress?.trim() ||
+          project?.siteAddress ||
+          customer?.defaultSiteAddress ||
+          '';
+        const truckDriverNote = cMeta?.truckDriverNote?.trim() ?? '';
+
+        db.prepare(
+          `INSERT INTO sales_order_construction_meta (
+             sales_order_id, customer_id, project_id,
+             customer_name_snapshot, customer_tax_id_snapshot,
+             customer_branch_code_snapshot, customer_address_snapshot,
+             project_name_snapshot, price_tier_applied,
+             merchandise_subtotal_satang, cutting_fee_total_satang,
+             delivery_fee_satang, delivery_fee_taxable, total_weight_grams,
+             site_address, truck_driver_note, document_type, full_tax_invoice_no,
+             payment_terms_mode, quotation_id, credit_warning_bypassed
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          salesOrderId,
+          customer?.id ?? null,
+          project?.id ?? null,
+          customerNameSnapshot,
+          customerTaxIdSnapshot,
+          customerBranchCodeSnapshot,
+          customerAddressSnapshot,
+          projectNameSnapshot,
+          effectivePriceTier,
+          merchandiseSubtotalSatang,
+          cuttingFeeTotalSatang,
+          deliveryFeeSatang,
+          deliveryFeeTaxable ? 1 : 0,
+          totalWeightGrams,
+          siteAddress,
+          truckDriverNote,
+          docType,
+          fullTaxInvoiceNo,
+          paymentTermsMode,
+          cMeta?.quotationId?.trim() || null,
+          creditWarningBypassed ? 1 : 0
+        );
+
+        const insertUomMeta = db.prepare(
+          `INSERT INTO sales_order_item_uom_meta (
+             sales_order_item_id, uom_pack_id, sold_uom_name, sold_qty_milli,
+             conversion_factor_milli, sold_unit_price_satang, cut_instructions,
+             cuttingFee_satang_fix
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            .replace(
+              'cuttingFee_satang_fix',
+              'cutting_fee_satang, serial_or_lot_tag, warranty_until_iso, tint_formula_code, bin_location_snapshot'
+            )
+            .replace('VALUES (?, ?, ?, ?, ?, ?, ?, ?)', 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        );
+        for (const l of lineSummaries) {
+          insertUomMeta.run(
+            l.salesOrderItemId,
+            l.uomPackId ?? null,
+            l.soldUomName ?? l.unitName ?? 'ชิ้น',
+            l.soldQtyMilli ?? l.quantityMilli,
+            l.conversionFactorMilli ?? 1_000,
+            l.soldUnitPriceSatang ?? l.unitPriceSatang,
+            l.cutInstructions ?? '',
+            l.cuttingFeeSatang ?? 0,
+            l.serialOrLotTag ?? '',
+            l.warrantyUntilIso ?? null,
+            l.tintFormulaCode ?? '',
+            l.binLocationSnapshot ?? ''
+          );
+        }
+
+        if (arBalanceSatang > 0 && customer) {
+          const arInvCnt = db.prepare(`SELECT COUNT(*) AS cnt FROM ar_invoices`).get() as {
+            cnt: number;
+          };
+          const checkArDup = db.prepare(
+            `SELECT 1 FROM ar_invoices WHERE invoice_number = ? LIMIT 1`
+          );
+          let arSeq = Number(arInvCnt.cnt) + 1;
+          let arInvNo = '';
+          while (true) {
+            arInvNo = `AR-${dateStr}-${String(arSeq).padStart(4, '0')}`;
+            if (!checkArDup.get(arInvNo)) break;
+            arSeq++;
+          }
+          const dueDateIso =
+            cMeta?.dueDateIso?.trim() ||
+            new Date(Date.now() + customer.paymentTermDays * 86_400_000)
+              .toISOString()
+              .slice(0, 10);
+          db.prepare(
+            `INSERT INTO ar_invoices (
+               id, sales_order_id, outlet_id, customer_id, project_id,
+               invoice_number, invoice_kind, billed_satang, paid_satang,
+               balance_satang, due_date_iso, status
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            `ARI-${randomUUID()}`,
+            salesOrderId,
+            request.outletId,
+            customer.id,
+            project?.id ?? null,
+            arInvNo,
+            paymentTermsMode === 'DEPOSIT' ? 'DEPOSIT_BALANCE' : 'CREDIT_AR',
+            totalSatang,
+            payableNowSatang,
+            arBalanceSatang,
+            dueDateIso,
+            payableNowSatang > 0 ? 'PARTIAL' : 'OPEN'
+          );
+        }
+
+        if (cMeta?.quotationId?.trim()) {
+          db.prepare(
+            `UPDATE quotations
+             SET status = 'CONVERTED', converted_sales_order_id = ?,
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?`
+          ).run(salesOrderId, cMeta.quotationId.trim());
+        }
+
+        // Handle Delivery Dispatch Mode (`FULL_NOW` | `PARTIAL_NOW` | `HOLD_FOR_LATER`)
+        if (cMeta !== undefined) {
+          const dispatchMode = cMeta.deliveryDispatchMode ?? 'FULL_NOW';
+          if (dispatchMode === 'FULL_NOW') {
+            const dn = this.host.constructionDocsArDomain.createPartialDeliveryOnDb(db, {
+              salesOrderId,
+              siteAddress,
+              driverOrPlate: truckDriverNote,
+              status: cMeta.enqueueYardPicking ? 'PENDING_PICKING' : 'DELIVERED',
+              enqueueYardPicking: Boolean(cMeta.enqueueYardPicking),
+              createdByUserId: request.cashierId,
+              items: lineSummaries.map((l) => ({
+                salesOrderItemId: l.salesOrderItemId,
+                deliveredSoldQtyMilli: l.soldQtyMilli ?? l.quantityMilli,
+              })),
+            });
+            initialDeliveryOrderId = dn.id;
+          } else if (
+            dispatchMode === 'PARTIAL_NOW' &&
+            cMeta.initialDeliveryLines &&
+            cMeta.initialDeliveryLines.length > 0
+          ) {
+            const dnItems = cMeta.initialDeliveryLines
+              .filter(
+                (dl) =>
+                  dl.lineIndex >= 0 &&
+                  dl.lineIndex < lineSummaries.length &&
+                  dl.deliveredSoldQtyMilli > 0
+              )
+              .map((dl) => ({
+                salesOrderItemId: lineSummaries[dl.lineIndex]!.salesOrderItemId,
+                deliveredSoldQtyMilli: dl.deliveredSoldQtyMilli,
+              }));
+            if (dnItems.length > 0) {
+              const dn = this.host.constructionDocsArDomain.createPartialDeliveryOnDb(db, {
+                salesOrderId,
+                siteAddress,
+                driverOrPlate: truckDriverNote,
+                status: cMeta.enqueueYardPicking ? 'PENDING_PICKING' : 'DISPATCHED',
+                enqueueYardPicking: Boolean(cMeta.enqueueYardPicking),
+                createdByUserId: request.cashierId,
+                items: dnItems,
+              });
+              initialDeliveryOrderId = dn.id;
+            }
+          }
+        }
+
+        savedConstructionMeta = this.readSalesOrderConstructionMetaOnDb(db, salesOrderId);
+      }
+
+      const paymentSummaryLabel =
+        paymentTermsMode === 'CREDIT_AR' && validatedPaymentRows.length === 0
+          ? 'CREDIT_AR'
+          : paymentTermsMode === 'DEPOSIT' && validatedPaymentRows.length === 0
+            ? 'DEPOSIT (0)'
+            : paymentTermsMode !== 'IMMEDIATE'
+              ? `${paymentTermsMode} (${validatedPaymentRows.map((p) => p.paymentMethod).join(' + ')})`
+              : validatedPaymentRows.length === 0 && totalSatang === 0
+                ? 'COMPLIMENTARY (0)'
+                : validatedPaymentRows.length > 1
+                  ? validatedPaymentRows.map((p) => p.paymentMethod).join(' + ')
+                  : (validatedPaymentRows[0]?.paymentMethod ?? request.paymentMethod);
+
       return {
         salesOrderId,
         idempotencyKey: request.idempotencyKey,
@@ -1609,12 +2342,7 @@ export class SalesShiftDomain {
         totalSatang,
         totalCogsMicroBaht,
         paymentMethod: (validatedPaymentRows[0]?.paymentMethod ?? request.paymentMethod),
-        paymentSummaryLabel:
-          validatedPaymentRows.length === 0 && totalSatang === 0
-            ? 'COMPLIMENTARY (0)'
-            : validatedPaymentRows.length > 1
-              ? validatedPaymentRows.map((p) => p.paymentMethod).join(' + ')
-              : (validatedPaymentRows[0]?.paymentMethod ?? request.paymentMethod),
+        paymentSummaryLabel,
         payments: validatedPaymentRows.map((p) => ({
           paymentMethod: p.paymentMethod,
           amountSatang: p.amountSatang,
@@ -1632,6 +2360,8 @@ export class SalesShiftDomain {
         slipTransRefHashes: allSlipTransRefHashes,
         kitchenOrderSequenceId,
         settledHeldBillTableLabel,
+        constructionMeta: savedConstructionMeta,
+        initialDeliveryOrderId,
         lines: lineSummaries,
         stockDeductions: allDeductions,
         createdAt,
@@ -1663,6 +2393,63 @@ export class SalesShiftDomain {
           `HTTP 409 Cannot void sales order ${input.salesOrderId} with status '${String(order.status)}' (only COMPLETED orders may be voided)`
         );
       }
+
+      // Construction Cross-Document Void Guards (P0 — prevents >100% double stock restoration & broken AR ledgers)
+      const activeArPay = db
+        .prepare(
+          `SELECT ap.ar_receipt_number AS rcpt
+           FROM ar_payment_allocations apa
+           JOIN ar_invoices ai ON ai.id = apa.ar_invoice_id
+           JOIN ar_payments ap ON ap.id = apa.ar_payment_id
+           WHERE ai.sales_order_id = ?
+             AND ap.entry_kind = 'ORIGINAL'
+             AND NOT EXISTS (SELECT 1 FROM ar_payments rev WHERE rev.reversal_of_payment_id = ap.id)
+           LIMIT 1`
+        )
+        .get(input.salesOrderId) as { rcpt?: string } | undefined;
+      if (activeArPay?.rcpt) {
+        throw new Error(
+          `HTTP 409 Cannot void sales order: active AR payment '${activeArPay.rcpt}' is linked to this invoice (reverse the AR payment first)`
+        );
+      }
+
+      const activeCn = db
+        .prepare(
+          `SELECT sr.credit_note_number AS cn
+           FROM sales_returns sr
+           WHERE sr.sales_order_id = ?
+             AND sr.entry_kind = 'ORIGINAL'
+             AND NOT EXISTS (SELECT 1 FROM sales_returns rev WHERE rev.reversal_of_return_id = sr.id)
+           LIMIT 1`
+        )
+        .get(input.salesOrderId) as { cn?: string } | undefined;
+      if (activeCn?.cn) {
+        throw new Error(
+          `HTTP 409 Cannot void sales order: active Credit Note '${activeCn.cn}' already returned items on this order`
+        );
+      }
+
+      const dispatchedDn = db
+        .prepare(
+          `SELECT delivery_number AS dn
+           FROM delivery_orders
+           WHERE sales_order_id = ? AND status IN ('DISPATCHED', 'DELIVERED')
+           LIMIT 1`
+        )
+        .get(input.salesOrderId) as { dn?: string } | undefined;
+      if (dispatchedDn?.dn) {
+        throw new Error(
+          `HTTP 409 Cannot void sales order: delivery order '${dispatchedDn.dn}' has already been dispatched/delivered (issue a Credit Note CN instead)`
+        );
+      }
+
+      db.prepare(
+        `UPDATE delivery_orders SET status = 'CANCELLED' WHERE sales_order_id = ? AND status = 'PENDING_PICKING'`
+      ).run(input.salesOrderId);
+      db.prepare(
+        `UPDATE ar_invoices SET status = 'VOIDED', balance_satang = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE sales_order_id = ?`
+      ).run(input.salesOrderId);
 
       const outletId = String(order.outlet_id);
       const terminalId = String(order.terminal_id);
@@ -2049,10 +2836,18 @@ export class SalesShiftDomain {
            soi.quantity_milli AS quantityMilli,
            soi.unit_price_satang AS unitPriceSatang,
            soi.modifiers_total_satang AS modifiersTotalSatang,
-           soi.line_total_satang AS lineTotalSatang
+           soi.line_total_satang AS lineTotalSatang,
+           um.sold_uom_name AS soldUomName,
+           um.sold_qty_milli AS soldQtyMilli,
+           um.sold_unit_price_satang AS soldUnitPriceSatang,
+           um.cut_instructions AS cutInstructions,
+           um.cutting_fee_satang AS cuttingFeeSatang,
+           um.serial_or_lot_tag AS serialOrLotTag,
+           um.tint_formula_code AS tintFormulaCode
          FROM sales_order_items soi
          JOIN item_variants v ON v.id = soi.variant_id
          JOIN items i ON i.id = v.item_id
+         LEFT JOIN sales_order_item_uom_meta um ON um.sales_order_item_id = soi.id
          WHERE soi.sales_order_id = ?
          ORDER BY soi.rowid ASC`
       );
@@ -2097,13 +2892,20 @@ export class SalesShiftDomain {
           slipTransRefLast4: p.slipTransRefLast4 === null ? null : String(p.slipTransRefLast4),
         }));
 
+        const cMetaHistory = this.readSalesOrderConstructionMetaOnDb(db, orderId);
         const primaryPay = payments[0];
         const paymentSummaryLabel =
-          payments.length === 0 && totalSatang === 0
-            ? 'COMPLIMENTARY (0)'
-            : payments.length > 1
-              ? payments.map((p) => p.paymentMethod).join(' + ')
-              : (primaryPay?.paymentMethod ?? 'CASH');
+          cMetaHistory?.paymentTermsMode === 'CREDIT_AR' && payments.length === 0
+            ? 'CREDIT_AR'
+            : cMetaHistory?.paymentTermsMode === 'DEPOSIT' && payments.length === 0
+              ? 'DEPOSIT (0)'
+              : cMetaHistory && cMetaHistory.paymentTermsMode !== 'IMMEDIATE'
+                ? `${cMetaHistory.paymentTermsMode} (${payments.map((p) => p.paymentMethod).join(' + ')})`
+                : payments.length === 0 && totalSatang === 0
+                  ? 'COMPLIMENTARY (0)'
+                  : payments.length > 1
+                    ? payments.map((p) => p.paymentMethod).join(' + ')
+                    : (primaryPay?.paymentMethod ?? 'CASH');
 
         // BUG-06: Aggregate cashTendered & changeGiven across ALL CASH legs (not just [0])
         const cashLegs = payments.filter((p) => p.paymentMethod === 'CASH');
@@ -2131,11 +2933,25 @@ export class SalesShiftDomain {
             salesOrderItemId: itemId,
             variantId: String(l.variantId),
             itemName: String(l.itemName),
-            unitName: String(l.unitName),
+            unitName:
+              l.soldUomName !== null && l.soldUomName !== undefined
+                ? String(l.soldUomName)
+                : String(l.unitName),
             quantityMilli: Number(l.quantityMilli),
             unitPriceSatang: Number(l.unitPriceSatang),
             modifiersTotalSatang: Number(l.modifiersTotalSatang),
             lineTotalSatang: Number(l.lineTotalSatang),
+            ...(l.soldUomName !== null && l.soldUomName !== undefined
+              ? {
+                  soldUomName: String(l.soldUomName),
+                  soldQtyMilli: Number(l.soldQtyMilli),
+                  soldUnitPriceSatang: Number(l.soldUnitPriceSatang),
+                  cutInstructions: String(l.cutInstructions ?? ''),
+                  cuttingFeeSatang: Number(l.cuttingFeeSatang ?? 0),
+                  serialOrLotTag: String(l.serialOrLotTag ?? ''),
+                  tintFormulaCode: String(l.tintFormulaCode ?? ''),
+                }
+              : {}),
             modifiers: mods,
           };
         });
@@ -2188,6 +3004,7 @@ export class SalesShiftDomain {
             payments.find((p) => p.slipTransRefLast4)?.slipTransRefLast4 ?? null,
           voidReason: o.voidReason === null ? null : String(o.voidReason),
           createdAt: String(o.createdAt),
+          constructionMeta: cMetaHistory,
           lines,
         };
       });

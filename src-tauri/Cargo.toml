@@ -1,6 +1,6 @@
 [package]
 name = "rube-stock-pos-desktop"
-version = "3.1.2"
+version = "3.2.0"
 description = "RUBE-STOCK-POS v3.1 Windows Native Desktop & Kiosk Application"
 authors = ["RUBE-STOCK-POS"]
 edition = "2021"

@@ -90,6 +90,8 @@ export type WorkspaceTabId =
   | 'KDS'
   | 'WAREHOUSE'
   | 'BOM'
+  | 'CONSTRUCTION_DOCS'
+  | 'CONSTRUCTION_AR'
   | 'SHIFTS_REPORTS'
   | 'SETTINGS';
 
@@ -101,6 +103,8 @@ export interface ProfileFeatureFlagsDto {
   enableMultiLevelBom: boolean;
   enableRoleBasedModifiers: boolean;
   enableKitchenDisplaySystem: boolean;
+  enableGuestQrOrdering?: boolean;
+  enableConstructionSuite?: boolean;
 }
 
 export interface CatalogVariantDetailDto extends Omit<ItemVariantDto, 'averageCostMicroBaht'> {
@@ -217,11 +221,21 @@ export interface SalesOrderHistoryDto {
     unitPriceSatang: number;
     modifiersTotalSatang: number;
     lineTotalSatang: number;
+    uomPackId?: string | null | undefined;
+    soldUomName?: string | null | undefined;
+    soldQtyMilli?: number | null | undefined;
+    soldUnitPriceSatang?: number | null | undefined;
+    cutInstructions?: string | null | undefined;
+    cuttingFeeSatang?: number | undefined;
+    serialOrLotTag?: string | null | undefined;
+    warrantyUntilIso?: string | null | undefined;
+    tintFormulaCode?: string | null | undefined;
     modifiers: Array<{
       name: string;
       priceDeltaSatang: number;
     }>;
   }>;
+  constructionSummary?: import('../../../shared-contracts/src/construction.ts').SalesOrderConstructionSummaryDto | null | undefined;
 }
 
 export interface DrawerMovementDto {
@@ -365,6 +379,16 @@ export interface ActiveHeldBillMeta {
 
 export interface CartItem extends HeldBillCartLineDto {
   unavailableReason?: 'ITEM_INACTIVE' | 'MODIFIER_DELETED' | undefined;
+  uomPackId?: string | null | undefined;
+  soldUomName?: string | undefined;
+  soldQtyMilli?: number | undefined;
+  soldUnitPriceSatang?: number | undefined;
+  conversionFactorMilli?: number | undefined;
+  cutInstructions?: string | undefined;
+  cuttingFeeSatang?: number | undefined;
+  serialOrLotTag?: string | undefined;
+  warrantyUntilIso?: string | undefined;
+  tintFormulaCode?: string | undefined;
 }
 
 export interface PrintedReceiptPreview {
@@ -382,6 +406,43 @@ export interface PrintedReceiptPreview {
   hardwareError?: string | undefined;
 }
 
+export type {
+  ArAgingCustomerRowDto,
+  ArAgingReportDto,
+  ArBillingStatementDto,
+  ArInvoiceDto,
+  ArPaymentAllocationInput,
+  ArPaymentDto,
+  ArPaymentLegInput,
+  BulkPriceUpdateInput,
+  BulkPriceUpdateLineDto,
+  BulkPriceUpdateResultDto,
+  CheckoutConstructionMetaInput,
+  ConstructionA4FormKind,
+  ConstructionDocumentType,
+  ConstructionPaymentTermsMode,
+  CustomerArSummaryDto,
+  CustomerDto,
+  CustomerPriceTier,
+  CustomerProjectDto,
+  DeliveryOrderDto,
+  DeliveryOrderItemDto,
+  MaterialEstimatorResultDto,
+  OrderLineRemainingDeliveryDto,
+  QuotationDto,
+  QuotationItemDto,
+  QuotationItemInput,
+  ReturnItemCondition,
+  SalesOrderConstructionSummaryDto,
+  SalesReturnDto,
+  SalesReturnItemDto,
+  SalesReturnItemInput,
+  VariantConstructionSpecDto,
+  VariantPendingCustomerPickupDto,
+  VariantPriceTierDto,
+  VariantUomPackDto,
+  YardStationCode,
+} from '../../../shared-contracts/src/construction.ts';
 export type {
   AutoUpdateApplyResultDto,
   AutoUpdateCheckResultDto,

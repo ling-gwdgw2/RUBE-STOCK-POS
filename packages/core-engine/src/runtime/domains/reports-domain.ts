@@ -6,7 +6,13 @@
 import { timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { roundDivBigInt, SCALE_BASIS_POINTS } from '../../../../shared-contracts/src/fixed-point.ts';
+import type {
+  ArAgingCustomerRowDto,
+  ArAgingReportDto,
+} from '../../../../shared-contracts/src/construction.ts';
 import {
+  formatDateInTimeZoneYyyyMmDd,
+  getStoreTimeZone,
   localDateBoundToUtcIso,
   type FxCashTenderDetailDto,
   type ShiftFxCashSummaryDto,
@@ -283,24 +289,29 @@ export class ReportsDomain {
       const rows = db
         .prepare(
           `SELECT
-             id AS salesOrderId,
-             COALESCE(abb_tax_invoice_no, receipt_number) AS abbTaxInvoiceNo,
-             receipt_number AS receiptNumber,
-             order_type AS orderType,
-             tax_mode AS taxMode,
-             status,
-             subtotal_satang AS subtotalSatang,
-             discount_satang AS discountSatang,
-             tax_satang AS taxSatang,
-             total_satang AS totalSatang,
-             created_at AS createdAt
-           FROM sales_orders
-           WHERE outlet_id = ?
-             AND status != 'OPEN'
-             AND id NOT LIKE 'SO-QRKDS-%'
-             AND (? IS NULL OR created_at >= ?)
-             AND (? IS NULL OR created_at <= ?)
-           ORDER BY created_at ASC, id ASC`
+             so.id AS salesOrderId,
+             COALESCE(cm.full_tax_invoice_no, so.abb_tax_invoice_no, so.receipt_number) AS abbTaxInvoiceNo,
+             so.receipt_number AS receiptNumber,
+             so.order_type AS orderType,
+             so.tax_mode AS taxMode,
+             so.status,
+             so.subtotal_satang AS subtotalSatang,
+             so.discount_satang AS discountSatang,
+             so.tax_satang AS taxSatang,
+             so.total_satang AS totalSatang,
+             so.created_at AS createdAt,
+             COALESCE(cm.document_type, 'ABB_RECEIPT') AS documentType,
+             COALESCE(cm.customer_name_snapshot, '') AS customerName,
+             COALESCE(cm.customer_tax_id_snapshot, '') AS customerTaxId,
+             COALESCE(cm.customer_branch_code_snapshot, '00000') AS customerBranchCode
+           FROM sales_orders so
+           LEFT JOIN sales_order_construction_meta cm ON cm.sales_order_id = so.id
+           WHERE so.outlet_id = ?
+             AND so.status != 'OPEN'
+             AND so.id NOT LIKE 'SO-QRKDS-%'
+             AND (? IS NULL OR so.created_at >= ?)
+             AND (? IS NULL OR so.created_at <= ?)
+           ORDER BY so.created_at ASC, so.id ASC`
         )
         .all(outletId, startUtcIso, startUtcIso, endUtcIso, endUtcIso) as Array<Record<string, unknown>>;
 
@@ -310,7 +321,7 @@ export class ReportsDomain {
       let totalVatSatang = 0;
       let totalGrossAmountSatang = 0;
 
-      const invoices = rows.map((r) => {
+      const invoices: Array<AbbSalesTaxReportDto['invoices'][number]> = rows.map((r) => {
         const status = String(r.status);
         const subtotalSatang = Number(r.subtotalSatang);
         const discountSatang = Number(r.discountSatang);
@@ -327,6 +338,8 @@ export class ReportsDomain {
           voidedInvoiceCount++;
         }
 
+        const docKind: 'ABB' | 'FULL_TAX_INVOICE' =
+          String(r.documentType) === 'FULL_TAX_INVOICE' ? 'FULL_TAX_INVOICE' : 'ABB';
         return {
           salesOrderId: String(r.salesOrderId),
           abbTaxInvoiceNo: String(r.abbTaxInvoiceNo),
@@ -340,8 +353,73 @@ export class ReportsDomain {
           taxSatang,
           totalSatang,
           createdAt: String(r.createdAt),
+          docKind,
+          ...(r.customerName ? { customerName: String(r.customerName) } : {}),
+          ...(r.customerTaxId ? { customerTaxId: String(r.customerTaxId) } : {}),
+          ...(r.customerTaxId ? { customerBranchCode: String(r.customerBranchCode) } : {}),
         };
       });
+
+      // Subtract active (non-reversed) Credit Notes (`CN-`) from monthly VAT liability (`ABB + INV - CN`)
+      const cnRows = db
+        .prepare(
+          `SELECT
+             sr.id AS returnId,
+             sr.credit_note_number AS creditNoteNumber,
+             sr.sales_order_id AS salesOrderId,
+             so.receipt_number AS receiptNumber,
+             so.order_type AS orderType,
+             so.tax_mode AS taxMode,
+             sr.subtotal_refund_satang AS subtotalRefundSatang,
+             sr.prorated_bill_discount_satang AS proratedDiscountSatang,
+             sr.tax_refund_satang AS taxRefundSatang,
+             sr.total_refund_satang AS totalRefundSatang,
+             sr.created_at AS createdAt,
+             COALESCE(c.name, cm.customer_name_snapshot, '') AS customerName,
+             COALESCE(c.tax_id, cm.customer_tax_id_snapshot, '') AS customerTaxId,
+             COALESCE(c.branch_code, cm.customer_branch_code_snapshot, '00000') AS customerBranchCode
+           FROM sales_returns sr
+           JOIN sales_orders so ON so.id = sr.sales_order_id
+           LEFT JOIN sales_order_construction_meta cm ON cm.sales_order_id = so.id
+           LEFT JOIN customers c ON c.id = sr.customer_id
+           WHERE sr.outlet_id = ?
+             AND sr.entry_kind = 'ORIGINAL'
+             AND NOT EXISTS (SELECT 1 FROM sales_returns rev WHERE rev.reversal_of_return_id = sr.id)
+             AND (? IS NULL OR sr.created_at >= ?)
+             AND (? IS NULL OR sr.created_at <= ?)
+           ORDER BY sr.created_at ASC, sr.id ASC`
+        )
+        .all(outletId, startUtcIso, startUtcIso, endUtcIso, endUtcIso) as Array<Record<string, unknown>>;
+
+      for (const cn of cnRows) {
+        const netBefore = -Number(cn.subtotalRefundSatang ?? 0);
+        const tax = -Number(cn.taxRefundSatang ?? 0);
+        const total = -Number(cn.totalRefundSatang ?? 0);
+        totalNetBeforeTaxSatang += netBefore;
+        totalVatSatang += tax;
+        totalGrossAmountSatang += total;
+
+        invoices.push({
+          salesOrderId: String(cn.salesOrderId),
+          abbTaxInvoiceNo: String(cn.creditNoteNumber),
+          receiptNumber: String(cn.receiptNumber),
+          orderType: String(cn.orderType),
+          taxMode: String(cn.taxMode),
+          status: 'CREDIT_NOTE',
+          subtotalSatang: netBefore,
+          discountSatang: Number(cn.proratedDiscountSatang ?? 0),
+          netBeforeTaxSatang: netBefore,
+          taxSatang: tax,
+          totalSatang: total,
+          createdAt: String(cn.createdAt),
+          docKind: 'CREDIT_NOTE',
+          ...(cn.customerName ? { customerName: String(cn.customerName) } : {}),
+          ...(cn.customerTaxId ? { customerTaxId: String(cn.customerTaxId) } : {}),
+          ...(cn.customerTaxId ? { customerBranchCode: String(cn.customerBranchCode) } : {}),
+        });
+      }
+
+      invoices.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
       return {
         outletId,
@@ -351,6 +429,116 @@ export class ReportsDomain {
         totalVatSatang,
         totalGrossAmountSatang,
         invoices,
+      };
+    });
+  }
+
+  public generateArAgingReport(
+    outletId = 'OUTLET-HQ',
+    asOfLocalDate?: string
+  ): ArAgingReportDto {
+    return this.host.executeRead((db) => {
+      const fiscal = this.host.getFiscalConfigOnDb(db);
+      const asOfYmd =
+        this.normalizeDateBound(asOfLocalDate) ??
+        formatDateInTimeZoneYyyyMmDd(new Date(), getStoreTimeZone(fiscal.countryCode));
+      const asOfMs = Date.parse(`${asOfYmd}T00:00:00Z`);
+
+      const openRows = db
+        .prepare(
+          `SELECT
+             ai.customer_id AS customerId,
+             c.customer_code AS customerCode,
+             c.name AS customerName,
+             c.phone,
+             c.credit_limit_satang AS creditLimitSatang,
+             ai.balance_satang AS balanceSatang,
+             ai.due_date_iso AS dueDateIso
+           FROM ar_invoices ai
+           JOIN customers c ON c.id = ai.customer_id
+           WHERE ai.outlet_id = ?
+             AND ai.status IN ('OPEN', 'PARTIAL')
+             AND ai.balance_satang > 0
+           ORDER BY c.name ASC, ai.due_date_iso ASC`
+        )
+        .all(outletId) as Array<Record<string, unknown>>;
+
+      const map = new Map<string, ArAgingCustomerRowDto>();
+      let totalCurrentNotDueSatang = 0;
+      let totalDays1To30Satang = 0;
+      let totalDays31To60Satang = 0;
+      let totalDays61To90Satang = 0;
+      let totalOver90DaysSatang = 0;
+
+      for (const r of openRows) {
+        const custId = String(r.customerId);
+        const bal = Number(r.balanceSatang ?? 0);
+        const dueYmd = String(r.dueDateIso ?? '').slice(0, 10);
+        const dueMs = Date.parse(`${dueYmd}T00:00:00Z`);
+        const daysOverdue =
+          Number.isFinite(dueMs) && Number.isFinite(asOfMs) && asOfMs > dueMs
+            ? Math.floor((asOfMs - dueMs) / 86_400_000)
+            : 0;
+
+        let entry = map.get(custId);
+        if (!entry) {
+          entry = {
+            customerId: custId,
+            customerCode: String(r.customerCode ?? ''),
+            customerName: String(r.customerName ?? ''),
+            phone: String(r.phone ?? ''),
+            creditLimitSatang: Number(r.creditLimitSatang ?? 0),
+            currentNotDueSatang: 0,
+            days1To30Satang: 0,
+            days31To60Satang: 0,
+            days61To90Satang: 0,
+            over90DaysSatang: 0,
+            totalBalanceSatang: 0,
+            openInvoicesCount: 0,
+          };
+          map.set(custId, entry);
+        }
+        entry.openInvoicesCount += 1;
+        entry.totalBalanceSatang += bal;
+
+        if (daysOverdue <= 0) {
+          entry.currentNotDueSatang += bal;
+          totalCurrentNotDueSatang += bal;
+        } else if (daysOverdue <= 30) {
+          entry.days1To30Satang += bal;
+          totalDays1To30Satang += bal;
+        } else if (daysOverdue <= 60) {
+          entry.days31To60Satang += bal;
+          totalDays31To60Satang += bal;
+        } else if (daysOverdue <= 90) {
+          entry.days61To90Satang += bal;
+          totalDays61To90Satang += bal;
+        } else {
+          entry.over90DaysSatang += bal;
+          totalOver90DaysSatang += bal;
+        }
+      }
+
+      const rows = Array.from(map.values()).sort(
+        (a, b) => b.totalBalanceSatang - a.totalBalanceSatang
+      );
+      const grandTotalBalanceSatang =
+        totalCurrentNotDueSatang +
+        totalDays1To30Satang +
+        totalDays31To60Satang +
+        totalDays61To90Satang +
+        totalOver90DaysSatang;
+
+      return {
+        outletId,
+        asOfLocalDate: asOfYmd,
+        totalCurrentNotDueSatang,
+        totalDays1To30Satang,
+        totalDays31To60Satang,
+        totalDays61To90Satang,
+        totalOver90DaysSatang,
+        grandTotalBalanceSatang,
+        rows,
       };
     });
   }

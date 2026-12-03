@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  HardHat,
   KeyRound,
   Layers,
   Monitor,
@@ -745,7 +746,7 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
                   <Store className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                   <span>{pick('ประเภทร้านค้าของคุณ', 'ປະເພດຮ້ານຄ້າຂອງທ່ານ', 'Store type')}</span>
                 </legend>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
                     {
                       id: 'HOSPITALITY' as const,
@@ -775,6 +776,16 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
                         'เปิดใช้ครบทุกฟีเจอร์ สลับหน้าจอขายได้อิสระ',
                         'ເປີດໃຊ້ຄົບທຸກຟີເຈີ ສະຫຼັບໜ້າຂາຍໄດ້ອິດສະຫຼະ',
                         'Every retail & restaurant feature enabled'
+                      ),
+                    },
+                    {
+                      id: 'CONSTRUCTION' as const,
+                      icon: HardHat,
+                      title: pick('ร้านวัสดุก่อสร้าง / ฮาร์ดแวร์', 'ຮ້ານວັດສະດຸກໍ່ສ້າງ / ຮາດແວ', 'Construction / Hardware'),
+                      sub: pick(
+                        'หลายหน่วยขาย (พาเลท/มัด/ถุง), ราคาช่าง 3 ระดับ, ใบเสนอราคา, ทยอยส่งของ, ลูกหนี้เครดิต AR & พิมพ์ A4',
+                        'ຫຼາຍໜ່ວຍຂາຍ, ລາຄາຊ່າງ 3 ລະດັບ, ໃບສະເໜີລາຄາ, ທະຍອຍສົ່ງ, ລູກໜີ້ເຄຣດິດ AR & ພິມ A4',
+                        'Multi-UOM packs, 3-tier contractor pricing, quotes, partial deliveries, Credit AR & A4 forms'
                       ),
                     },
                   ].map((p) => {

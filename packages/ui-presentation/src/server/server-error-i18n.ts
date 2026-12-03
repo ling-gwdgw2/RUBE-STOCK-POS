@@ -438,6 +438,26 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'ກະລຸນາກວດສອບຍອດເງິນກີບໃນແອັບທະນາຄານ/ສຽງແຈ້ງເຕືອນ OnePay ໃຫ້ກົງກັບຍອດສຸດທິດ້ານເທິງກ່ອນກົດຢືນຢັນ',
     'Verify the LAK amount in your banking app or OnePay voice alert matches the large net total above before confirming',
   ],
+  [
+    'HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องขอรหัสอนุมัติ PIN ผู้จัดการเมื่อเปิดวงเงินเครดิตหรือตั้งเรทราคาช่าง/ขายส่ง',
+    'HTTP 403 Forbidden: ສິດ CASHIER ຕ້ອງຂໍລະຫັດອະນຸມັດ PIN ຜູ້ຈັດການເມື່ອເປີດວົງເງິນເຄຣດິດ ຫຼື ຕັ້ງເຣດລາຄາຊ່າງ/ຂາຍສົ່ງ',
+    'HTTP 403 Forbidden: CASHIER role requires Manager PIN override to enable credit limits or assign Contractor/Wholesale price tiers',
+  ],
+  [
+    'HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้นในการยกเลิกใบรับชำระหนี้ AR',
+    'HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນໃນການຍົກເລີກໃບຮັບຊຳລະໜີ້ AR',
+    'HTTP 403 Forbidden: Only MANAGER or OWNER authorization may reverse an AR payment receipt',
+  ],
+  [
+    'HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้นในการออกใบลดหนี้รับคืนวัสดุ (CN)',
+    'HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນໃນການອອກໃບຫຼຸດໜີ້ຮັບຄືນວັດສະດຸ (CN)',
+    'HTTP 403 Forbidden: Only MANAGER or OWNER authorization may issue a partial return Credit Note (CN)',
+  ],
+  [
+    'HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้นในการยกเลิกใบลดหนี้ (CN)',
+    'HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນໃນການຍົກເລີກໃບຫຼຸດໜີ້ (CN)',
+    'HTTP 403 Forbidden: Only MANAGER or OWNER authorization may reverse a Credit Note (CN)',
+  ],
 ];
 
 const EXACT_MAP = new Map<string, readonly [string, string]>(
@@ -752,6 +772,46 @@ const PATTERN_RULES: ReadonlyArray<PatternRule> = [
         loc,
         `HTTP 409 Conflict: ເວີຊັນປາຍທາງບໍ່ຕົງກັນ (${m[1]})`,
         `HTTP 409 Conflict: Target version mismatch (${m[1]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: สิทธิ์ CASHIER ไม่สามารถปรับเรทราคา Walk-in เป็นระดับ (.+) โดยไม่มีรหัสอนุมัติ PIN ผู้จัดการ$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 403 Forbidden: ສິດ CASHIER ບໍ່ສາມາດປັບເຣດລາຄາ Walk-in ເປັນລະດັບ ${m[1]} ໂດຍບໍ່ມີລະຫັດອະນຸມັດ PIN ຜູ້ຈັດການ`,
+        `HTTP 403 Forbidden: CASHIER cannot elevate walk-in price tier to ${m[1]} without Manager PIN override`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: ราคาขายรายการ "(.+)" ต่ำกว่าต้นทุนขั้นต่ำ \(Floor Price\)/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 403 Forbidden: ລາຄາຂາຍລາຍການ "${m[1]}" ຕ່ຳກວ່າຕົ້ນທຶນຂັ້ນຕ່ຳ (Floor Price) — ຕ້ອງຂໍ PIN ຜູ້ຈັດການ`,
+        `HTTP 403 Forbidden: Selling price for "${m[1]}" is below minimum MAC floor price — Manager PIN override required`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 409 Conflict: ไม่สามารถยกเลิกบิลนี้ได้ เนื่องจาก(.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 409 Conflict: ບໍ່ສາມາດຍົກເລີກບິນນີ້ໄດ້ ເນື່ອງຈາກມີເອກະສານຕໍ່ເນື່ອງ (${m[1]})`,
+        `HTTP 409 Conflict: Cannot void this sales order because linked documents exist (${m[1]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 409 Conflict: จำนวนที่ส่งเกินยอดคงเหลือค้างส่ง(.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 409 Conflict: ຈຳນວນທີ່ສົ່ງເກີນຍອດຄົງເຫຼືອຄ້າງສົ່ງ${m[1]}`,
+        `HTTP 409 Conflict: Dispatched quantity exceeds remaining deliverable quantity${m[1]}`,
         orig
       ),
   },

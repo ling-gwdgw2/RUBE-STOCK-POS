@@ -9,6 +9,7 @@ import { Printer, RotateCcw, Search, X } from 'lucide-react';
 import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src/fixed-point.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import type { BootstrapPayload, SalesOrderHistoryDto } from '../../types.ts';
+import { openConstructionA4PrintWindow } from '../../utils/a4-construction-docs-printer.ts';
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import type { VoidTargetOrderSummary } from '../VoidOrderAuthModal.tsx';
 
@@ -61,7 +62,7 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
   setOrderStatusFilter,
   setVoidAuthContext,
 }) => {
-  const { dateTime, money, pick } = useI18n();
+  const { dateTime, money, pick, fiscal, countryCode, currencyCode, locale } = useI18n();
   return (
     <>
       {posSubView === 'ORDER_HISTORY' && (
@@ -316,6 +317,33 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
                               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>{pick('พิมพ์ซ้ำ', 'ພິມຊ້ຳ', 'Reprint')}</span>
                             </button>
+                            {bootstrap.profile === 'CONSTRUCTION' && !isVoided && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void openConstructionA4PrintWindow({
+                                    formKind: 'INV',
+                                    store: {
+                                      storeName: bootstrap.storeSettings.storeName,
+                                      storeAddress:
+                                        bootstrap.storeSettings.storeAddress || fiscal.storeAddress || '',
+                                      taxId: bootstrap.storeSettings.taxId,
+                                      branchCode: bootstrap.storeSettings.branchCode,
+                                      rdPosRegNo: bootstrap.storeSettings.rdPosRegNo,
+                                      countryCode,
+                                      currencyCode,
+                                      vatRateBps: fiscal.vatRateBps,
+                                      locale,
+                                    },
+                                    order: ord,
+                                  })
+                                }
+                                className={`inline-flex h-8 items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3 font-google-display text-xs font-medium text-teal-800 hover:bg-teal-100 ${UI_INTERACTION.focusButton}`}
+                              >
+                                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>A4 INV</span>
+                              </button>
+                            )}
                             {!isVoided && (
                               <button
                                 type="button"

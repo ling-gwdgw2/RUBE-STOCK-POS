@@ -15,8 +15,11 @@ export const UI_STRINGS = {
   // Navigation & App Shell
   'nav.pos': { th: 'หน้าขาย POS', lo: 'ໜ້າຂາຍ POS', en: 'POS Register' },
   'nav.kds': { th: 'จอครัว', lo: 'ຈໍຄົວ', en: 'Kitchen' },
+  'nav.yardPicking': { th: 'จอลานจัดวัสดุ', lo: 'ຈໍລານຈັດວັດສະດຸ', en: 'Yard Picking' },
   'nav.warehouse': { th: 'คลังสินค้า & สั่งซื้อ', lo: 'ສາງສິນຄ້າ & ສັ່ງຊື້', en: 'Inventory' },
   'nav.bom': { th: 'สูตรวัตถุดิบ', lo: 'ສູດວັດຖຸດິບ', en: 'Recipes' },
+  'nav.constructionDocs': { th: 'เสนอราคา / ส่งของ / คืน', lo: 'ສະເໜີລາຄາ / ສົ່ງເຄື່ອງ / ຄືນ', en: 'Quotes & Delivery' },
+  'nav.constructionAr': { th: 'ลูกหนี้ผู้รับเหมา (AR)', lo: 'ລູກໜີ້ຜູ້ຮັບເໝົາ (AR)', en: 'Contractor AR' },
   'nav.shifts': { th: 'ปิดกะ & รายงาน', lo: 'ປິດກະ & ລາຍງານ', en: 'Shifts & Reports' },
   'nav.settings': { th: 'ตั้งค่าร้าน', lo: 'ຕັ້ງຄ່າຮ້ານ', en: 'Settings' },
   'nav.noOpenShift': { th: 'ยังไม่เปิดกะ', lo: 'ຍັງບໍ່ເປີດກະ', en: 'Shift Closed' },

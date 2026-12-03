@@ -88,8 +88,8 @@ export function getCategoriesForProfile(
     if (context === 'POS' && dept === 'RAW_MATERIAL') {
       return false;
     }
-    if (profile === 'RETAIL') {
-      return dept === 'RETAIL';
+    if (profile === 'RETAIL' || profile === 'CONSTRUCTION') {
+      return dept === 'RETAIL' || (profile === 'CONSTRUCTION' && context === 'WAREHOUSE' && dept === 'RAW_MATERIAL');
     }
     if (profile === 'HOSPITALITY') {
       return dept === 'HOSPITALITY' || (context === 'WAREHOUSE' && dept === 'RAW_MATERIAL');
@@ -130,8 +130,8 @@ export function isVariantInProfileDomain(
   if (context === 'POS' && dept === 'RAW_MATERIAL') {
     return false;
   }
-  if (profile === 'RETAIL') {
-    return dept === 'RETAIL';
+  if (profile === 'RETAIL' || profile === 'CONSTRUCTION') {
+    return dept === 'RETAIL' || (profile === 'CONSTRUCTION' && context === 'WAREHOUSE' && dept === 'RAW_MATERIAL');
   }
   if (profile === 'HOSPITALITY') {
     return dept === 'HOSPITALITY' || (context === 'WAREHOUSE' && dept === 'RAW_MATERIAL');
@@ -171,6 +171,28 @@ export function getAllowedOrderTypesForProfile(
     label: pickLocaleText(locale, 'เดลิเวอรี (Delivery)', 'ສົ່ງເຖິງທີ່ (Delivery)', 'Delivery'),
   };
 
+  if (profile === 'CONSTRUCTION') {
+    return [
+      {
+        value: 'RETAIL',
+        label: pickLocaleText(
+          locale,
+          'รับของหน้าร้าน / ลานวัสดุ (Counter / Yard Pickup)',
+          'ຮັບເຄື່ອງໜ້າຮ້ານ / ລານວັດສະດຸ (Yard Pickup)',
+          'Counter / Yard Pickup'
+        ),
+      },
+      {
+        value: 'DELIVERY',
+        label: pickLocaleText(
+          locale,
+          'จัดส่งหน้างานก่อสร้าง (Site Delivery)',
+          'ຈັດສົ່ງໜ້າວຽກກໍ່ສ້າງ (Site Delivery)',
+          'Construction Site Delivery'
+        ),
+      },
+    ];
+  }
   if (profile === 'RETAIL') {
     return [retailOpt, deliveryOpt];
   }
@@ -187,6 +209,22 @@ export function getOrderReferenceFieldMeta(
   ariaLabel: string;
   placeholder: string;
 } {
+  if (profile === 'CONSTRUCTION') {
+    return {
+      ariaLabel: pickLocaleText(
+        locale,
+        'เลขทะเบียนรถ โครงการ หรือหมายเหตุหน้างาน',
+        'ປ້າຍທະບຽນລົດ, ໂຄງການ ຫຼື ໝາຍເຫດໜ້າວຽກ',
+        'Vehicle plate, project or site note'
+      ),
+      placeholder: pickLocaleText(
+        locale,
+        'ทะเบียนรถ / ชื่อช่าง / หน้างาน (ถ้ามี)',
+        'ທະບຽນລົດ / ຊື່ຊ່າງ / ໜ້າວຽກ (ຖ້າມີ)',
+        'Plate / Contractor / Site note (optional)'
+      ),
+    };
+  }
   if (profile === 'RETAIL') {
     return {
       ariaLabel: pickLocaleText(
@@ -229,6 +267,35 @@ export function getProfileMeta(
   catalogTitleThai: string;
   defaultUnit: string;
 } {
+  if (profile === 'CONSTRUCTION') {
+    return {
+      shortBadge: pickLocaleText(
+        locale,
+        'วัสดุก่อสร้าง · CONSTRUCTION',
+        'ວັດສະດຸກໍ່ສ້າງ · CONSTRUCTION',
+        'CONSTRUCTION'
+      ),
+      titleThai: pickLocaleText(
+        locale,
+        'โหมดร้านวัสดุก่อสร้าง / ฮาร์ดแวร์และลานวัสดุ',
+        'ໂໝດຮ້ານວັດສະດຸກໍ່ສ້າງ / ຮາດແວ ແລະ ລານວັດສະດຸ',
+        'Construction Materials & Hardware Store Mode'
+      ),
+      newItemButtonLabel: pickLocaleText(
+        locale,
+        'เพิ่มวัสดุก่อสร้าง / สินค้าใหม่',
+        'ເພີ່ມວັດສະດຸກໍ່ສ້າງ / ສິນຄ້າໃໝ່',
+        'Add Construction Material'
+      ),
+      catalogTitleThai: pickLocaleText(
+        locale,
+        'ทะเบียนวัสดุก่อสร้าง หลายหน่วยนับ (Multi-UOM) พิกัดลาน และต้นทุนเฉลี่ย (MAC)',
+        'ທະບຽນວັດສະດຸກໍ່ສ້າງ, ຫຼາຍໜ່ວຍນັບ (Multi-UOM), ຈຸດເກັບລານ ແລະ ຕົ້ນທຶນສະເລ່ຍ (MAC)',
+        'Construction Materials, Multi-UOM, Yard Bins & MAC Costing'
+      ),
+      defaultUnit: pickLocaleText(locale, 'ชิ้น', 'ອັນ', 'pcs'),
+    };
+  }
   if (profile === 'RETAIL') {
     return {
       shortBadge: pickLocaleText(locale, 'ค้าปลีก · RETAIL', 'ຂາຍຍ່ອຍ · RETAIL', 'RETAIL'),

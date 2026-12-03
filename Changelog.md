@@ -626,5 +626,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Automated Hardening Tests (`Phase 11` & Rust Unit Tests)**:
   - เพิ่ม `tests/e2e-integration/phase11-checkout-shift-inventory-hardening.test.ts` (`T1–T6`) และ 2 Rust unit tests ใน `packages/core-engine/src/domains/bom_dag.rs`
 
+---
+
+## [3.2.0] - 2026-12-03
+
+### Construction Materials & Hardware Store Mode (`CONSTRUCTION` — Option A Full Suite, `Phase 12`)
+
+#### Added
+- **4th Independent Business Profile (`CONSTRUCTION`) & Pure `BigInt`/`i128` Math**:
+  - เพิ่มโปรไฟล์ธุรกิจ `CONSTRUCTION` (`RETAIL | HOSPITALITY | HYBRID | CONSTRUCTION`) ทั้งฝั่ง TypeScript (`packages/shared-contracts/src/construction.ts`) และ Rust (`packages/shared-contracts/src/lib.rs`, `packages/core-engine/src/domains/construction_math.rs`)
+- **Additive Schema `0002` Extension (Preserving Locked `0001` Schema SHA-256)**:
+  - เพิ่ม 19 ตารางเสริม + 8 Immutable Triggers ใน `packages/core-engine/migrations/0002_construction_materials.sql` โหลดแบบ idempotent ผ่าน `ConstructionSchemaExtension.ensureTablesOnWriter` โดยคง `0001_initial_v3_1_schema.sql` (`866a600d...`) และ `schema_migrations = [1]` ครบ 100%
+- **Multi-UOM, 3-Tier & Qty-Break Pricing, MAC Floor Guard & Bulk Price Update**:
+  - รองรับหลายหน่วยซื้อ/ขาย (`variant_uom_packs` พร้อมบาร์โค้ดแยกแพ็ก) ทั้งฝั่งรับเข้า PO (+ Landed Cost MAC) และฝั่งขาย POS, ราคา 3 ระดับ (`RETAIL` / `CONTRACTOR` / `WHOLESALE`) + ขั้นบันไดจำนวน, กฎกันขายต่ำกว่าต้นทุน MAC + Min Margin (ต้องใช้ Manager PIN Override), และปรับราคาเป็นกลุ่ม (Dry-Run + Apply)
+- **Specs, Yard Bins, Payload Weight, Material Estimator, Cut-to-Length & Serial/Lot/Paint-Tint Trace**:
+  - จัดเก็บยี่ห้อ/สเปก/พิกัดลาน/น้ำหนักต่อหน่วยฐาน/พื้นที่ครอบคลุมต่อหน่วย พร้อมเครื่องคำนวณพื้นที่ `กว้าง × ยาว + % เผื่อเสีย` (ปัดขึ้นเต็มแพ็ก), น้ำหนักบรรทุกรวม (กก./ตัน), คำสั่งตัดวัสดุ + ค่าบริการตัด และระบบสืบค้น Serial เครื่องมือช่าง / ล็อตกระเบื้อง / สูตรผสมสี
+- **Contractor Accounts, Multi-Site Projects, Quotations (`QT-`), Partial Deliveries (`DN-`) & Yard Picking Display**:
+  - ทะเบียนลูกค้าและหลายโครงการหน้างาน (`customers`, `customer_projects`), ใบเสนอราคา (`QT-`) แปลงเข้าตะกร้า POS ใน 1 คลิก, ทยอยส่งของหลายเที่ยว (`DN-`) พร้อมกันส่งเกินยอดคงเหลือ (HTTP 409), ซิงค์คิวจัดของลานวัสดุ (`YARD_*`) บน `KdsWorkspace` และตัวช่วยยอด `ของฝากลูกค้ารอรับ` ในหน้าตรวจนับสต็อก
+- **Deposits, Contractor Credit AR, Consolidated Billing (`BL-`), Multi-Invoice Split+WHT Receipts (`AR-RCP-`), Partial Returns (`CN-`) & Reports**:
+  - รองรับมัดจำและเครดิตผู้รับเหมา พร้อม Soft Warning + Audit Log (`AR_CREDIT_LIMIT_WARNING_BYPASSED`), ใบวางบิลรวมตามโครงการ (`BL-`), รับชำระหลายบิลแบบแยกช่องทาง (`CASH`/`QR`/`CARD`/`BANK_TRANSFER`) + หัก ณ ที่จ่าย 3% (WHT) + กลับรายการแบบ Immutable, ใบลดหนี้รับคืนบางรายการ (`CN-` แบบเฉลี่ยส่วนลดบิลด้วย `BigInt`, Restocking Fee, คืนสต็อก `RESELLABLE` vs `DAMAGED`, คืนเงินสด/โอน/หัก AR) + Cross-Document Void Guard (HTTP 409), อัปเดตรายงานภาษีขายเป็น `ABB + INV - CN` (ไม่คิด VAT ซ้ำบน `AR-RCP`) และเพิ่มรายงานอายุลูกหนี้ (`AR Aging` 5 ช่วงวัน + Export CSV)
+- **Offline A4 Document Printer (6 Forms × 3 Locales × TH/LA) & Dedicated UI Workspaces**:
+  - เพิ่ม `a4-construction-docs-printer.ts` พิมพ์เอกสาร A4 ออฟไลน์ครบ 6 แบบ (`QT`, `INV`, `DN`, `BL`, `AR_RCP`, `CN`) พร้อม XSS escaping และ Zero Thai leakage ใน `lo`/`en`
+  - เพิ่มหน้างาน `ConstructionArWorkspace`, `ConstructionDocsWorkspace`, `ConstructionPosPanel`, `ConstructionWarehousePanel`, ปุ่มพิมพ์ `A4 INV` ในประวัติใบเสร็จ และการ์ดโหมด `CONSTRUCTION` ใน Setup Wizard & Settings
+- **Verification (`Phase 12` & Rust Unit Tests)**:
+  - เพิ่มชุดเทสต์ `tests/e2e-integration/phase12-construction-materials.test.ts` (`C1–C10`) และ 5 Rust unit tests ใน `construction_math.rs` — ผ่านครบ **94/94 Node E2E tests** + **28/28 Rust tests** + **3/3 PR Gatekeeping**
+
+
 
 

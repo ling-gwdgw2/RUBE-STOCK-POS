@@ -1,5 +1,5 @@
 /**
- * RUBE-STOCK-POS v3.1 Polymorphic Business Profile Feature Matrix (`ARCHITECTURE.md` Section 2)
+ * RUBE-STOCK-POS v3.2 Polymorphic Business Profile Feature Matrix (`ARCHITECTURE.md` Section 2)
  */
 
 import type { BusinessProfile } from '../../../shared-contracts/src/ipc-commands.ts';
@@ -12,6 +12,8 @@ export interface ProfileFeatureFlags {
   enableMultiLevelBom: boolean;
   enableRoleBasedModifiers: boolean;
   enableKitchenDisplaySystem: boolean;
+  enableGuestQrOrdering: boolean;
+  enableConstructionSuite: boolean;
 }
 
 export function resolveProfileFeatureFlags(profile: BusinessProfile): ProfileFeatureFlags {
@@ -25,6 +27,8 @@ export function resolveProfileFeatureFlags(profile: BusinessProfile): ProfileFea
         enableMultiLevelBom: false,
         enableRoleBasedModifiers: false,
         enableKitchenDisplaySystem: false,
+        enableGuestQrOrdering: false,
+        enableConstructionSuite: false,
       };
     case 'HOSPITALITY':
       return {
@@ -35,6 +39,20 @@ export function resolveProfileFeatureFlags(profile: BusinessProfile): ProfileFea
         enableMultiLevelBom: true,
         enableRoleBasedModifiers: true,
         enableKitchenDisplaySystem: true,
+        enableGuestQrOrdering: true,
+        enableConstructionSuite: false,
+      };
+    case 'CONSTRUCTION':
+      return {
+        profile: 'CONSTRUCTION',
+        defaultPosView: 'RETAIL_FAST_GRID',
+        enableGlobalBarcodeScanner: true,
+        enableScaleBarcodeParser: true,
+        enableMultiLevelBom: true,
+        enableRoleBasedModifiers: false,
+        enableKitchenDisplaySystem: true, // Yard Picking Display mode
+        enableGuestQrOrdering: false,
+        enableConstructionSuite: true,
       };
     case 'HYBRID':
       return {
@@ -45,7 +63,8 @@ export function resolveProfileFeatureFlags(profile: BusinessProfile): ProfileFea
         enableMultiLevelBom: true,
         enableRoleBasedModifiers: true,
         enableKitchenDisplaySystem: true,
+        enableGuestQrOrdering: true,
+        enableConstructionSuite: false,
       };
   }
 }
-

@@ -42,6 +42,7 @@ import {
   type BarcodeQueueEntry,
 } from './BarcodeLabelPrintWorkspace.tsx';
 import { ConfirmDialog, handleTabListKeyDown, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { ConstructionWarehousePanel } from './ConstructionWarehousePanel.tsx';
 import { WarehouseCatalogTab } from './warehouse/WarehouseCatalogTab.tsx';
 import { WarehouseCategoriesTab } from './warehouse/WarehouseCategoriesTab.tsx';
 import { WarehouseModifiersTab } from './warehouse/WarehouseModifiersTab.tsx';
@@ -1294,6 +1295,18 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
           })}
         </div>
       </div>
+
+      {/* CONSTRUCTION MODE TOOLS: Specs, Yard Bins, Multi-UOM, 3-Tier, Bulk Pricing & Pending Pickup Helper */}
+      {bootstrap.profile === 'CONSTRUCTION' && (
+        <ConstructionWarehousePanel
+          outletId={outletId}
+          bootstrap={bootstrap}
+          currentUser={currentUser}
+          showStocktakePendingBanner={subTab === 'STOCKTAKE_TRANSFER'}
+          onRefreshState={onRefreshState}
+          onToast={onToast}
+        />
+      )}
 
       {/* TAB 1: MASTER CATALOG & STOCK LEVELS (SHOP-SEPARATED + SCAN-TO-ADD + PHOTOS + DELETE) */}
       <WarehouseCatalogTab

@@ -4,6 +4,9 @@
  */
 
 import type {
+  SalesOrderConstructionSummaryDto,
+} from '../../../../shared-contracts/src/construction.ts';
+import type {
   CashRoundingStepMajor,
   CountryCode,
   FiscalConfigDto,
@@ -40,6 +43,7 @@ export interface CreatePurchaseOrderInput {
   createdByUserId: string;
   items: ReadonlyArray<{
     variantId: string;
+    uomPackId?: string | null | undefined;
     orderedQtyMilli: MilliUnit;
     receivedQtyMilli: MilliUnit;
     baseUnitCostMicroBaht: MicroBaht;
@@ -136,6 +140,17 @@ export interface CheckoutOrderLineSummary {
   lineCogsMicroBaht: MicroBaht;
   skipKds?: boolean | undefined;
   notes?: string | null | undefined;
+  uomPackId?: string | null | undefined;
+  soldUomName?: string | undefined;
+  soldQtyMilli?: MilliUnit | undefined;
+  conversionFactorMilli?: MilliUnit | undefined;
+  soldUnitPriceSatang?: Satang | undefined;
+  cutInstructions?: string | undefined;
+  cuttingFeeSatang?: Satang | undefined;
+  serialOrLotTag?: string | undefined;
+  warrantyUntilIso?: string | null | undefined;
+  tintFormulaCode?: string | undefined;
+  binLocationSnapshot?: string | undefined;
   selectedModifiers: ReadonlyArray<{
     modifierId: string;
     name: string;
@@ -183,6 +198,8 @@ export interface CheckoutOrderResult {
   slipTransRefHashes?: string[] | undefined;
   kitchenOrderSequenceId: number | null;
   settledHeldBillTableLabel?: string | null | undefined;
+  constructionMeta?: SalesOrderConstructionSummaryDto | null | undefined;
+  initialDeliveryOrderId?: string | null | undefined;
   lines: CheckoutOrderLineSummary[];
   stockDeductions: StockDeductionEntry[];
   createdAt: string;
@@ -363,6 +380,10 @@ export interface AbbSalesTaxReportDto {
     taxSatang: Satang;
     totalSatang: Satang;
     createdAt: string;
+    docKind?: 'ABB' | 'FULL_TAX_INVOICE' | 'CREDIT_NOTE' | undefined;
+    customerName?: string | undefined;
+    customerTaxId?: string | undefined;
+    customerBranchCode?: string | undefined;
   }>;
 }
 
@@ -560,6 +581,7 @@ export interface SalesOrderHistoryDto {
   slipTransRefLast4: string | null;
   voidReason: string | null;
   createdAt: string;
+  constructionMeta?: SalesOrderConstructionSummaryDto | null | undefined;
   lines: Array<{
     salesOrderItemId: string;
     variantId: string;
@@ -569,6 +591,13 @@ export interface SalesOrderHistoryDto {
     unitPriceSatang: Satang;
     modifiersTotalSatang: Satang;
     lineTotalSatang: Satang;
+    soldUomName?: string | undefined;
+    soldQtyMilli?: MilliUnit | undefined;
+    soldUnitPriceSatang?: Satang | undefined;
+    cutInstructions?: string | undefined;
+    cuttingFeeSatang?: Satang | undefined;
+    serialOrLotTag?: string | undefined;
+    tintFormulaCode?: string | undefined;
     modifiers: Array<{
       name: string;
       priceDeltaSatang: Satang;

@@ -1,14 +1,23 @@
 import type {
+  ArAgingReportDto,
+  ArBillingStatementDto,
+  ArInvoiceDto,
+  ArPaymentAllocationInput,
+  ArPaymentDto,
+  ArPaymentLegInput,
   AutoUpdateApplyResultDto,
   AutoUpdateCheckResultDto,
   BarcodeLabelPrinterConfigDto,
   BarcodeLabelTargetMode,
   BomEdgeDto,
   BootstrapPayload,
+  BulkPriceUpdateInput,
+  BulkPriceUpdateResultDto,
   BusinessProfile,
   CashRoundingStepMajor,
   CatalogVariantDetailDto,
   CategoryDto,
+  CheckoutConstructionMetaInput,
   CheckoutOrderRequest,
   CloudCompanionConfigDto,
   CloudCompanionStatusDto,
@@ -17,6 +26,11 @@ import type {
   CloudPairingStartResponseDto,
   ComponentRole,
   CountryCode,
+  CustomerArSummaryDto,
+  CustomerDto,
+  CustomerPriceTier,
+  CustomerProjectDto,
+  DeliveryOrderDto,
   DiscoveredStorageDriveDto,
   FiscalConfigDto,
   ForeignTenderCurrencyCode,
@@ -30,15 +44,22 @@ import type {
   KdsTicketDto,
   LaoQrVerificationPolicy,
   LocaleCode,
+  MaterialEstimatorResultDto,
   ModifierDto,
   ModifierGroupWithItemsDto,
   NfcTableTagPackageDto,
+  OrderLineRemainingDeliveryDto,
   PosShiftDto,
   PrintedReceiptPreview,
   PrinterHardwareConfigDto,
   QrOrderingConfigDto,
   QrOrderingRuntimeStatusDto,
+  QuotationDto,
+  QuotationItemInput,
+  SalesOrderConstructionSummaryDto,
   SalesOrderHistoryDto,
+  SalesReturnDto,
+  SalesReturnItemInput,
   SplitPaymentLegInput,
   StaffUserDto,
   StoreIdentitySettingsDto,
@@ -49,6 +70,11 @@ import type {
   UsbBackupConfigStatusDto,
   UsbBackupFileDto,
   UserRole,
+  VariantConstructionSpecDto,
+  VariantPendingCustomerPickupDto,
+  VariantPriceTierDto,
+  VariantUomPackDto,
+  YardStationCode,
 } from '../types.ts';
 
 const POS_SESSION_TOKEN_STORAGE_KEY = 'rube_pos_v3_session_token';
@@ -623,6 +649,8 @@ export const posTransport = {
     heldBillId?: string | undefined;
     expectedHeldBillVersion?: number | undefined;
     heldBillClaimToken?: string | undefined;
+    overrideToken?: string | undefined;
+    constructionMeta?: CheckoutConstructionMetaInput | undefined;
     lines: Array<{
       variantId: string;
       itemName: string;
@@ -633,6 +661,14 @@ export const posTransport = {
       selectedModifierIds: string[];
       skipKds?: boolean | undefined;
       notes?: string | undefined;
+      uomPackId?: string | null | undefined;
+      soldQtyMilli?: number | undefined;
+      soldUnitPriceSatang?: number | undefined;
+      cutInstructions?: string | undefined;
+      cuttingFeeSatang?: number | undefined;
+      serialOrLotTag?: string | undefined;
+      warrantyUntilIso?: string | undefined;
+      tintFormulaCode?: string | undefined;
     }>;
   }): Promise<{
     order: {
@@ -658,6 +694,10 @@ export const posTransport = {
       fxTender?: FxCashTenderDetailDto | null | undefined;
       kitchenOrderSequenceId: number | null;
       createdAt: string;
+      constructionMeta?: SalesOrderConstructionSummaryDto | null | undefined;
+      initialDeliveryOrder?: DeliveryOrderDto | null | undefined;
+      arInvoice?: ArInvoiceDto | null | undefined;
+      creditWarningMessage?: string | null | undefined;
     };
     printJob: Omit<
       PrintedReceiptPreview,
@@ -668,9 +708,11 @@ export const posTransport = {
       pendingQueueLength: number;
     };
   }> {
+    const { overrideToken, ...bodyPayload } = input;
     return requestJson('/api/pos/checkout', {
       method: 'POST',
-      body: JSON.stringify(input),
+      ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
+      body: JSON.stringify(bodyPayload),
     });
   },
 
@@ -1028,6 +1070,7 @@ export const posTransport = {
       orderedQtyMilli: number;
       receivedQtyMilli: number;
       baseUnitCostMicroBaht: number;
+      uomPackId?: string | null | undefined;
     }>;
     landedCosts: Array<{
       costType: 'FREIGHT' | 'CUSTOMS_DUTY' | 'INSURANCE' | 'HANDLING' | 'OTHER';
@@ -1064,6 +1107,7 @@ export const posTransport = {
       orderedQtyMilli: number;
       receivedQtyMilli: number;
       baseUnitCostMicroBaht: number;
+      uomPackId?: string | null | undefined;
     }>;
     landedCosts: Array<{
       costType: 'FREIGHT' | 'CUSTOMS_DUTY' | 'INSURANCE' | 'HANDLING' | 'OTHER';
@@ -1810,6 +1854,451 @@ export const posTransport = {
     return requestJson('/api/settings/auto-update/apply', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  },
+
+  // =========================================================================
+  // Construction Materials Mode (`CONSTRUCTION`) APIs
+  // =========================================================================
+
+  getConstructionBootstrap(outletId = 'OUTLET-HQ'): Promise<{
+    specs: VariantConstructionSpecDto[];
+    uomPacks: VariantUomPackDto[];
+    priceTiers: VariantPriceTierDto[];
+    customers: CustomerDto[];
+    projects: CustomerProjectDto[];
+    pendingPickups: VariantPendingCustomerPickupDto[];
+  }> {
+    return requestJson(`/api/construction/bootstrap?outletId=${encodeURIComponent(outletId)}`);
+  },
+
+  upsertVariantConstructionSpec(input: {
+    variantId: string;
+    brand?: string;
+    specSummary?: string;
+    dimensionText?: string;
+    yardStation?: YardStationCode;
+    binLocation?: string;
+    weightGramsPerBaseUnit?: number;
+    coverageMilliPerUnit?: number;
+    allowCutToLength?: boolean;
+    cuttingFeePerCutSatang?: number;
+    requireSerialOrLot?: boolean;
+    defaultWarrantyDays?: number;
+    minMarginBps?: number;
+    blockBelowCost?: boolean;
+  }): Promise<{ spec: VariantConstructionSpecDto }> {
+    return requestJson('/api/construction/specs', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  listVariantUomPacks(variantId?: string): Promise<{ uomPacks: VariantUomPackDto[] }> {
+    const q = variantId
+      ? `/api/construction/uom-packs?variantId=${encodeURIComponent(variantId)}`
+      : '/api/construction/uom-packs';
+    return requestJson(q);
+  },
+
+  findUomPackByBarcode(barcode: string): Promise<{ pack: VariantUomPackDto | null }> {
+    return requestJson(`/api/construction/uom-packs?barcode=${encodeURIComponent(barcode)}`);
+  },
+
+  upsertVariantUomPack(input: {
+    id?: string;
+    variantId: string;
+    uomName: string;
+    conversionFactorMilli: number;
+    barcode?: string | null;
+    retailPriceSatang: number;
+    contractorPriceSatang?: number | null;
+    wholesalePriceSatang?: number | null;
+    canSell?: boolean;
+    canPurchase?: boolean;
+    isDefaultSell?: boolean;
+    isDefaultPurchase?: boolean;
+    sortOrder?: number;
+    active?: boolean;
+  }): Promise<{ pack: VariantUomPackDto; uomPacks: VariantUomPackDto[] }> {
+    return requestJson('/api/construction/uom-packs', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteVariantUomPack(id: string): Promise<{ ok: boolean }> {
+    return requestJson(`/api/construction/uom-packs?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listVariantPriceTiers(variantId?: string): Promise<{ priceTiers: VariantPriceTierDto[] }> {
+    const q = variantId
+      ? `/api/construction/price-tiers?variantId=${encodeURIComponent(variantId)}`
+      : '/api/construction/price-tiers';
+    return requestJson(q);
+  },
+
+  upsertVariantPriceTier(input: {
+    id?: string;
+    variantId: string;
+    uomPackId?: string | null;
+    priceTier: CustomerPriceTier;
+    minQtyMilli: number;
+    unitPriceSatang: number;
+  }): Promise<{ tier: VariantPriceTierDto; priceTiers: VariantPriceTierDto[] }> {
+    return requestJson('/api/construction/price-tiers', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteVariantPriceTier(id: string): Promise<{ ok: boolean }> {
+    return requestJson(`/api/construction/price-tiers?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  executeBulkPriceUpdate(
+    input: Omit<BulkPriceUpdateInput, 'performedByUserId'> & { performedByUserId?: string }
+  ): Promise<{ result: BulkPriceUpdateResultDto }> {
+    return requestJson('/api/construction/bulk-price-update', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  listCustomers(
+    search?: string,
+    includeInactive = false
+  ): Promise<{ customers: CustomerDto[] }> {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    if (includeInactive) params.set('includeInactive', '1');
+    const qs = params.toString();
+    return requestJson(`/api/construction/customers${qs ? `?${qs}` : ''}`);
+  },
+
+  upsertCustomer(input: {
+    id?: string;
+    customerCode?: string;
+    name: string;
+    contactPerson?: string;
+    priceTier?: CustomerPriceTier;
+    taxId?: string;
+    branchCode?: string;
+    phone?: string;
+    billingAddress?: string;
+    defaultSiteAddress?: string;
+    creditEnabled?: boolean;
+    creditLimitSatang?: number;
+    paymentTermDays?: number;
+    notes?: string;
+    active?: boolean;
+    overrideToken?: string | undefined;
+  }): Promise<{ customer: CustomerDto; customers: CustomerDto[] }> {
+    const { overrideToken, ...bodyPayload } = input;
+    return requestJson('/api/construction/customers', {
+      method: 'POST',
+      ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
+      body: JSON.stringify(bodyPayload),
+    });
+  },
+
+  getCustomerArSummary(customerId: string): Promise<{ summary: CustomerArSummaryDto }> {
+    return requestJson(
+      `/api/construction/customers/ar-summary?customerId=${encodeURIComponent(customerId)}`
+    );
+  },
+
+  listCustomerProjects(customerId?: string): Promise<{ projects: CustomerProjectDto[] }> {
+    const q = customerId
+      ? `/api/construction/projects?customerId=${encodeURIComponent(customerId)}`
+      : '/api/construction/projects';
+    return requestJson(q);
+  },
+
+  upsertCustomerProject(input: {
+    id?: string;
+    customerId: string;
+    projectCode?: string;
+    projectName: string;
+    siteAddress?: string;
+    siteContactName?: string;
+    siteContactPhone?: string;
+    active?: boolean;
+  }): Promise<{ project: CustomerProjectDto; projects: CustomerProjectDto[] }> {
+    return requestJson('/api/construction/projects', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  estimateMaterialArea(input: {
+    variantId: string;
+    areaSqmMilli: number;
+    wasteBps?: number;
+    coverageMilliOverride?: number;
+  }): Promise<{ estimate: MaterialEstimatorResultDto }> {
+    return requestJson('/api/construction/estimate-area', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  searchSerialOrTintHistory(
+    query: string,
+    outletId = 'OUTLET-HQ'
+  ): Promise<{
+    matches: Array<{
+      salesOrderId: string;
+      receiptNumber: string;
+      abbTaxInvoiceNo: string | null;
+      createdAt: string;
+      customerName: string | null;
+      variantId: string;
+      itemName: string;
+      sku: string;
+      soldUomName: string;
+      soldQtyMilli: number;
+      serialOrLotTag: string | null;
+      warrantyUntilIso: string | null;
+      tintFormulaCode: string | null;
+      cutInstructions: string | null;
+    }>;
+  }> {
+    return requestJson(
+      `/api/construction/serial-tint-search?outletId=${encodeURIComponent(outletId)}&q=${encodeURIComponent(query)}`
+    );
+  },
+
+  listPendingCustomerPickups(
+    outletId = 'OUTLET-HQ'
+  ): Promise<{ pendingPickups: VariantPendingCustomerPickupDto[] }> {
+    return requestJson(
+      `/api/construction/pending-pickups?outletId=${encodeURIComponent(outletId)}`
+    );
+  },
+
+  listQuotations(outletId = 'OUTLET-HQ'): Promise<{ quotations: QuotationDto[] }> {
+    return requestJson(`/api/construction/quotations?outletId=${encodeURIComponent(outletId)}`);
+  },
+
+  upsertQuotation(input: {
+    id?: string;
+    outletId?: string;
+    customerId?: string | null;
+    projectId?: string | null;
+    customerNameOverride?: string;
+    siteAddress?: string;
+    priceTier?: CustomerPriceTier;
+    taxMode?: TaxMode;
+    discountSatang?: number;
+    deliveryFeeSatang?: number;
+    deliveryFeeTaxable?: boolean;
+    validDays?: number;
+    validUntilIso?: string;
+    status?: 'DRAFT' | 'SENT' | 'CANCELLED';
+    notes?: string;
+    items: QuotationItemInput[];
+  }): Promise<{ quotation: QuotationDto }> {
+    return requestJson('/api/construction/quotations', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateQuotationStatus(
+    quotationId: string,
+    status: 'DRAFT' | 'SENT' | 'EXPIRED' | 'CANCELLED'
+  ): Promise<{ quotation: QuotationDto }> {
+    return requestJson('/api/construction/quotations/status', {
+      method: 'POST',
+      body: JSON.stringify({ quotationId, status }),
+    });
+  },
+
+  listRemainingDeliveries(
+    outletId = 'OUTLET-HQ',
+    salesOrderId?: string
+  ): Promise<{ remainingLines: OrderLineRemainingDeliveryDto[] }> {
+    const params = new URLSearchParams({ outletId });
+    if (salesOrderId) params.set('salesOrderId', salesOrderId);
+    return requestJson(`/api/construction/deliveries/remaining?${params.toString()}`);
+  },
+
+  listDeliveryOrders(
+    outletId = 'OUTLET-HQ',
+    salesOrderId?: string
+  ): Promise<{ deliveries: DeliveryOrderDto[] }> {
+    const params = new URLSearchParams({ outletId });
+    if (salesOrderId) params.set('salesOrderId', salesOrderId);
+    return requestJson(`/api/construction/deliveries?${params.toString()}`);
+  },
+
+  createPartialDelivery(input: {
+    salesOrderId: string;
+    siteAddress?: string;
+    driverOrPlate?: string;
+    receiverName?: string;
+    status?: 'PENDING_PICKING' | 'DISPATCHED' | 'DELIVERED';
+    enqueueYardPicking?: boolean;
+    notes?: string;
+    items: Array<{ salesOrderItemId: string; deliveredSoldQtyMilli: number }>;
+  }): Promise<{ delivery: DeliveryOrderDto }> {
+    return requestJson('/api/construction/deliveries', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateDeliveryOrderStatus(input: {
+    deliveryOrderId: string;
+    status: 'PENDING_PICKING' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
+    receiverName?: string;
+  }): Promise<{ delivery: DeliveryOrderDto }> {
+    return requestJson('/api/construction/deliveries/status', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  listArInvoices(params?: {
+    outletId?: string;
+    customerId?: string;
+    projectId?: string;
+    openOnly?: boolean;
+    overdueOnly?: boolean;
+  }): Promise<{ invoices: ArInvoiceDto[] }> {
+    const qs = new URLSearchParams();
+    qs.set('outletId', params?.outletId ?? 'OUTLET-HQ');
+    if (params?.customerId) qs.set('customerId', params.customerId);
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.openOnly) qs.set('openOnly', '1');
+    if (params?.overdueOnly) qs.set('overdueOnly', '1');
+    return requestJson(`/api/construction/ar/invoices?${qs.toString()}`);
+  },
+
+  listArPayments(
+    outletId = 'OUTLET-HQ',
+    customerId?: string
+  ): Promise<{ payments: ArPaymentDto[] }> {
+    const qs = new URLSearchParams({ outletId });
+    if (customerId) qs.set('customerId', customerId);
+    return requestJson(`/api/construction/ar/payments?${qs.toString()}`);
+  },
+
+  recordArPayment(input: {
+    outletId?: string;
+    terminalId?: string;
+    shiftId?: string;
+    customerId: string;
+    legs: ArPaymentLegInput[];
+    whtDeductedSatang?: number;
+    whtCertificateRef?: string;
+    settlementDiscountSatang?: number;
+    allocations: ArPaymentAllocationInput[];
+    notes?: string;
+    overrideToken?: string | undefined;
+  }): Promise<{ payment: ArPaymentDto }> {
+    const { overrideToken, ...bodyPayload } = input;
+    return requestJson('/api/construction/ar/payments', {
+      method: 'POST',
+      ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
+      body: JSON.stringify(bodyPayload),
+    });
+  },
+
+  reverseArPayment(input: {
+    arPaymentId: string;
+    outletId?: string;
+    terminalId?: string;
+    shiftId?: string;
+    reason: string;
+    overrideToken?: string | undefined;
+  }): Promise<{ reversal: ArPaymentDto }> {
+    const { overrideToken, ...bodyPayload } = input;
+    return requestJson('/api/construction/ar/payments/reverse', {
+      method: 'POST',
+      ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
+      body: JSON.stringify(bodyPayload),
+    });
+  },
+
+  listArBillingStatements(
+    outletId = 'OUTLET-HQ',
+    customerId?: string
+  ): Promise<{ statements: ArBillingStatementDto[] }> {
+    const qs = new URLSearchParams({ outletId });
+    if (customerId) qs.set('customerId', customerId);
+    return requestJson(`/api/construction/ar/statements?${qs.toString()}`);
+  },
+
+  createArBillingStatement(input: {
+    outletId?: string;
+    customerId: string;
+    projectId?: string | null;
+    arInvoiceIds?: string[];
+    dueDateIso?: string;
+    notes?: string;
+  }): Promise<{ statement: ArBillingStatementDto }> {
+    return requestJson('/api/construction/ar/statements', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  getArAgingReport(
+    outletId = 'OUTLET-HQ',
+    asOfDate?: string
+  ): Promise<{ aging: ArAgingReportDto }> {
+    const qs = new URLSearchParams({ outletId });
+    if (asOfDate) qs.set('asOfDate', asOfDate);
+    return requestJson(`/api/construction/ar/aging?${qs.toString()}`);
+  },
+
+  listSalesReturns(
+    outletId = 'OUTLET-HQ',
+    salesOrderId?: string
+  ): Promise<{ salesReturns: SalesReturnDto[] }> {
+    const qs = new URLSearchParams({ outletId });
+    if (salesOrderId) qs.set('salesOrderId', salesOrderId);
+    return requestJson(`/api/construction/returns?${qs.toString()}`);
+  },
+
+  createPartialSalesReturn(input: {
+    salesOrderId: string;
+    outletId?: string;
+    terminalId?: string;
+    shiftId?: string;
+    refundMethod: 'CASH' | 'BANK_TRANSFER' | 'AR_CREDIT_OFFSET';
+    restockingFeeSatang?: number;
+    reason: string;
+    items: SalesReturnItemInput[];
+    overrideToken?: string | undefined;
+  }): Promise<{ salesReturn: SalesReturnDto }> {
+    const { overrideToken, ...bodyPayload } = input;
+    return requestJson('/api/construction/returns', {
+      method: 'POST',
+      ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
+      body: JSON.stringify(bodyPayload),
+    });
+  },
+
+  reverseSalesReturn(input: {
+    salesReturnId: string;
+    outletId?: string;
+    terminalId?: string;
+    shiftId?: string;
+    reason: string;
+    overrideToken?: string | undefined;
+  }): Promise<{ reversal: SalesReturnDto }> {
+    const { overrideToken, ...bodyPayload } = input;
+    return requestJson('/api/construction/returns/reverse', {
+      method: 'POST',
+      ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
+      body: JSON.stringify(bodyPayload),
     });
   },
 };

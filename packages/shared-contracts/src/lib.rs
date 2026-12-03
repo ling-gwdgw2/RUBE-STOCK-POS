@@ -23,6 +23,7 @@ pub enum BusinessProfile {
     Retail,
     Hospitality,
     Hybrid,
+    Construction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +99,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&BusinessProfile::Hybrid).unwrap(),
             "\"HYBRID\""
+        );
+        assert_eq!(
+            serde_json::to_string(&BusinessProfile::Construction).unwrap(),
+            "\"CONSTRUCTION\""
         );
         assert_eq!(
             serde_json::to_string(&TaxMode::Inclusive).unwrap(),

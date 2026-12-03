@@ -13,11 +13,12 @@ import {
 import { formatMilliUnitsToQtyString } from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
-import type { KdsTicketDto } from '../types.ts';
+import type { BusinessProfile, KdsTicketDto } from '../types.ts';
 import { UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 interface KdsWorkspaceProps {
   outletId?: string;
+  profile?: BusinessProfile | undefined;
   initialTickets: KdsTicketDto[];
   onRefreshBootstrap: () => Promise<void>;
   onToast: (msg: string, tone?: 'success' | 'warn' | 'error') => void;
@@ -65,11 +66,13 @@ function playKitchenServiceBellChime(): void {
 
 export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
   outletId = 'OUTLET-HQ',
+  profile,
   initialTickets,
   onRefreshBootstrap,
   onToast,
 }) => {
   const { dateTime, pick } = useI18n();
+  const isConstructionYard = profile === 'CONSTRUCTION';
   const [tickets, setTickets] = useState<KdsTicketDto[]>(initialTickets);
   const [stationFilter, setStationFilter] = useState<string>('ALL');
   const [includeServed, setIncludeServed] = useState(false);
@@ -281,7 +284,11 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-[0.5px] text-white/75">
               <ChefHat className="h-4 w-4 text-primary" />
-              <span>Kitchen Display System · Live Auto-Sync ({outletId})</span>
+              <span>
+                {isConstructionYard
+                  ? `Yard Picking Display · Live Auto-Sync (${outletId})`
+                  : `Kitchen Display System · Live Auto-Sync (${outletId})`}
+              </span>
               {autoSyncEnabled && (
                 <span className="inline-flex items-center gap-1 rounded-[48px] border border-white/25 px-2.5 py-0.5 text-[11px] normal-case text-white tabular-nums-google">
                   <Radio className="h-3 w-3 text-primary" />
@@ -290,18 +297,30 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
               )}
             </div>
             <h1 className="font-google-display text-[28px] sm:text-[36px] font-normal leading-[36px] sm:leading-[44px] tracking-[-0.25px] text-white">
-              {pick(
-                'หน้าจอรับออเดอร์ครัวและบาร์น้ำ',
-                'ໜ້າຈໍຮັບອໍເດີ້ຄົວ ແລະ ບານ້ຳ',
-                'Kitchen & Bar Display System (KDS)'
-              )}
+              {isConstructionYard
+                ? pick(
+                    'คิวจัดของลานวัสดุ (Yard Picking Display)',
+                    'ຄິວຈັດເຄື່ອງລານວັດສະດຸ (Yard Picking Display)',
+                    'Yard Picking & Loading Display'
+                  )
+                : pick(
+                    'หน้าจอรับออเดอร์ครัวและบาร์น้ำ',
+                    'ໜ້າຈໍຮັບອໍເດີ້ຄົວ ແລະ ບານ້ຳ',
+                    'Kitchen & Bar Display System (KDS)'
+                  )}
             </h1>
             <p className="text-sm text-white/75">
-              {pick(
-                'ดึงคิวออเดอร์ใหม่อัตโนมัติทุก 2.5 วินาที พร้อมเสียงกระดิ่งเตือนทันทีเมื่อแคชเชียร์ปิดบิล',
-                'ດຶງຄິວອໍເດີ້ໃໝ່ອັດຕະໂນມັດທຸກ 2.5 ວິນາທີ ພ້ອມສຽງກະດິ່ງເຕືອນທັນທີເມື່ອແຄັດເຊຍປິດບິນ',
-                'Auto-polls new queue tickets every 2.5s with instant service bell chime on checkout'
-              )}
+              {isConstructionYard
+                ? pick(
+                    'ซิงค์ใบเบิกวัสดุขึ้นจอลานอัตโนมัติทุก 2.5 วินาที พร้อมแสดงพิกัดลานและคำสั่งตัดวัสดุสำหรับพนักงานจัดของ',
+                    'ຊິງຄ໌ໃບເບີກວັດສະດຸຂຶ້ນຈໍລານອັດຕະໂນມັດທຸກ 2.5 ວິນາທີ ພ້ອມສະແດງພິກັດລານ ແລະ ຄຳສັ່ງຕັດວັດສະດຸ',
+                    'Auto-syncs delivery & yard picking tickets every 2.5s with bin locations and cut-to-length instructions'
+                  )
+                : pick(
+                    'ดึงคิวออเดอร์ใหม่อัตโนมัติทุก 2.5 วินาที พร้อมเสียงกระดิ่งเตือนทันทีเมื่อแคชเชียร์ปิดบิล',
+                    'ດຶງຄິວອໍເດີ້ໃໝ່ອັດຕະໂນມັດທຸກ 2.5 ວິນາທີ ພ້ອມສຽງກະດິ່ງເຕືອນທັນທີເມື່ອແຄັດເຊຍປິດບິນ',
+                    'Auto-polls new queue tickets every 2.5s with instant service bell chime on checkout'
+                  )}
             </p>
           </div>
 
@@ -342,8 +361,25 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
             role="tablist"
             aria-label={pick('สถานีครัว', 'ສະຖານີຄົວ', 'Kitchen Stations')}
           >
-            {['ALL', 'BAR', 'MAIN', 'PREP'].map((st) => {
+            {(isConstructionYard
+              ? ['ALL', 'YARD_CEMENT_SAND', 'YARD_STEEL_PIPE', 'YARD_PAINT_HARDWARE', 'YARD_TIMBER_ROOF', 'YARD_MAIN']
+              : ['ALL', 'BAR', 'MAIN', 'PREP']
+            ).map((st) => {
               const active = stationFilter === st;
+              const stationLabel =
+                st === 'ALL'
+                  ? pick('ทุกสถานี (All)', 'ທຸກສະຖານີ (All)', 'All Stations')
+                  : st === 'YARD_CEMENT_SAND'
+                    ? pick('ลานปูน/ทราย', 'ລານປູນ/ຊາຍ', 'Cement / Sand')
+                    : st === 'YARD_STEEL_PIPE'
+                      ? pick('ลานเหล็ก/ท่อ', 'ລານເຫຼັກ/ທໍ່', 'Steel / Pipes')
+                      : st === 'YARD_PAINT_HARDWARE'
+                        ? pick('คลังสี/ฮาร์ดแวร์', 'ສາງສີ/ຮາດແວ', 'Paint / Hardware')
+                        : st === 'YARD_TIMBER_ROOF'
+                          ? pick('ไม้/หลังคา', 'ໄມ້/ຫຼັງຄາ', 'Timber / Roof')
+                          : st === 'YARD_MAIN'
+                            ? pick('ลานกลาง', 'ລານກາງ', 'Main Yard')
+                            : pick(`สถานี ${st}`, `ສະຖານີ ${st}`, `Station ${st}`);
               return (
                 <button
                   key={st}
@@ -355,11 +391,7 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                     active ? 'text-ink' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  <span>
-                    {st === 'ALL'
-                      ? pick('ทุกสถานี (All)', 'ທຸກສະຖານີ (All)', 'All Stations')
-                      : pick(`สถานี ${st}`, `ສະຖານີ ${st}`, `Station ${st}`)}
-                  </span>
+                  <span>{stationLabel}</span>
                   {active && (
                     <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
                   )}
@@ -443,7 +475,9 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
             <Sparkles className="h-6 w-6" />
           </div>
           <p className="font-google-display text-[20px] font-normal text-ink">
-            {pick('ไม่มีออเดอร์ค้างในครัวขณะนี้', 'ບໍ່ມີອໍເດີ້ຄ້າງໃນຄົວຂະນະນີ້', 'No active kitchen orders')}
+            {isConstructionYard
+              ? pick('ไม่มีคิวจัดวัสดุค้างในลานขณะนี้', 'ບໍ່ມີຄິວຈັດວັດສະດຸຄ້າງໃນລານຂະນະນີ້', 'No active yard picking tickets')
+              : pick('ไม่มีออเดอร์ค้างในครัวขณะนี้', 'ບໍ່ມີອໍເດີ້ຄ້າງໃນຄົວຂະນະນີ້', 'No active kitchen orders')}
           </p>
           <p className="text-sm text-ink-muted mt-1">
             {pick(

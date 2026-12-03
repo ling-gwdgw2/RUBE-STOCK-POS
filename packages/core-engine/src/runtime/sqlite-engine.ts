@@ -52,7 +52,11 @@ import {
   type PosShiftDto,
   type UserRole,
 } from '../../../shared-contracts/src/ipc-commands.ts';
+import type {
+  ArAgingReportDto,
+} from '../../../shared-contracts/src/construction.ts';
 import { CloudOutboxStore } from './cloud-outbox-store.ts';
+import { ConstructionSchemaExtension } from './construction-schema-extension.ts';
 export * from './domains/engine-types.ts';
 import { DEV_SQLCIPHER_RAW_HEX_KEY_64 } from './domains/engine-types.ts';
 import type {
@@ -104,6 +108,8 @@ import { SecuritySettingsDomain } from './domains/security-settings-domain.ts';
 import { CatalogModifiersDomain } from './domains/catalog-modifiers-domain.ts';
 import { HeldBillsDomain } from './domains/held-bills-domain.ts';
 import { QrGuestDomain } from './domains/qr-guest-domain.ts';
+import { ConstructionCatalogCustomerDomain } from './domains/construction-catalog-customer-domain.ts';
+import { ConstructionDocsArDomain } from './domains/construction-docs-ar-domain.ts';
 
 export class SqliteReadWritePoolEngine {
   private readonly inventoryDomain: InventoryPoTransferDomain;
@@ -113,6 +119,8 @@ export class SqliteReadWritePoolEngine {
   private readonly securityDomain: SecuritySettingsDomain;
   private readonly catalogDomain: CatalogModifiersDomain;
   private readonly heldBillsDomain: HeldBillsDomain;
+  /** @internal cross-domain */ public readonly constructionCatalogDomain: ConstructionCatalogCustomerDomain;
+  /** @internal cross-domain */ public readonly constructionDocsArDomain: ConstructionDocsArDomain;
   private readonly qrGuestDomain: QrGuestDomain;
 
   // Instance aliases for static USB backup crypto helpers used by SecuritySettingsDomain
@@ -172,8 +180,9 @@ export class SqliteReadWritePoolEngine {
     // 2. Run 5-Step FK-Safe Initial Migration on Writer before opening Readers
     this.runInitialSchemaMigrationIfNeeded();
 
-    // 2b. Ensure additive Cloud Companion extension tables exist without mutating locked v3.1 DDL or schema_migrations
+    // 2b. Ensure additive Cloud Companion & Construction Materials extension tables exist without mutating locked v3.1 DDL or schema_migrations
     CloudOutboxStore.ensureTablesOnWriter(this.writerConn);
+    ConstructionSchemaExtension.ensureTablesOnWriter(this.writerConn);
 
     // 3. Open 4–8 Concurrent Reader Connections (`query_only = ON`)
     const clampedReaders = Math.max(4, Math.min(8, readerPoolSize));
@@ -193,6 +202,8 @@ export class SqliteReadWritePoolEngine {
     this.catalogDomain = new CatalogModifiersDomain(this);
     this.heldBillsDomain = new HeldBillsDomain(this);
     this.qrGuestDomain = new QrGuestDomain(this);
+    this.constructionCatalogDomain = new ConstructionCatalogCustomerDomain(this);
+    this.constructionDocsArDomain = new ConstructionDocsArDomain(this);
   }
 
   private configureConnectionPragmas(
@@ -597,6 +608,10 @@ export class SqliteReadWritePoolEngine {
 
   public generateMenuGrossMarginAndCogsReport(outletId = 'OUTLET-HQ', dateRange?: ReportDateRangeFilter): MenuGrossMarginReportDto {
     return this.reportsDomain.generateMenuGrossMarginAndCogsReport(outletId, dateRange);
+  }
+
+  public generateArAgingReport(outletId = 'OUTLET-HQ', asOfLocalDate?: string): ArAgingReportDto {
+    return this.reportsDomain.generateArAgingReport(outletId, asOfLocalDate);
   }
 
   public hashStaffPin(rawPin: string): string {
@@ -1063,5 +1078,179 @@ export class SqliteReadWritePoolEngine {
     actorDisplayName?: string | undefined;
   }): Promise<GuestOrderRecordDto> {
     return this.qrGuestDomain.rejectGuestOrder(input);
+  }
+
+  // --------------------------------------------------------------------------
+  // Construction Materials Mode (`CONSTRUCTION`) Delegators
+  // --------------------------------------------------------------------------
+  public listVariantConstructionSpecs() {
+    return this.constructionCatalogDomain.listVariantConstructionSpecs();
+  }
+
+  public upsertVariantConstructionSpec(
+    input: Parameters<ConstructionCatalogCustomerDomain['upsertVariantConstructionSpec']>[0]
+  ) {
+    return this.constructionCatalogDomain.upsertVariantConstructionSpec(input);
+  }
+
+  public listVariantUomPacks(variantId?: string, includeInactive = false) {
+    return this.constructionCatalogDomain.listVariantUomPacks(variantId, includeInactive);
+  }
+
+  public findUomPackByBarcode(barcode: string) {
+    return this.constructionCatalogDomain.findUomPackByBarcode(barcode);
+  }
+
+  public upsertVariantUomPack(
+    input: Parameters<ConstructionCatalogCustomerDomain['upsertVariantUomPack']>[0]
+  ) {
+    return this.constructionCatalogDomain.upsertVariantUomPack(input);
+  }
+
+  public deleteVariantUomPack(packId: string) {
+    return this.constructionCatalogDomain.deleteVariantUomPack(packId);
+  }
+
+  public listVariantPriceTiers(variantId?: string) {
+    return this.constructionCatalogDomain.listVariantPriceTiers(variantId);
+  }
+
+  public upsertVariantPriceTier(
+    input: Parameters<ConstructionCatalogCustomerDomain['upsertVariantPriceTier']>[0]
+  ) {
+    return this.constructionCatalogDomain.upsertVariantPriceTier(input);
+  }
+
+  public deleteVariantPriceTier(tierRuleId: string) {
+    return this.constructionCatalogDomain.deleteVariantPriceTier(tierRuleId);
+  }
+
+  public executeBulkPriceUpdate(
+    input: Parameters<ConstructionCatalogCustomerDomain['executeBulkPriceUpdate']>[0]
+  ) {
+    return this.constructionCatalogDomain.executeBulkPriceUpdate(input);
+  }
+
+  public listCustomers(search?: string, includeInactive = false) {
+    return this.constructionCatalogDomain.listCustomers(search, includeInactive);
+  }
+
+  public upsertCustomer(input: Parameters<ConstructionCatalogCustomerDomain['upsertCustomer']>[0]) {
+    return this.constructionCatalogDomain.upsertCustomer(input);
+  }
+
+  public listCustomerProjects(customerId?: string, includeInactive = false) {
+    return this.constructionCatalogDomain.listCustomerProjects(customerId, includeInactive);
+  }
+
+  public upsertCustomerProject(
+    input: Parameters<ConstructionCatalogCustomerDomain['upsertCustomerProject']>[0]
+  ) {
+    return this.constructionCatalogDomain.upsertCustomerProject(input);
+  }
+
+  public getCustomerArSummary(customerId: string) {
+    return this.constructionCatalogDomain.getCustomerArSummary(customerId);
+  }
+
+  public estimateMaterialQuantity(
+    params: Parameters<ConstructionCatalogCustomerDomain['estimateMaterialQuantity']>[0]
+  ) {
+    return this.constructionCatalogDomain.estimateMaterialQuantity(params);
+  }
+
+  public searchSerialLotOrTintHistory(outletId = 'OUTLET-HQ', query = '', limit = 50) {
+    return this.constructionCatalogDomain.searchSerialLotOrTintHistory(outletId, query, limit);
+  }
+
+  public listPendingCustomerPickupsByVariant(outletId = 'OUTLET-HQ') {
+    return this.constructionCatalogDomain.listPendingCustomerPickupsByVariant(outletId);
+  }
+
+  public listQuotations(outletId = 'OUTLET-HQ', limit = 50) {
+    return this.constructionDocsArDomain.listQuotations(outletId, limit);
+  }
+
+  public getQuotationById(quotationId: string) {
+    return this.constructionDocsArDomain.getQuotationById(quotationId);
+  }
+
+  public upsertQuotation(input: Parameters<ConstructionDocsArDomain['upsertQuotation']>[0]) {
+    return this.constructionDocsArDomain.upsertQuotation(input);
+  }
+
+  public updateQuotationStatus(
+    quotationId: string,
+    status: Parameters<ConstructionDocsArDomain['updateQuotationStatus']>[1]
+  ) {
+    return this.constructionDocsArDomain.updateQuotationStatus(quotationId, status);
+  }
+
+  public listOrderRemainingDeliveries(outletId = 'OUTLET-HQ', salesOrderId?: string) {
+    return this.constructionDocsArDomain.listOrderRemainingDeliveries(outletId, salesOrderId);
+  }
+
+  public listDeliveryOrders(outletId = 'OUTLET-HQ', salesOrderId?: string, limit = 50) {
+    return this.constructionDocsArDomain.listDeliveryOrders(outletId, salesOrderId, limit);
+  }
+
+  public getDeliveryOrderById(deliveryOrderId: string) {
+    return this.constructionDocsArDomain.getDeliveryOrderById(deliveryOrderId);
+  }
+
+  public createPartialDelivery(
+    input: Parameters<ConstructionDocsArDomain['createPartialDelivery']>[0]
+  ) {
+    return this.constructionDocsArDomain.createPartialDelivery(input);
+  }
+
+  public updateDeliveryOrderStatus(
+    input: Parameters<ConstructionDocsArDomain['updateDeliveryOrderStatus']>[0]
+  ) {
+    return this.constructionDocsArDomain.updateDeliveryOrderStatus(input);
+  }
+
+  public listArInvoices(params?: Parameters<ConstructionDocsArDomain['listArInvoices']>[0]) {
+    return this.constructionDocsArDomain.listArInvoices(params);
+  }
+
+  public listArPayments(outletId = 'OUTLET-HQ', customerId?: string, limit = 50) {
+    return this.constructionDocsArDomain.listArPayments(outletId, customerId, limit);
+  }
+
+  public recordArPayment(input: Parameters<ConstructionDocsArDomain['recordArPayment']>[0]) {
+    return this.constructionDocsArDomain.recordArPayment(input);
+  }
+
+  public reverseArPayment(input: Parameters<ConstructionDocsArDomain['reverseArPayment']>[0]) {
+    return this.constructionDocsArDomain.reverseArPayment(input);
+  }
+
+  public listArBillingStatements(outletId = 'OUTLET-HQ', customerId?: string, limit = 50) {
+    return this.constructionDocsArDomain.listArBillingStatements(outletId, customerId, limit);
+  }
+
+  public createArBillingStatement(
+    input: Parameters<ConstructionDocsArDomain['createArBillingStatement']>[0]
+  ) {
+    return this.constructionDocsArDomain.createArBillingStatement(input);
+  }
+
+  public listSalesReturns(outletId = 'OUTLET-HQ', salesOrderId?: string, limit = 50) {
+    return this.constructionDocsArDomain.listSalesReturns(outletId, salesOrderId, limit);
+  }
+
+  public getSalesReturnById(salesReturnId: string) {
+    return this.constructionDocsArDomain.getSalesReturnById(salesReturnId);
+  }
+
+  public createPartialSalesReturn(
+    input: Parameters<ConstructionDocsArDomain['createPartialSalesReturn']>[0]
+  ) {
+    return this.constructionDocsArDomain.createPartialSalesReturn(input);
+  }
+
+  public reverseSalesReturn(input: Parameters<ConstructionDocsArDomain['reverseSalesReturn']>[0]) {
+    return this.constructionDocsArDomain.reverseSalesReturn(input);
   }
 }

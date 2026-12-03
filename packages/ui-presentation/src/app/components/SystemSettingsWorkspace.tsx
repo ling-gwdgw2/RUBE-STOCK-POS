@@ -794,7 +794,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
             )}
             headerBadge={ownerLockBadge}
           >
-            <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
               {[
                 {
                   id: 'RETAIL' as const,
@@ -833,6 +833,19 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     'เปิดใช้งานครบทุกฟีเจอร์ สลับหน้าขายได้ทั้งแบบยิงบาร์โค้ดและแบบปุ่มภาพเมนูในคลิกเดียว',
                     'ເປີດໃຊ້ງານຄົບທຸກຟີເຈີ ສະຫຼັບໜ້າຂາຍໄດ້ທັງແບບຍິງບາໂຄດ ແລະ ປຸ່ມພາບເມນູໃນຄລິກດຽວ',
                     'Every feature enabled — toggle between barcode scan and visual menu in one click'
+                  ),
+                },
+                {
+                  id: 'CONSTRUCTION' as const,
+                  title: pick(
+                    'ร้านวัสดุก่อสร้าง / ฮาร์ดแวร์',
+                    'ຮ້ານວັດສະດຸກໍ່ສ້າງ / ຮາດແວ',
+                    'Construction & Hardware'
+                  ),
+                  desc: pick(
+                    'ครบเครื่องงานวัสดุ: หลายหน่วยขาย (พาเลท/มัด/ถุง), ราคาช่าง 3 ระดับ, ใบเสนอราคา, ทยอยส่งของ, ลูกหนี้เครดิต AR, จอลานวัสดุ และพิมพ์ฟอร์ม A4',
+                    'ຄົບເຄື່ອງງານວັດສະດຸ: ຫຼາຍໜ່ວຍຂາຍ, ລາຄາຊ່າງ 3 ລະດັບ, ໃບສະເໜີລາຄາ, ທະຍອຍສົ່ງ, ລູກໜີ້ເຄຣດິດ AR, ຈໍລານວັດສະດຸ ແລະ ພິມຟອມ A4',
+                    'Full materials suite: Multi-UOM packs, 3-tier contractor pricing, quotes, partial deliveries, Credit AR, Yard Picking & A4 forms'
                   ),
                 },
               ].map((prof) => {

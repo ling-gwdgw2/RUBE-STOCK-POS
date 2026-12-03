@@ -316,6 +316,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       heldBillId?: string;
       expectedHeldBillVersion?: number;
       heldBillClaimToken?: string;
+      constructionMeta?: CheckoutOrderRequest['constructionMeta'];
       lines: Array<{
         variantId: string;
         itemName?: string;
@@ -326,6 +327,14 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
         selectedModifierIds?: string[];
         skipKds?: boolean;
         notes?: string;
+        uomPackId?: string | null;
+        soldQtyMilli?: number;
+        soldUnitPriceSatang?: number;
+        cutInstructions?: string;
+        cuttingFeeSatang?: number;
+        serialOrLotTag?: string;
+        warrantyUntilIso?: string;
+        tintFormulaCode?: string;
       }>;
     }>(req);
 
@@ -378,6 +387,38 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
         selectedModifierIds: l.selectedModifierIds ?? [],
         ...(l.skipKds ? { skipKds: true } : {}),
         ...(typeof l.notes === 'string' && l.notes.trim() ? { notes: l.notes.trim() } : {}),
+        ...(l.uomPackId !== undefined ? { uomPackId: l.uomPackId } : {}),
+        ...(l.soldQtyMilli !== undefined
+          ? { soldQtyMilli: assertPositiveSafeInt(l.soldQtyMilli, 'lines[].soldQtyMilli') }
+          : {}),
+        ...(l.soldUnitPriceSatang !== undefined
+          ? {
+              soldUnitPriceSatang: assertNonNegativeSafeInt(
+                l.soldUnitPriceSatang,
+                'lines[].soldUnitPriceSatang'
+              ),
+            }
+          : {}),
+        ...(typeof l.cutInstructions === 'string' && l.cutInstructions.trim()
+          ? { cutInstructions: l.cutInstructions.trim() }
+          : {}),
+        ...(l.cuttingFeeSatang !== undefined
+          ? {
+              cuttingFeeSatang: assertNonNegativeSafeInt(
+                l.cuttingFeeSatang,
+                'lines[].cuttingFeeSatang'
+              ),
+            }
+          : {}),
+        ...(typeof l.serialOrLotTag === 'string' && l.serialOrLotTag.trim()
+          ? { serialOrLotTag: l.serialOrLotTag.trim() }
+          : {}),
+        ...(typeof l.warrantyUntilIso === 'string' && l.warrantyUntilIso.trim()
+          ? { warrantyUntilIso: l.warrantyUntilIso.trim() }
+          : {}),
+        ...(typeof l.tintFormulaCode === 'string' && l.tintFormulaCode.trim()
+          ? { tintFormulaCode: l.tintFormulaCode.trim() }
+          : {}),
       };
     });
 
@@ -454,6 +495,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       enforceCatalogPricing: isCashierWithoutOverride,
       enforceCashierDiscountPolicy: isCashierWithoutOverride,
       ...(managerUserId ? { authorizedByManagerId: managerUserId } : {}),
+      ...(body.constructionMeta ? { constructionMeta: body.constructionMeta } : {}),
       lines: checkoutLines,
     });
 
@@ -493,10 +535,25 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
 
     // NEW-04: Always construct receipt lines from committed `order.lines` (NEVER from incoming request body!)
     const receiptLines = order.lines.map((l) => {
-      const modsText = l.selectedModifiers.map((m) => m.name).join(', ');
+      const detailParts: string[] = [];
+      if (l.selectedModifiers.length > 0) {
+        detailParts.push(l.selectedModifiers.map((m) => m.name).join(', '));
+      }
+      if (l.cutInstructions) {
+        detailParts.push(l.cutInstructions);
+      }
+      if (l.serialOrLotTag) {
+        detailParts.push(`S/N·Lot: ${l.serialOrLotTag}`);
+      }
+      if (l.tintFormulaCode) {
+        detailParts.push(`Shade: ${l.tintFormulaCode}`);
+      }
+      const modsText = detailParts.join(' · ');
+      const displayQtyMilli = l.soldQtyMilli ?? l.quantityMilli;
+      const displayUnitName = l.soldUomName ?? l.unitName ?? defaultUnit;
       return {
         itemName: l.itemName,
-        quantityFormatted: formatMilliUnitsToQtyString(l.quantityMilli, l.unitName ?? defaultUnit),
+        quantityFormatted: formatMilliUnitsToQtyString(displayQtyMilli, displayUnitName),
         lineTotalFormatted: fmt(l.lineTotalSatang),
         ...(modsText ? { modifiersText: modsText } : {}),
       };

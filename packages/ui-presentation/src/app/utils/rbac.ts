@@ -21,10 +21,10 @@ export function getLocalizedRoleLabel(role: UserRole, locale: LocaleCode = 'th')
 }
 
 const BASE_ROLE_TABS: Readonly<Record<UserRole, readonly WorkspaceTabId[]>> = {
-  OWNER: ['POS', 'KDS', 'WAREHOUSE', 'BOM', 'SHIFTS_REPORTS', 'SETTINGS'],
-  MANAGER: ['POS', 'KDS', 'WAREHOUSE', 'BOM', 'SHIFTS_REPORTS', 'SETTINGS'],
-  CASHIER: ['POS', 'KDS', 'SHIFTS_REPORTS'],
-  WAREHOUSE: ['WAREHOUSE', 'BOM'],
+  OWNER: ['POS', 'KDS', 'CONSTRUCTION_DOCS', 'CONSTRUCTION_AR', 'WAREHOUSE', 'BOM', 'SHIFTS_REPORTS', 'SETTINGS'],
+  MANAGER: ['POS', 'KDS', 'CONSTRUCTION_DOCS', 'CONSTRUCTION_AR', 'WAREHOUSE', 'BOM', 'SHIFTS_REPORTS', 'SETTINGS'],
+  CASHIER: ['POS', 'KDS', 'CONSTRUCTION_DOCS', 'CONSTRUCTION_AR', 'SHIFTS_REPORTS'],
+  WAREHOUSE: ['WAREHOUSE', 'CONSTRUCTION_DOCS', 'BOM'],
   KITCHEN: ['KDS'],
 };
 
@@ -36,9 +36,15 @@ export function getAllowedTabsForRole(
   featureFlags: BootstrapPayload['featureFlags']
 ): WorkspaceTabId[] {
   const candidates = BASE_ROLE_TABS[role] ?? ['POS'];
+  const constructionEnabled = Boolean(
+    featureFlags.enableConstructionSuite || featureFlags.profile === 'CONSTRUCTION'
+  );
   const filtered = candidates.filter((tab) => {
     if (tab === 'KDS' && !featureFlags.enableKitchenDisplaySystem) return false;
     if (tab === 'BOM' && !featureFlags.enableMultiLevelBom) return false;
+    if ((tab === 'CONSTRUCTION_DOCS' || tab === 'CONSTRUCTION_AR') && !constructionEnabled) {
+      return false;
+    }
     return true;
   });
 

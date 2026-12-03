@@ -301,7 +301,12 @@ export class SecuritySettingsDomain {
     profile: BusinessProfile,
     updatedByUserId = 'USR-OWNER-01'
   ): Promise<{ profile: BusinessProfile; hmacSignatureHex: string; auditLogId: number }> {
-    if (profile !== 'RETAIL' && profile !== 'HOSPITALITY' && profile !== 'HYBRID') {
+    if (
+      profile !== 'RETAIL' &&
+      profile !== 'HOSPITALITY' &&
+      profile !== 'HYBRID' &&
+      profile !== 'CONSTRUCTION'
+    ) {
       throw new Error(`Invalid BusinessProfile mode: ${String(profile)}`);
     }
     const res = await this.setProtectedStoreConfig({
@@ -318,7 +323,12 @@ export class SecuritySettingsDomain {
 
   public getVerifiedBusinessProfileMode(): BusinessProfile {
     const val = this.getVerifiedProtectedStoreConfig('business_profile') ?? 'HYBRID';
-    if (val !== 'RETAIL' && val !== 'HOSPITALITY' && val !== 'HYBRID') {
+    if (
+      val !== 'RETAIL' &&
+      val !== 'HOSPITALITY' &&
+      val !== 'HYBRID' &&
+      val !== 'CONSTRUCTION'
+    ) {
       throw new Error(`Invalid stored business_profile value: ${val}`);
     }
     return val;
@@ -1442,7 +1452,8 @@ export class SecuritySettingsDomain {
     if (
       input.businessProfile !== 'RETAIL' &&
       input.businessProfile !== 'HOSPITALITY' &&
-      input.businessProfile !== 'HYBRID'
+      input.businessProfile !== 'HYBRID' &&
+      input.businessProfile !== 'CONSTRUCTION'
     ) {
       throw new Error(`Invalid BusinessProfile mode: ${String(input.businessProfile)}`);
     }
@@ -1539,6 +1550,30 @@ export class SecuritySettingsDomain {
           db.prepare(
             `INSERT OR IGNORE INTO suppliers (id, code, name)
              VALUES ('SUP-001', 'SUP-GENERAL', 'ผู้จำหน่ายทั่วไป (General Supplier)')`
+          ).run();
+        }
+      }
+
+      if (input.businessProfile === 'CONSTRUCTION') {
+        if (countryCode === 'LA') {
+          db.prepare(
+            `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+             VALUES
+               ('CAT-CONST-CEMENT', 'ຊີມັງ / ດິນຊາຍ / ຫີນ (Cement & Aggregates)', '#b45309', 'NONE', 10),
+               ('CAT-CONST-STEEL', 'ເຫຼັກເສັ້ນ / ເມທັລຊີດ (Steel & Roofing)', '#1d4ed8', 'NONE', 11),
+               ('CAT-CONST-PIPE', 'ທໍ່ PVC / ປະປາ & ໄຟຟ້າ (Plumbing & Electrical)', '#0f766e', 'NONE', 12),
+               ('CAT-CONST-PAINT', 'ສີ / ກະເບື້ອງ & ເຄມີພັນ (Paint, Tiles & Chemicals)', '#7c3aed', 'NONE', 13),
+               ('CAT-CONST-TOOLS', 'ເຄື່ອງມືຊ່າງ & ຮາດແວ (Tools & Hardware)', '#334155', 'NONE', 14)`
+          ).run();
+        } else {
+          db.prepare(
+            `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+             VALUES
+               ('CAT-CONST-CEMENT', 'ปูนซีเมนต์ / หิน / ทราย', '#b45309', 'NONE', 10),
+               ('CAT-CONST-STEEL', 'เหล็กเส้น / เหล็กรูปพรรณ / หลังคา', '#1d4ed8', 'NONE', 11),
+               ('CAT-CONST-PIPE', 'ท่อ PVC / ประปา & ไฟฟ้า', '#0f766e', 'NONE', 12),
+               ('CAT-CONST-PAINT', 'สีทาอาคาร / กระเบื้อง & เคมีภัณฑ์', '#7c3aed', 'NONE', 13),
+               ('CAT-CONST-TOOLS', 'เครื่องมือช่าง / น็อตสกรู & ฮาร์ดแวร์', '#334155', 'NONE', 14)`
           ).run();
         }
       }

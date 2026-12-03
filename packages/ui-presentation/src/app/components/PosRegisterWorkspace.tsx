@@ -51,11 +51,18 @@ import type {
   ModifierDto,
   PrintedReceiptPreview,
   QrOrderingRuntimeStatusDto,
+  QuotationDto,
   SplitPaymentLegInput,
   StaffUserDto,
   TableQrSessionDto,
   TaxMode,
 } from '../types.ts';
+import {
+  buildCheckoutConstructionMetaFromDraft,
+  ConstructionPosPanel,
+  DEFAULT_CONSTRUCTION_POS_DRAFT,
+  type ConstructionPosDraftState,
+} from './ConstructionPosPanel.tsx';
 import {
   playNewQrOrderChime,
   QrOrderingInboxPanel,
@@ -116,6 +123,8 @@ interface PosRegisterWorkspaceProps {
   ) => void;
   onRefreshState: () => Promise<void>;
   onToast: (msg: string, tone?: 'success' | 'warn' | 'error') => void;
+  pendingQuotationToLoad?: QuotationDto | null | undefined;
+  onClearPendingQuotation?: (() => void) | undefined;
 }
 
 // Helpers & ProductEditorialArtwork extracted to ./pos/ (Stage R4)
@@ -149,6 +158,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   onRegisterSlipScannerHandlers,
   onRefreshState,
   onToast,
+  pendingQuotationToLoad,
+  onClearPendingQuotation,
 }) => {
   const {
     fiscal,
@@ -205,6 +216,9 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   // Active selected cart line for inline exact quantity editing
   const [editingCartKey, setEditingCartKey] = useState<string | null>(null);
   const [editingQtyInput, setEditingQtyInput] = useState<string>('');
+  const [constructionDraft, setConstructionDraft] = useState<ConstructionPosDraftState>(
+    DEFAULT_CONSTRUCTION_POS_DRAFT
+  );
 
   // Server-Synced Held Bills (shared across POS terminals on the same SQLite Leader DB)
   const [heldBills, setHeldBills] = useState<HeldBillRecordDto[]>(
@@ -1059,6 +1073,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       await parkActiveHeldBillBackToQueue(activeHeldBillMeta);
       setActiveHeldBillMeta(null);
       setCart([]);
+      setConstructionDraft(DEFAULT_CONSTRUCTION_POS_DRAFT);
       setQueueOrTableLabel('');
       setDiscountInput('0');
       void onRefreshState();
@@ -1332,6 +1347,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       setHeldBills(saved.heldBills);
       setActiveHeldBillMeta(null);
       setCart([]);
+      setConstructionDraft(DEFAULT_CONSTRUCTION_POS_DRAFT);
       setQueueOrTableLabel('');
       setDiscountInput('0');
       void onRefreshState();
@@ -2230,6 +2246,23 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       const snapshotQueueOrTable = queueOrTableLabel.trim();
 
       setProcessingCheckout(true);
+      let constructionOverrideToken: string | undefined;
+      if (
+        bootstrap.profile === 'CONSTRUCTION' &&
+        currentUser.role === 'CASHIER' &&
+        constructionDraft.managerOverridePin.trim()
+      ) {
+        const verified = await posTransport.verifyManagerOverridePin(
+          constructionDraft.managerOverridePin.trim()
+        );
+        constructionOverrideToken = verified.overrideToken;
+      }
+
+      const constructionMetaPayload =
+        bootstrap.profile === 'CONSTRUCTION'
+          ? buildCheckoutConstructionMetaFromDraft(constructionDraft, currencyCode)
+          : undefined;
+
       const res = await posTransport.checkoutOrder({
         outletId,
         cashierId: currentUser.id,
@@ -2262,6 +2295,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             heldBillClaimToken: activeHeldBillMeta.claimToken,
           }
           : {}),
+        ...(constructionOverrideToken ? { overrideToken: constructionOverrideToken } : {}),
+        ...(constructionMetaPayload ? { constructionMeta: constructionMetaPayload } : {}),
         lines: cart.map((l) => ({
           variantId: l.variantId,
           itemName: l.itemName,
@@ -2274,6 +2309,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             : {}),
           ...(l.kdsDispatched === true ? { skipKds: true } : {}),
           ...(l.guestNote && l.guestNote.trim().length > 0 ? { notes: l.guestNote.trim() } : {}),
+          ...(l.uomPackId !== undefined ? { uomPackId: l.uomPackId } : {}),
+          ...(l.soldQtyMilli !== undefined ? { soldQtyMilli: l.soldQtyMilli } : {}),
+          ...(l.soldUnitPriceSatang !== undefined
+            ? { soldUnitPriceSatang: l.soldUnitPriceSatang }
+            : {}),
+          ...(l.cutInstructions ? { cutInstructions: l.cutInstructions } : {}),
+          ...(l.cuttingFeeSatang !== undefined ? { cuttingFeeSatang: l.cuttingFeeSatang } : {}),
+          ...(l.serialOrLotTag ? { serialOrLotTag: l.serialOrLotTag } : {}),
+          ...(l.warrantyUntilIso ? { warrantyUntilIso: l.warrantyUntilIso } : {}),
+          ...(l.tintFormulaCode ? { tintFormulaCode: l.tintFormulaCode } : {}),
         })),
       });
 
@@ -2377,6 +2422,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       cartCheckoutIdemSigRef.current = '';
       setActiveHeldBillMeta(null);
       setCart([]);
+      setConstructionDraft(DEFAULT_CONSTRUCTION_POS_DRAFT);
       setQueueOrTableLabel('');
       setDiscountInput('0');
       setCheckoutModalOpen(false);
@@ -2775,6 +2821,23 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Construction Materials Mode Strip (Customer, Project, Tier, Weight, Estimator & Delivery/AR) */}
+        {bootstrap.profile === 'CONSTRUCTION' && isSellingCatalogView && (
+          <ConstructionPosPanel
+            outletId={outletId}
+            bootstrap={bootstrap}
+            currentUser={currentUser}
+            cart={cart}
+            setCart={setCart}
+            cartTotalSatang={cartSummary.totalSatang}
+            draft={constructionDraft}
+            setDraft={setConstructionDraft}
+            pendingQuotationToLoad={pendingQuotationToLoad}
+            onClearPendingQuotation={onClearPendingQuotation}
+            onToast={onToast}
+          />
+        )}
 
         {/* Context-Scoped Search Input + Category Filter Pills + Right-Aligned Scan Multiplier (F4) */}
         {isSellingCatalogView && (

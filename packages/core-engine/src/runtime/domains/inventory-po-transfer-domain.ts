@@ -5,6 +5,10 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  convertPackCostToBaseUnitMicro,
+  convertSoldPackToBaseMilli,
+} from '../../../../shared-contracts/src/construction.ts';
+import {
   allocateLandedCostExact,
   assertNonNegativeSafeInt,
   assertPositiveSafeInt,
@@ -42,10 +46,42 @@ export class InventoryPoTransferDomain {
     const catalogMap = new Map(
       this.host.listInventoryCatalog(input.outletId).map((item) => [item.id, item])
     );
+    const packsMap = new Map(
+      this.host.constructionCatalogDomain
+        .listVariantUomPacks()
+        .map((p) => [p.id, p])
+    );
+
+    const normalizedItems = input.items.map((i) => {
+      if (i.uomPackId && i.uomPackId.trim()) {
+        const pack = packsMap.get(i.uomPackId.trim());
+        if (!pack || !pack.active || pack.variantId !== i.variantId || !pack.canPurchase) {
+          throw new Error(
+            `HTTP 400 Invalid or non-purchasable UOM pack '${i.uomPackId}' for variant ${i.variantId}`
+          );
+        }
+        return {
+          ...i,
+          orderedQtyMilli: convertSoldPackToBaseMilli(
+            i.orderedQtyMilli,
+            pack.conversionFactorMilli
+          ),
+          receivedQtyMilli: convertSoldPackToBaseMilli(
+            i.receivedQtyMilli,
+            pack.conversionFactorMilli
+          ),
+          baseUnitCostMicroBaht: convertPackCostToBaseUnitMicro(
+            i.baseUnitCostMicroBaht,
+            pack.conversionFactorMilli
+          ),
+        };
+      }
+      return i;
+    });
 
     const totalLandedSatang = input.landedCosts.reduce((sum, lc) => sum + lc.amountSatang, 0);
     const allocated = allocateLandedCostExact(
-      input.items.map((i) => ({
+      normalizedItems.map((i) => ({
         id: i.variantId,
         receivedQtyMilli: i.receivedQtyMilli,
         baseUnitCostMicroBaht: i.baseUnitCostMicroBaht,
@@ -55,7 +91,7 @@ export class InventoryPoTransferDomain {
 
     const rollingLevels = new Map<string, { stockMilli: number; macMicro: number }>();
 
-    return input.items.map((line, idx) => {
+    return normalizedItems.map((line, idx) => {
       const alloc = allocated[idx]!;
       const existing = catalogMap.get(line.variantId);
       const current = rollingLevels.get(line.variantId) ?? {
@@ -110,8 +146,38 @@ export class InventoryPoTransferDomain {
       const poId = `PO-${randomUUID()}`;
       const totalLandedCostSatang = input.landedCosts.reduce((s, c) => s + c.amountSatang, 0);
 
+      const normalizedItems = input.items.map((i) => {
+        if (i.uomPackId && i.uomPackId.trim()) {
+          const pack = this.host.constructionCatalogDomain.getUomPackByIdOnDb(
+            db,
+            i.uomPackId.trim()
+          );
+          if (!pack || !pack.active || pack.variantId !== i.variantId || !pack.canPurchase) {
+            throw new Error(
+              `HTTP 400 Invalid or non-purchasable UOM pack '${i.uomPackId}' for variant ${i.variantId}`
+            );
+          }
+          return {
+            ...i,
+            orderedQtyMilli: convertSoldPackToBaseMilli(
+              i.orderedQtyMilli,
+              pack.conversionFactorMilli
+            ),
+            receivedQtyMilli: convertSoldPackToBaseMilli(
+              i.receivedQtyMilli,
+              pack.conversionFactorMilli
+            ),
+            baseUnitCostMicroBaht: convertPackCostToBaseUnitMicro(
+              i.baseUnitCostMicroBaht,
+              pack.conversionFactorMilli
+            ),
+          };
+        }
+        return i;
+      });
+
       const allocated = allocateLandedCostExact(
-        input.items.map((i) => ({
+        normalizedItems.map((i) => ({
           id: i.variantId,
           receivedQtyMilli: i.receivedQtyMilli,
           baseUnitCostMicroBaht: i.baseUnitCostMicroBaht,
@@ -184,8 +250,8 @@ export class InventoryPoTransferDomain {
       const resultLines: PoReceivePreviewLine[] = [];
       let totalAllocatedLandedMicroBaht = 0n;
 
-      for (let idx = 0; idx < input.items.length; idx++) {
-        const line = input.items[idx]!;
+      for (let idx = 0; idx < normalizedItems.length; idx++) {
+        const line = normalizedItems[idx]!;
         const alloc = allocated[idx]!;
         totalAllocatedLandedMicroBaht += alloc.allocatedLandedCostMicroBaht;
 

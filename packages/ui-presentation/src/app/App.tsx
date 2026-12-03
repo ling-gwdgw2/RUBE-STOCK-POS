@@ -52,6 +52,16 @@ const SystemSettingsWorkspace = lazy(() =>
     default: m.SystemSettingsWorkspace,
   }))
 );
+const ConstructionDocsWorkspace = lazy(() =>
+  import('./components/ConstructionDocsWorkspace.tsx').then((m) => ({
+    default: m.ConstructionDocsWorkspace,
+  }))
+);
+const ConstructionArWorkspace = lazy(() =>
+  import('./components/ConstructionArWorkspace.tsx').then((m) => ({
+    default: m.ConstructionArWorkspace,
+  }))
+);
 import {
   type GlobalScannerRoutingMode,
   useGlobalBarcodeScanner,
@@ -61,6 +71,7 @@ import type {
   BootstrapPayload,
   CartItem,
   PrintedReceiptPreview,
+  QuotationDto,
   StaffUserDto,
   TaxMode,
   WorkspaceTabId,
@@ -156,6 +167,7 @@ export const App: React.FC = () => {
     }
   });
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('POS');
+  const [pendingQuotationToLoad, setPendingQuotationToLoad] = useState<QuotationDto | null>(null);
   const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(SIDEBAR_EXPANDED_STORAGE_KEY) === 'true';
@@ -253,9 +265,11 @@ export const App: React.FC = () => {
     if (typeof document === 'undefined') return;
     const tabKeyMap: Record<WorkspaceTabId, Parameters<typeof translateKey>[0]> = {
       POS: 'nav.pos',
-      KDS: 'nav.kds',
+      KDS: bootstrap?.profile === 'CONSTRUCTION' ? 'nav.yardPicking' : 'nav.kds',
       WAREHOUSE: 'nav.warehouse',
       BOM: 'nav.bom',
+      CONSTRUCTION_DOCS: 'nav.constructionDocs',
+      CONSTRUCTION_AR: 'nav.constructionAr',
       SHIFTS_REPORTS: 'nav.shifts',
       SETTINGS: 'nav.settings',
     };
@@ -785,6 +799,72 @@ export const App: React.FC = () => {
         (v) => v.barcode === trimmed || v.sku.toLowerCase() === trimmed.toLowerCase()
       );
       if (!matched) {
+        if (bootstrap.profile === 'CONSTRUCTION') {
+          void posTransport
+            .findUomPackByBarcode(trimmed)
+            .then((packRes) => {
+              const pack = packRes.pack;
+              if (!pack) {
+                pushToast(
+                  pickApp(
+                    `ไม่พบรหัสบาร์โค้ด "${trimmed}" ในทะเบียนสินค้าหรือหน่วยแพ็ก`,
+                    `ບໍ່ພົບລະຫັດບາໂຄດ "${trimmed}" ໃນທະບຽນສິນຄ້າ`,
+                    `Barcode "${trimmed}" was not found in catalog or UOM packs`
+                  ),
+                  'warn'
+                );
+                return;
+              }
+              const baseVar = bootstrap.catalogDetailed.find((v) => v.id === pack.variantId);
+              if (!baseVar || !baseVar.active) return;
+              const soldQtyMilli = mult * 1_000;
+              const baseQtyMilli = Math.round((soldQtyMilli * pack.conversionFactorMilli) / 1_000);
+              const cartKey = `${baseVar.id}::PACK-${pack.id}`;
+              setCart((prev) => {
+                const idx = prev.findIndex((c) => c.cartKey === cartKey);
+                if (idx >= 0) {
+                  const copy = [...prev];
+                  const cur = copy[idx]!;
+                  copy[idx] = {
+                    ...cur,
+                    soldQtyMilli: (cur.soldQtyMilli ?? cur.quantityMilli) + soldQtyMilli,
+                    quantityMilli: cur.quantityMilli + baseQtyMilli,
+                  };
+                  return copy;
+                }
+                return [
+                  ...prev,
+                  {
+                    cartKey,
+                    variantId: baseVar.id,
+                    itemName: baseVar.itemName,
+                    variantName: baseVar.variantName,
+                    sku: baseVar.sku,
+                    unitName: pack.uomName,
+                    quantityMilli: baseQtyMilli,
+                    unitPriceSatang: pack.retailPriceSatang,
+                    selectedModifierIds: [],
+                    isWeightedScale: false,
+                    uomPackId: pack.id,
+                    soldUomName: pack.uomName,
+                    soldQtyMilli,
+                    soldUnitPriceSatang: pack.retailPriceSatang,
+                    conversionFactorMilli: pack.conversionFactorMilli,
+                  },
+                ];
+              });
+              pushToast(
+                pickApp(
+                  `สแกนหน่วยแพ็ก: ${baseVar.itemName} (${mult} ${pack.uomName})`,
+                  `ສະແກນໜ່ວຍແພັກ: ${baseVar.itemName} (${mult} ${pack.uomName})`,
+                  `Scanned UOM pack: ${baseVar.itemName} (${mult} ${pack.uomName})`
+                ),
+                'success'
+              );
+            })
+            .catch(() => {});
+          return;
+        }
         pushToast(
           pickApp(
             `ไม่พบรหัสบาร์โค้ด "${trimmed}" ในทะเบียนสินค้า`,
@@ -1075,12 +1155,22 @@ export const App: React.FC = () => {
     },
     {
       id: 'KDS',
-      label: tNav('nav.kds'),
+      label: bootstrap.profile === 'CONSTRUCTION' ? tNav('nav.yardPicking') : tNav('nav.kds'),
       badge:
         !isTerminalLocked && bootstrap.kdsTickets.length > 0
           ? bootstrap.kdsTickets.length
           : undefined,
       hidden: !allowedTabs.includes('KDS'),
+    },
+    {
+      id: 'CONSTRUCTION_DOCS',
+      label: tNav('nav.constructionDocs'),
+      hidden: !allowedTabs.includes('CONSTRUCTION_DOCS'),
+    },
+    {
+      id: 'CONSTRUCTION_AR',
+      label: tNav('nav.constructionAr'),
+      hidden: !allowedTabs.includes('CONSTRUCTION_AR'),
     },
     {
       id: 'WAREHOUSE',
@@ -1269,6 +1359,8 @@ export const App: React.FC = () => {
                       }}
                       onRefreshState={() => refreshBootstrap()}
                       onToast={pushToast}
+                      pendingQuotationToLoad={pendingQuotationToLoad}
+                      onClearPendingQuotation={() => setPendingQuotationToLoad(null)}
                     />
                   )}
 
@@ -1277,9 +1369,34 @@ export const App: React.FC = () => {
                       {activeTab === 'KDS' && allowedTabs.includes('KDS') && (
                         <KdsWorkspace
                           outletId={activeOutletId}
+                          profile={bootstrap.profile}
                           initialTickets={bootstrap.kdsTickets}
                           onRefreshBootstrap={() => refreshBootstrap()}
                           onToast={pushToast}
+                        />
+                      )}
+
+                      {activeTab === 'CONSTRUCTION_DOCS' && allowedTabs.includes('CONSTRUCTION_DOCS') && (
+                        <ConstructionDocsWorkspace
+                          bootstrap={bootstrap}
+                          activeUser={activeUser}
+                          activeOutletId={activeOutletId}
+                          onRefresh={() => refreshBootstrap()}
+                          onNotify={pushToast}
+                          onConvertQuotationToPosCart={(quotation) => {
+                            setPendingQuotationToLoad(quotation);
+                            setActiveTab('POS');
+                          }}
+                        />
+                      )}
+
+                      {activeTab === 'CONSTRUCTION_AR' && allowedTabs.includes('CONSTRUCTION_AR') && (
+                        <ConstructionArWorkspace
+                          bootstrap={bootstrap}
+                          activeUser={activeUser}
+                          activeOutletId={activeOutletId}
+                          onRefresh={() => refreshBootstrap()}
+                          onNotify={pushToast}
                         />
                       )}
 
