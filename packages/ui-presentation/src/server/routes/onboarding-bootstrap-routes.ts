@@ -113,17 +113,17 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
       const previewStoreSettings = isCurrentlyOnboarded
         ? ctx.ipc.getStoreIdentitySettings('OUTLET-HQ')
         : {
-            outletId: 'OUTLET-HQ',
-            outletCode: 'HQ-01',
-            storeName: '',
-            storeAddress: '',
-            taxId: '',
-            branchCode: '00000',
-            rdPosRegNo: '',
-            promptPayId: '',
-            businessProfile: 'HYBRID' as BusinessProfile,
-            fiscalConfig: previewFiscalConfig,
-          };
+          outletId: 'OUTLET-HQ',
+          outletCode: 'HQ-01',
+          storeName: '',
+          storeAddress: '',
+          taxId: '',
+          branchCode: '00000',
+          rdPosRegNo: '',
+          promptPayId: '',
+          businessProfile: 'HYBRID' as BusinessProfile,
+          fiscalConfig: previewFiscalConfig,
+        };
       const previewProfile = previewStoreSettings.businessProfile;
       ctx.sendJson(res, 200, {
         onboarded: false,
@@ -266,10 +266,10 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
       .map((s) => sanitizeShiftForRole(s, sessionUser)!);
     const drawerMovements = rawActiveShift
       ? sanitizeDrawerMovementsForRole(
-          ctx.ipc.listCashDrawerMovements(rawActiveShift.id),
-          rawActiveShift.status === 'OPEN',
-          sessionUser
-        )
+        ctx.ipc.listCashDrawerMovements(rawActiveShift.id),
+        rawActiveShift.status === 'OPEN',
+        sessionUser
+      )
       : [];
     const staffUsers = ctx.ipc.listStaffUsers();
     const storeSettings = ctx.ipc.getStoreIdentitySettings(outletId);
@@ -289,6 +289,15 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
     const safeQrTableSessions = canViewWifiSecrets
       ? qrTableSessions
       : qrTableSessions.map((s) => ({ ...s, wifiQrPayload: '' }));
+    const canViewStaffPairingSecrets =
+      !sessionUser ||
+      sessionUser.role === 'OWNER' ||
+      sessionUser.role === 'MANAGER' ||
+      sessionUser.role === 'WAREHOUSE';
+    const rawStaffScannerStatus = ctx.staffScannerServer.getRuntimeStatus();
+    const safeStaffScannerStatus = canViewStaffPairingSecrets
+      ? rawStaffScannerStatus
+      : { ...rawStaffScannerStatus, pairingCode: '', pairingQrUrl: '' };
     const qrServiceCalls = ctx.ipc.listGuestServiceCalls(outletId);
     const ledgerInvariant = ctx.ipc.verifyLedgerConservationInvariant(outletId);
     const upsBanner = ctx.upsMonitor.getActiveUiAlertBanner();
@@ -322,6 +331,8 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
       qrGuestOrders,
       qrTableSessions: safeQrTableSessions,
       qrServiceCalls,
+      staffPendingDraftsCount: ctx.staffScannerStore.getPendingDraftsCount(),
+      staffScannerStatus: safeStaffScannerStatus,
       usbBackupConfig: ctx.getUsbBackupConfigStatus(),
       usbBackups: ctx.listUsbBackupFiles(),
       cloudCompanionStatus: ctx.cloudSyncWorker.getStatus(),

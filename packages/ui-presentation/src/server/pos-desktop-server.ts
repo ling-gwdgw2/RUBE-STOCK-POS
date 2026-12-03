@@ -50,6 +50,8 @@ import {
   type BarcodeLabelPrinterConfigDto,
 } from '../../../shared-contracts/src/barcode-printing.ts';
 import { GuestQrOrderingServer } from './guest-qr-server.ts';
+import { StaffMobileScannerServer } from './staff-scanner-server.ts';
+import { StaffScannerStore } from './staff-scanner-store.ts';
 import { CloudOutboxStore } from '../../../core-engine/src/runtime/cloud-outbox-store.ts';
 import { AutoUpdateService } from './auto-update-service.ts';
 import { CloudEventHookPublisher } from './cloud-event-hooks.ts';
@@ -77,6 +79,7 @@ import { tryHandleOnboardingAndBootstrapRoutes } from './routes/onboarding-boots
 import { tryHandlePosCheckoutAndHeldRoutes } from './routes/pos-checkout-routes.ts';
 import { tryHandlePrinterAndAuthRoutes } from './routes/printer-auth-routes.ts';
 import { tryHandleQrCloudAndUpdateRoutes } from './routes/qr-cloud-update-routes.ts';
+import { tryHandleStaffScannerRoutes } from './routes/staff-scanner-routes.ts';
 import { tryHandleShiftReportsAndSettingsRoutes } from './routes/shift-reports-settings-routes.ts';
 import { tryHandleWarehouseAndBarcodeRoutes } from './routes/warehouse-barcode-routes.ts';
 
@@ -157,6 +160,7 @@ export interface RubePosInteractiveServerOptions {
   autoUpdateSpawnInstallerFn?:
     | ((installerPath: string, args: string[]) => Promise<void> | void)
     | undefined;
+  staffScannerFetchFn?: typeof fetch | undefined;
 }
 
 export class RubePosInteractiveAppServer {
@@ -164,6 +168,8 @@ export class RubePosInteractiveAppServer {
   public readonly clusterCoordinator: LanClusterCoordinator;
   public readonly ipc: LocalIpcBridge;
   public readonly guestQrServer: GuestQrOrderingServer;
+  public readonly staffScannerStore: StaffScannerStore;
+  public readonly staffScannerServer: StaffMobileScannerServer;
   public readonly posController: PosTerminalViewController;
   public readonly reportsController: FinancialAndBackupReportViewController;
   public readonly securityController: SystemSecurityAndProfileViewController;
@@ -261,6 +267,18 @@ export class RubePosInteractiveAppServer {
       ...(options.guestQrNowProvider !== undefined
         ? { nowProvider: options.guestQrNowProvider }
         : {}),
+    });
+    this.staffScannerStore = new StaffScannerStore({
+      stateDir: path.dirname(options.dbPath),
+      fetchFn: options.staffScannerFetchFn,
+    });
+    this.staffScannerServer = new StaffMobileScannerServer({
+      ipc: this.ipc,
+      store: this.staffScannerStore,
+      outletId: 'OUTLET-HQ',
+      productImagesDir: this.productImagesDir,
+      tlsCertFilePath: path.join(path.dirname(options.dbPath), 'staff-scanner-tls.json'),
+      getProductImagesMap: () => this.getProductImagesMap(),
     });
     this.posController = new PosTerminalViewController(this.ipc, 'OUTLET-HQ', defaultTerminalId);
     this.reportsController = new FinancialAndBackupReportViewController(this.ipc);
@@ -1148,6 +1166,8 @@ export class RubePosInteractiveAppServer {
       clusterCoordinator: self.clusterCoordinator,
       ipc: self.ipc,
       guestQrServer: self.guestQrServer,
+      staffScannerStore: self.staffScannerStore,
+      staffScannerServer: self.staffScannerServer,
       posController: self.posController,
       reportsController: self.reportsController,
       securityController: self.securityController,
@@ -1465,6 +1485,7 @@ export class RubePosInteractiveAppServer {
       if (await tryHandleWarehouseAndBarcodeRoutes(routeCtx, reqCtx)) return;
       if (await tryHandleShiftReportsAndSettingsRoutes(routeCtx, reqCtx)) return;
       if (await tryHandleQrCloudAndUpdateRoutes(routeCtx, reqCtx)) return;
+      if (await tryHandleStaffScannerRoutes(routeCtx, reqCtx)) return;
       if (await tryHandleConstructionRoutes(routeCtx, reqCtx)) return;
 
       this.sendJson(res, 404, { error: `Route not found: ${method} ${url.pathname}` });
@@ -1486,6 +1507,10 @@ export class RubePosInteractiveAppServer {
       const qrCfg = this.ipc.getQrOrderingConfig();
       if (qrCfg.enabled) {
         await this.guestQrServer.syncWithConfig(qrCfg);
+      }
+      const staffScanCfg = this.staffScannerStore.getConfig();
+      if (staffScanCfg.enabled) {
+        await this.staffScannerServer.syncWithConfig(staffScanCfg);
       }
       this.cloudSyncWorker.syncTimerWithConfig();
 
@@ -1522,6 +1547,7 @@ export class RubePosInteractiveAppServer {
   public async stop(): Promise<void> {
     this.cloudSyncWorker.stop();
     await this.guestQrServer.stop().catch(() => {});
+    await this.staffScannerServer.stop().catch(() => {});
     if (this.server) {
       const srv = this.server;
       this.server = null;

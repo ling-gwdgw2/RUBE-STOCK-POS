@@ -1,12 +1,12 @@
 /**
- * RUBE-STOCK-POS v3.2.0 Customer Desktop & Installer Build Pipeline (`npm run build:installer`)
+ * RUBE-STOCK-POS v3.3.0 Customer Desktop & Installer Build Pipeline (`npm run build:installer`)
  *
  * Produces ready-to-deploy Windows installer & desktop shell artifacts in `dist-installer/`:
  *   1. `RubeStockPOS-DesktopShell.exe`         — Native Rust (std) x64 desktop/kiosk shell
- *   2. `RubeStockPOS_3.2.0_x64_Setup.exe`      — Standalone Windows GUI + Silent Installer (.exe)
+ *   2. `RubeStockPOS_3.3.0_x64_Setup.exe`      — Standalone Windows GUI + Silent Installer (.exe)
  *                                                bundling the UI, Node backend, SQLite migrations & DesktopShell
- *   3. `RubeStockPOS_3.2.0_x64_AirGapped.msi`  — Air-Gapped offline Windows Installer package
- *   4. `RubeStockPOS_3.2.0_x64_AirGapped.manifest.json` — EV Authenticode & Schema SHA-256 verification manifest
+ *   3. `RubeStockPOS_3.3.0_x64_AirGapped.msi`  — Air-Gapped offline Windows Installer package
+ *   4. `RubeStockPOS_3.3.0_x64_AirGapped.manifest.json` — EV Authenticode & Schema SHA-256 verification manifest
  */
 
 import { execFileSync } from 'node:child_process';
@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT_DIR, 'dist-installer');
 const STAGE_DIR = path.join(OUT_DIR, '_staging');
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 
 /**
  * Writes a classic uncompressed 32-bit BGRA BMP-DIB Windows `.ico` (32x32)

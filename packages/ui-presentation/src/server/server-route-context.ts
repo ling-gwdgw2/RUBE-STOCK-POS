@@ -30,6 +30,8 @@ import type { AutoUpdateService } from './auto-update-service.ts';
 import type { CloudEventHookPublisher } from './cloud-event-hooks.ts';
 import type { CloudSyncWorker } from './cloud-sync-worker.ts';
 import type { GuestQrOrderingServer } from './guest-qr-server.ts';
+import type { StaffMobileScannerServer } from './staff-scanner-server.ts';
+import type { StaffScannerStore } from './staff-scanner-store.ts';
 import type {
   DiscoveredStorageDriveDto,
   UsbBackupConfigStatusDto,
@@ -48,6 +50,8 @@ export interface ServerRouteContext {
   readonly clusterCoordinator: LanClusterCoordinator;
   readonly ipc: LocalIpcBridge;
   readonly guestQrServer: GuestQrOrderingServer;
+  readonly staffScannerStore: StaffScannerStore;
+  readonly staffScannerServer: StaffMobileScannerServer;
   readonly posController: PosTerminalViewController;
   readonly reportsController: FinancialAndBackupReportViewController;
   readonly securityController: SystemSecurityAndProfileViewController;

@@ -7,6 +7,7 @@ import {
   PackagePlus,
   Printer,
   SlidersHorizontal,
+  Smartphone,
   Tag,
   Truck,
 } from 'lucide-react';
@@ -50,6 +51,7 @@ import { WarehousePurchaseOrderTab } from './warehouse/WarehousePurchaseOrderTab
 import { WarehousePrepBuildTab } from './warehouse/WarehousePrepBuildTab.tsx';
 import { WarehouseStocktakeTransferTab } from './warehouse/WarehouseStocktakeTransferTab.tsx';
 import { WarehouseLedgerTab } from './warehouse/WarehouseLedgerTab.tsx';
+import { WarehouseStaffDraftsTab } from './warehouse/WarehouseStaffDraftsTab.tsx';
 import { ProductVariantEditorModal } from './warehouse/ProductVariantEditorModal.tsx';
 import { QuickStockAdjustModal } from './warehouse/QuickStockAdjustModal.tsx';
 import { MENU_BADGE_LABELS, type WmsSubTab } from './warehouse/warehouse-types.ts';
@@ -718,9 +720,9 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         ...(prodModBindingMode === 'CUSTOM' ? { modifierGroupIds: prodModifierGroupIds } : {}),
         ...(bootstrap.profile !== 'RETAIL'
           ? {
-              menuDescription: prodMenuDesc.trim(),
-              menuBadges: prodMenuBadges,
-            }
+            menuDescription: prodMenuDesc.trim(),
+            menuBadges: prodMenuBadges,
+          }
           : {}),
         performedByUserId: currentUser.id,
       });
@@ -1169,44 +1171,59 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
     );
   });
 
+  const pendingMobileDraftsCount = bootstrap.staffPendingDraftsCount ?? 0;
+
   const visibleWarehouseTabs = [
-    { id: 'CATALOG' as const, label: t('wms.tab.catalog'), icon: Boxes, visible: true },
+    { id: 'CATALOG' as const, label: t('wms.tab.catalog'), icon: Boxes, visible: true, badge: undefined as number | undefined },
+    {
+      id: 'MOBILE_DRAFTS' as const,
+      label: pick('รายการร่างจากมือถือ', 'ລາຍການຮ່າງຈາກມືຖື', 'Mobile Drafts'),
+      icon: Smartphone,
+      visible: true,
+      badge: pendingMobileDraftsCount > 0 ? pendingMobileDraftsCount : undefined,
+    },
     {
       id: 'CATEGORIES' as const,
       label: t('wms.tab.categories'),
       icon: Tag,
       visible: true,
+      badge: undefined as number | undefined,
     },
     {
       id: 'MODIFIERS' as const,
       label: t('wms.tab.modifiers'),
       icon: SlidersHorizontal,
       visible: bootstrap.profile !== 'RETAIL',
+      badge: undefined as number | undefined,
     },
-    { id: 'PO_LANDED' as const, label: t('wms.tab.po'), icon: Truck, visible: true },
+    { id: 'PO_LANDED' as const, label: t('wms.tab.po'), icon: Truck, visible: true, badge: undefined as number | undefined },
     {
       id: 'PREP_BUILD' as const,
       label: t('wms.tab.prep'),
       icon: Factory,
       visible: bootstrap.profile !== 'RETAIL',
+      badge: undefined as number | undefined,
     },
     {
       id: 'STOCKTAKE_TRANSFER' as const,
       label: t('wms.tab.stocktake'),
       icon: ArrowLeftRight,
       visible: true,
+      badge: undefined as number | undefined,
     },
     {
       id: 'BARCODE_PRINT' as const,
       label: t('wms.tab.barcodes'),
       icon: Printer,
       visible: true,
+      badge: undefined as number | undefined,
     },
     {
       id: 'LEDGER' as const,
       label: t('wms.tab.ledger'),
       icon: FileSpreadsheet,
       visible: true,
+      badge: undefined as number | undefined,
     },
   ].filter((tab) => tab.visible);
 
@@ -1232,19 +1249,18 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         <div className="flex flex-wrap items-center gap-2.5">
           {subTab === 'LEDGER' ? (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
-                bootstrap.ledgerInvariant.valid
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${bootstrap.ledgerInvariant.valid
                   ? 'border-success/25 bg-success-soft text-success'
                   : 'border-danger/30 bg-danger-soft text-danger'
-              }`}
+                }`}
             >
               {bootstrap.ledgerInvariant.valid
                 ? pick('Ledger Conservation: 100% ตรงกัน', 'Ledger Conservation: 100% ຕົງກັນ', 'Ledger Conservation: 100% Exact')
                 : pick(
-                    `พบส่วนต่าง ${bootstrap.ledgerInvariant.mismatches.length} รายการ`,
-                    `ພົບສ່ວນຕ່າງ ${bootstrap.ledgerInvariant.mismatches.length} ລາຍການ`,
-                    `${bootstrap.ledgerInvariant.mismatches.length} ledger mismatch(es)`
-                  )}
+                  `พบส่วนต่าง ${bootstrap.ledgerInvariant.mismatches.length} รายการ`,
+                  `ພົບສ່ວນຕ່າງ ${bootstrap.ledgerInvariant.mismatches.length} ລາຍການ`,
+                  `${bootstrap.ledgerInvariant.mismatches.length} ledger mismatch(es)`
+                )}
             </span>
           ) : (
             <button
@@ -1287,6 +1303,11 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
               >
                 <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} aria-hidden="true" />
                 <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums-google">
+                    {tab.badge}
+                  </span>
+                )}
                 {active && (
                   <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
                 )}
@@ -1463,6 +1484,16 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
           currentUser={currentUser}
           queueEntries={barcodeQueue}
           setQueueEntries={setBarcodeQueue}
+          onRefreshState={onRefreshState}
+          onToast={onToast}
+        />
+      )}
+
+      {/* TAB: STAFF MOBILE BARCODE DRAFTS & QR PAIRING */}
+      {subTab === 'MOBILE_DRAFTS' && (
+        <WarehouseStaffDraftsTab
+          bootstrap={bootstrap}
+          currentUser={currentUser}
           onRefreshState={onRefreshState}
           onToast={onToast}
         />

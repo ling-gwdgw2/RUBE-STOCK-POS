@@ -11,6 +11,10 @@ import type {
   BarcodeLabelTargetMode,
   BomEdgeDto,
   BootstrapPayload,
+  StaffPairedDeviceDto,
+  StaffProductDraftDto,
+  StaffScannerConfigDto,
+  StaffScannerStatePayloadDto,
   BulkPriceUpdateInput,
   BulkPriceUpdateResultDto,
   BusinessProfile,
@@ -2299,6 +2303,129 @@ export const posTransport = {
       method: 'POST',
       ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
       body: JSON.stringify(bodyPayload),
+    });
+  },
+
+  // ----------------------------------------------------------------------
+  // Staff Mobile Barcode Scanner & Draft Product Intake Queue
+  // ----------------------------------------------------------------------
+  getStaffScannerState(): Promise<StaffScannerStatePayloadDto> {
+    return requestJson('/api/staff-scanner/state');
+  },
+
+  updateStaffScannerConfig(
+    patch: Partial<StaffScannerConfigDto>
+  ): Promise<{ ok: true } & StaffScannerStatePayloadDto> {
+    return requestJson('/api/staff-scanner/config', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  rotateStaffPairingCode(): Promise<{ ok: true } & StaffScannerStatePayloadDto> {
+    return requestJson('/api/staff-scanner/rotate-pairing', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  revokeStaffDevice(
+    deviceId: string
+  ): Promise<{ ok: true; device: StaffPairedDeviceDto } & StaffScannerStatePayloadDto> {
+    return requestJson('/api/staff-scanner/devices/revoke', {
+      method: 'POST',
+      body: JSON.stringify({ deviceId }),
+    });
+  },
+
+  importStaffMasterCatalogCsv(
+    csvText: string
+  ): Promise<
+    { ok: true; importedCount: number; totalCount: number } & StaffScannerStatePayloadDto
+  > {
+    return requestJson('/api/staff-scanner/master-catalog/import', {
+      method: 'POST',
+      body: JSON.stringify({ csvText }),
+    });
+  },
+
+  clearStaffMasterCatalog(): Promise<{ ok: true } & StaffScannerStatePayloadDto> {
+    return requestJson('/api/staff-scanner/master-catalog/clear', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  approveStaffDraft(input: {
+    draftId: string;
+    overrides?: {
+      itemName?: string;
+      sku?: string;
+      categoryId?: string | null;
+      categoryName?: string;
+      unitName?: string;
+      priceSatang?: number;
+      costMicroBaht?: number;
+      receiveQtyMilli?: number;
+      notes?: string;
+    };
+  }): Promise<
+    {
+      ok: true;
+      draft: StaffProductDraftDto;
+      variant: CatalogVariantDetailDto;
+      imageSaveWarning?: string;
+    } & StaffScannerStatePayloadDto
+  > {
+    return requestJson('/api/staff-scanner/drafts/approve', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  approveAllStaffDrafts(
+    overridesByDraftId?: Record<
+      string,
+      {
+        itemName?: string;
+        sku?: string;
+        categoryId?: string | null;
+        categoryName?: string;
+        unitName?: string;
+        priceSatang?: number;
+        costMicroBaht?: number;
+        receiveQtyMilli?: number;
+        notes?: string;
+      }
+    >
+  ): Promise<
+    {
+      ok: true;
+      approvedCount: number;
+      errors: Array<{ draftId: string; error: string }>;
+    } & StaffScannerStatePayloadDto
+  > {
+    return requestJson('/api/staff-scanner/drafts/approve-all', {
+      method: 'POST',
+      body: JSON.stringify(overridesByDraftId ? { overridesByDraftId } : {}),
+    });
+  },
+
+  rejectStaffDraft(input: {
+    draftId: string;
+    reason?: string;
+  }): Promise<{ ok: true; draft: StaffProductDraftDto } & StaffScannerStatePayloadDto> {
+    return requestJson('/api/staff-scanner/drafts/reject', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteStaffDraft(
+    draftId: string
+  ): Promise<{ ok: true; removed: boolean } & StaffScannerStatePayloadDto> {
+    return requestJson(`/api/staff-scanner/drafts/${encodeURIComponent(draftId)}`, {
+      method: 'DELETE',
     });
   },
 };

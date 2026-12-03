@@ -1175,6 +1175,10 @@ export const App: React.FC = () => {
     {
       id: 'WAREHOUSE',
       label: tNav('nav.warehouse'),
+      badge:
+        (bootstrap.staffPendingDraftsCount ?? 0) > 0
+          ? bootstrap.staffPendingDraftsCount
+          : undefined,
       hidden: !allowedTabs.includes('WAREHOUSE'),
     },
     {

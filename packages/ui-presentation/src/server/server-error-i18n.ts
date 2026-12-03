@@ -458,6 +458,81 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນໃນການຍົກເລີກໃບຫຼຸດໜີ້ (CN)',
     'HTTP 403 Forbidden: Only MANAGER or OWNER authorization may reverse a Credit Note (CN)',
   ],
+  [
+    'HTTP 429 Too Many Requests: กรุณารอสักครู่แล้วลองใหม่',
+    'HTTP 429 Too Many Requests: ກະລຸນາລໍຖ້າຈັກໜ່ອຍແລ້ວລອງໃໝ່',
+    'HTTP 429 Too Many Requests: Please wait a moment and try again',
+  ],
+  [
+    'HTTP 429 Too Many Requests: ส่งรายการถี่เกินไป กรุณารอสักครู่',
+    'HTTP 429 Too Many Requests: ສົ່ງລາຍການຖີ່ເກີນໄປ ກະລຸນາລໍຖ້າຈັກໜ່ອຍ',
+    'HTTP 429 Too Many Requests: Too many draft submissions. Please wait a moment',
+  ],
+  [
+    'HTTP 401 Unauthorized: อุปกรณ์ยังไม่ได้จับคู่หรือถูกยกเลิกสิทธิ์แล้ว',
+    'HTTP 401 Unauthorized: ອຸປະກອນຍັງບໍ່ໄດ້ຈັບຄູ່ ຫຼື ຖືກຍົກເລີກສິດແລ້ວ',
+    'HTTP 401 Unauthorized: Device is not paired or access has been revoked',
+  ],
+  [
+    'HTTP 401 Unauthorized: รหัสจับคู่มือถือไม่ถูกต้องหรือหมดอายุแล้ว กรุณาสแกน QR ใหม่จากหน้าจอ POS',
+    'HTTP 401 Unauthorized: ລະຫັດຈັບຄູ່ມືຖືບໍ່ຖືກຕ້ອງ ຫຼື ໝົດອາຍຸແລ້ວ ກະລຸນາສະແກນ QR ໃໝ່ຈາກໜ້າຈໍ POS',
+    'HTTP 401 Unauthorized: Pairing code is invalid or expired. Please scan a fresh QR from the POS screen',
+  ],
+  [
+    'HTTP 400 Bad Request: กรุณาสแกนหรือกรอกรหัสบาร์โค้ดสินค้า',
+    'HTTP 400 Bad Request: ກະລຸນາສະແກນ ຫຼື ປ້ອນລະຫັດບາໂຄດສິນຄ້າ',
+    'HTTP 400 Bad Request: Please scan or enter a product barcode',
+  ],
+  [
+    'HTTP 400 Bad Request: กรุณากรอกชื่อสินค้า',
+    'HTTP 400 Bad Request: ກະລຸນາປ້ອນຊື່ສິນຄ້າ',
+    'HTTP 400 Bad Request: Please enter a product name',
+  ],
+  [
+    'HTTP 400 Bad Request: กรุณาระบุหน่วยนับสินค้า',
+    'HTTP 400 Bad Request: ກະລຸນາລະບຸໜ່ວຍນັບສິນຄ້າ',
+    'HTTP 400 Bad Request: Please enter a product unit name',
+  ],
+  [
+    'HTTP 400 Bad Request: กรุณาเลือกหมวดหมู่สินค้า',
+    'HTTP 400 Bad Request: ກະລຸນາເລືອກໝວດໝູ່ສິນຄ້າ',
+    'HTTP 400 Bad Request: Please select a product category',
+  ],
+  [
+    'HTTP 413 Payload Too Large: รูปภาพสินค้ามีขนาดใหญ่เกินไป (สูงสุด 1.4 MB)',
+    'HTTP 413 Payload Too Large: ຮູບພາບສິນຄ້າມີຂະໜາດໃຫຍ່ເກີນໄປ (ສູງສຸດ 1.4 MB)',
+    'HTTP 413 Payload Too Large: Product photo exceeds the 1.4 MB maximum size',
+  ],
+  [
+    'HTTP 400 Bad Request: รูปภาพต้องเป็นไฟล์ JPEG, PNG หรือ WebP เท่านั้น',
+    'HTTP 400 Bad Request: ຮູບພາບຕ້ອງເປັນໄຟລ໌ JPEG, PNG ຫຼື WebP ເທົ່ານັ້ນ',
+    'HTTP 400 Bad Request: Product photo must be a JPEG, PNG, or WebP image',
+  ],
+  [
+    'HTTP 400 Bad Request: กรุณาถ่ายรูปหรือเลือกรูปสินค้าก่อนส่งรายการร่าง',
+    'HTTP 400 Bad Request: ກະລຸນາຖ່າຍຮູບ ຫຼື ເລືອກຮູບສິນຄ້າກ່ອນສົ່ງລາຍການຮ່າງ',
+    'HTTP 400 Bad Request: Please capture or choose a product photo before submitting a new draft',
+  ],
+  [
+    'HTTP 409 Conflict: รายการร่างนี้ถูกตรวจสอบไปแล้ว',
+    'HTTP 409 Conflict: ລາຍການຮ່າງນີ້ຖືກກວດສອບໄປແລ້ວ',
+    'HTTP 409 Conflict: This product draft has already been reviewed',
+  ],
+  [
+    'HTTP 409 Conflict: รายการร่างนี้กำลังถูกอนุมัติอยู่',
+    'HTTP 409 Conflict: ລາຍການຮ່າງນີ້ກຳລັງຖືກອະນຸມັດຢູ່',
+    'HTTP 409 Conflict: This product draft is currently being approved',
+  ],
+  [
+    'HTTP 400 Bad Request: กรุณาเลือกไฟล์ CSV ที่มีข้อมูลสินค้า',
+    'HTTP 400 Bad Request: ກະລຸນາເລືອກໄຟລ໌ CSV ທີ່ມີຂໍ້ມູນສິນຄ້າ',
+    'HTTP 400 Bad Request: Please select a non-empty CSV file',
+  ],
+  [
+    'HTTP 404 Not Found: ไม่พบรายการร่างที่ต้องการอนุมัติ',
+    'HTTP 404 Not Found: ບໍ່ພົບລາຍການຮ່າງທີ່ຕ້ອງການອະນຸມັດ',
+    'HTTP 404 Not Found: Product draft to approve was not found',
+  ],
 ];
 
 const EXACT_MAP = new Map<string, readonly [string, string]>(
@@ -812,6 +887,26 @@ const PATTERN_RULES: ReadonlyArray<PatternRule> = [
         loc,
         `HTTP 409 Conflict: ຈຳນວນທີ່ສົ່ງເກີນຍອດຄົງເຫຼືອຄ້າງສົ່ງ${m[1]}`,
         `HTTP 409 Conflict: Dispatched quantity exceeds remaining deliverable quantity${m[1]}`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 404 Not Found: ไม่พบอุปกรณ์ (.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 404 Not Found: ບໍ່ພົບອຸປະກອນ ${m[1]}`,
+        `HTTP 404 Not Found: Staff device ${m[1]} was not found`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 404 Not Found: ไม่พบรายการร่าง (.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 404 Not Found: ບໍ່ພົບລາຍການຮ່າງ ${m[1]}`,
+        `HTTP 404 Not Found: Product draft ${m[1]} was not found`,
         orig
       ),
   },

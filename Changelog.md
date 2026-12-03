@@ -651,6 +651,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Verification (`Phase 12` & Rust Unit Tests)**:
   - เพิ่มชุดเทสต์ `tests/e2e-integration/phase12-construction-materials.test.ts` (`C1–C10`) และ 5 Rust unit tests ใน `construction_math.rs` — ผ่านครบ **94/94 Node E2E tests** + **28/28 Rust tests** + **3/3 PR Gatekeeping**
 
+---
+
+## [3.3.0] - 2026-12-03
+
+### Staff Mobile Barcode Scanner, 3-Tier Auto-Fill & Draft Product Approval Queue (`Port 4175`, Local HTTPS)
+
+#### Added
+- **Zero-Trust Isolated Staff LAN Server (`Port 4175`) & Pure-Node Local HTTPS (`local-tls-cert.ts`)**:
+  - แยกเซิร์ฟเวอร์สำหรับมือถือพนักงานบนพอร์ต `4175` (ปิดเป็นค่าเริ่มต้น / Air-Gapped Safe) แยกขาดจาก POS Core (`127.0.0.1:4173`) และ Guest QR (`4174`) บล็อกทุกเส้นทาง `/api/*` (case-insensitive) ด้วย HTTP 403 พร้อม `X-Frame-Options: DENY` และ `Content-Security-Policy`
+  - สร้างใบรับรอง Local Self-Signed X.509 v3 (ECDSA P-256 + SAN LAN IPv4 + `customHostOverride` DNS SAN) ด้วย `node:crypto` ล้วนโดยไม่ต้องติดตั้ง OpenSSL เพื่อปลดล็อกกล้องสแกนบาร์โค้ดสดบน iOS Safari / Android Chrome ผ่าน Wi-Fi ร้าน
+- **3-Tier Barcode Auto-Fill & Sidecar Draft Store (`staff-scanner.ts`, `staff-scanner-store.ts`)**:
+  - **ชั้นที่ 1 (`LOCAL_STORE`)**: ค้นในคลังร้านก่อน — หากพบจะสลับเป็นโหมดอัปเดต/รับสต็อกเพิ่มทันที พร้อมตรวจจับความสอดคล้องของ barcode/SKU ฝั่งเซิร์ฟเวอร์ (Zero-Trust)
+  - **ชั้นที่ 2 (`OFFLINE_MASTER`)**: ฐานข้อมูลบาร์โค้ดออฟไลน์ รองรับการนำเข้า CSV หัวตารางไทย/ลาว/อังกฤษ และ UTF-8 BOM
+  - **ชั้นที่ 3 (`OPEN_FOOD_FACTS`)**: แบบ Opt-In (ปิดเป็นค่าเริ่มต้น) ดึงชื่อสินค้า ปริมาณ และหน่วยนับตามภาษา (`lo`/`th`/`en`) อัตโนมัติเมื่อร้านเปิดสวิตช์
+  - เก็บ device token เป็น SHA-256 hash ตรวจด้วย `timingSafeEqual`, เก็บสถานะแยกไฟล์ JSON โดยไม่แตะ SQLite Schema 34 ตาราง และล้าง base64 `imageDataUrl` อัตโนมัติหลังอนุมัติ/ปฏิเสธพร้อมลิงก์ `approvedImageUrl` ลดขนาดไฟล์และทราฟฟิกโพล
+- **100% Offline Mobile Web App (3 Languages `lo`/`th`/`en`)**:
+  - สร้าง `staff-app-main.ts`, `staff-scanner-html.ts`, `tsconfig.staff.json` และตัวคอมไพล์ `scripts/build-staff-scanner-bundle.mjs` (รวม `@zxing/library` ครบในเครื่อง)
+  - รองรับจับคู่ผ่าน QR ครั้งเดียว, สแกนกล้องสด + ปุ่มถ่ายรูปสแกน 1 แชะ + พิมพ์เลขเอง, ย่อขนาด/บีบอัดรูป JPEG บนมือถือ, ใช้คณิตศาสตร์ fixed-point ล้วน (ไม่มี `parseFloat`), reuse `AudioContext` และคงค่าฟอร์มระหว่างสลับภาษา/แท็บพร้อมล้างค่าเก่าเมื่อสแกนชิ้นถัดไป
+- **Desktop POS Draft Approval Queue & QR Pairing Controls (`WarehouseStaffDraftsTab.tsx`, `staff-scanner-routes.ts`)**:
+  - แสดง Badge จำนวนรายการรออนุมัติบนเมนูคลังสินค้า & แท็บ "รายการร่างจากมือถือ", จัดการเปิด/ปิดพอร์ต `4175`, Local HTTPS, Opt-In ออนไลน์, นำเข้า CSV, QR จับคู่ + ปุ่มหมุนรหัส QR + ยกเลิกสิทธิ์มือถือ
+  - แก้ไขชื่อ/หมวด/ราคา/ต้นทุน/จำนวนก่อนกด "อนุมัติเข้าคลัง" หรือ "อนุมัติทั้งหมด" (รองรับ `overridesByDraftId`), มี `approvalsInFlight` lock กันอนุมัติซ้ำ และห่อการบันทึกรูปแบบ non-fatal หลังบันทึกสต็อกป้องกันสต็อกเบิ้ล
+- **Security Hardening, Server i18n & Regression Tests (`11A–11F`)**:
+  - คัดกรอง `pairingCode` / `pairingQrUrl` ออกจาก `/api/bootstrap` สำหรับสิทธิ์ `CASHIER` และ `KITCHEN`, ป้องกัน malformed `Host` header DoS, แปลข้อความ error ฝั่ง Staff Scanner ครบทั้งลาว/อังกฤษใน `server-error-i18n.ts` และเพิ่มชุดทดสอบ `tests/e2e-integration/phase11-staff-mobile-scanner.test.ts` (`11A–11F`) — ผ่านครบ **100/100 Node E2E tests** + **28/28 Rust tests** + **3/3 PR Gatekeeping**
+
+
 
 
 

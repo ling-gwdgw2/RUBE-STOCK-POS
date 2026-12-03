@@ -16,6 +16,7 @@ export const MENU_BADGE_LABELS: Record<GuestMenuBadgeId, { th: string; lo: strin
 
 export type WmsSubTab =
   | 'CATALOG'
+  | 'MOBILE_DRAFTS'
   | 'CATEGORIES'
   | 'MODIFIERS'
   | 'PO_LANDED'

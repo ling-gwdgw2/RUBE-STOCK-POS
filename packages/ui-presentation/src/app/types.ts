@@ -11,6 +11,13 @@ import type {
 } from '@rube-pos/shared-contracts';
 import type { TaxMode } from '../../../shared-contracts/src/fixed-point.ts';
 import type {
+  StaffPairedDeviceDto,
+  StaffProductDraftDto,
+  StaffScannerConfigDto,
+  StaffScannerRuntimeStatusDto,
+  StaffScannerStatePayloadDto,
+} from '../../../shared-contracts/src/staff-scanner.ts';
+import type {
   HeldBillCartLineDto,
   HeldBillRecordDto,
 } from '../../../shared-contracts/src/ipc-commands.ts';
@@ -341,6 +348,8 @@ export interface BootstrapPayload {
   qrGuestOrders?: GuestOrderRecordDto[] | undefined;
   qrTableSessions?: TableQrSessionDto[] | undefined;
   qrServiceCalls?: GuestServiceCallDto[] | undefined;
+  staffPendingDraftsCount?: number | undefined;
+  staffScannerStatus?: StaffScannerRuntimeStatusDto | undefined;
   usbBackupConfig?: UsbBackupConfigStatusDto | undefined;
   usbBackups: UsbBackupFileDto[];
   cloudCompanionStatus?: CloudCompanionStatusDto | undefined;
@@ -369,6 +378,14 @@ export interface BootstrapPayload {
     };
   };
 }
+
+export type {
+  StaffPairedDeviceDto,
+  StaffProductDraftDto,
+  StaffScannerConfigDto,
+  StaffScannerRuntimeStatusDto,
+  StaffScannerStatePayloadDto,
+};
 
 export interface ActiveHeldBillMeta {
   id: string;
