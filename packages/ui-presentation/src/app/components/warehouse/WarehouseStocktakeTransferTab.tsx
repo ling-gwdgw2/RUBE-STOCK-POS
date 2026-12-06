@@ -7,6 +7,7 @@ import { ClipboardCheck, ArrowLeftRight, CheckCircle2 } from 'lucide-react';
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src/fixed-point.ts';
 import { type BootstrapPayload, type CatalogVariantDetailDto } from '../../types.ts';
+import { getWarehouseProfileCopy } from '../../utils/profile-domain.ts';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
 
@@ -63,7 +64,8 @@ export const WarehouseStocktakeTransferTab: React.FC<WarehouseStocktakeTransferT
   trVariantId,
   uid,
 }) => {
-  const { pick } = useI18n();
+  const { locale, pick } = useI18n();
+  const profileCopy = getWarehouseProfileCopy(bootstrap.profile, locale);
   return (
 <>
       {subTab === 'STOCKTAKE_TRANSFER' && (
@@ -113,11 +115,7 @@ export const WarehouseStocktakeTransferTab: React.FC<WarehouseStocktakeTransferT
                   {purchasableVariants.length === 0 ? (
                     <tr>
                       <td colSpan={3} className="py-10 text-center text-ink-muted">
-                        {pick(
-                          'ยังไม่มีรายการสินค้าหรือวัตถุดิบสำหรับตรวจนับสต็อก',
-                          'ຍັງບໍ່ມີລາຍການສິນຄ້າ ຫຼື ວັດຖຸດິບສຳລັບກວດນັບສະຕັອກ',
-                          'No inventory items available to count'
-                        )}
+                        {profileCopy.stocktakeEmptyHint}
                       </td>
                     </tr>
                   ) : (
@@ -222,13 +220,11 @@ export const WarehouseStocktakeTransferTab: React.FC<WarehouseStocktakeTransferT
                   onChange={(e) => setTrVariantId(e.target.value)}
                   className={`sm:col-span-2 h-11 rounded-[4px] border border-hairline bg-canvas px-3 text-ink ${UI_INTERACTION.focusSelect}`}
                 >
-                  {bootstrap.catalogDetailed
-                    .filter((v) => !v.isComposite || v.useProduction)
-                    .map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.itemName}
-                      </option>
-                    ))}
+                  {purchasableVariants.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.itemName}
+                    </option>
+                  ))}
                 </select>
                 <input
                   type="text"

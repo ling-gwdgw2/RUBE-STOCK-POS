@@ -39,6 +39,7 @@ import {
   type StaffProductDraftDto,
   type StaffScannerConfigDto,
 } from '../../../shared-contracts/src/staff-scanner.ts';
+import { isServerVariantInProfile } from './server-profile-guard.ts';
 
 interface PersistedStaffDeviceRecord extends StaffPairedDeviceDto {
   tokenHashHex: string;
@@ -680,8 +681,11 @@ export class StaffScannerStore {
     }
     const cleanKey = cleanBarcode.toUpperCase();
 
-    // Tier 1a: Local Store Catalog (SQLite direct variant barcode or SKU, case-insensitive)
-    const variants = params.ipc.listCatalogVariantsDetailed(params.outletId);
+    // Tier 1a: Local Store Catalog (SQLite direct variant barcode or SKU, case-insensitive, profile-scoped)
+    const activeProfile = params.ipc.getVerifiedBusinessProfileMode();
+    const variants = params.ipc
+      .listCatalogVariantsDetailed(params.outletId)
+      .filter((v) => isServerVariantInProfile(v, activeProfile, 'WAREHOUSE'));
     const categories = params.ipc.listCategories();
     const catNameById = new Map(categories.map((c) => [c.id, c.name]));
     const imagesMap = params.getProductImagesMap();
@@ -713,8 +717,9 @@ export class StaffScannerStore {
       };
     }
 
-    // Tier 1b: Cross-Mode Construction UOM Pack Barcode (`variant_uom_packs.barcode`)
-    const uomPack = params.ipc.findUomPackByBarcode(cleanBarcode);
+    // Tier 1b: Construction UOM Pack Barcode (`variant_uom_packs.barcode`) — strictly gated to CONSTRUCTION profile
+    const uomPack =
+      activeProfile === 'CONSTRUCTION' ? params.ipc.findUomPackByBarcode(cleanBarcode) : null;
     if (uomPack) {
       const parentVariant = variants.find((v) => v.id === uomPack.variantId);
       if (parentVariant) {
@@ -849,7 +854,7 @@ export class StaffScannerStore {
         method: 'GET',
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'RUBE-STOCK-POS/3.3.0 (Offline-First Store Scanner)',
+          'User-Agent': 'RUBE-STOCK-POS/3.3.1 (Offline-First Store Scanner)',
         },
         signal: AbortSignal.timeout(4500),
       });

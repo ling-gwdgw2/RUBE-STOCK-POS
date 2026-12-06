@@ -309,9 +309,9 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                 <figcaption className="px-2 pt-3 pb-1 text-xs text-white/70 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     {pick(
-                      'ໜ້າຈໍຂາຍຈິງຂອງ RUBE POS v3.3.0 · Windows',
-                      'หน้าจอขายจริงของ RUBE POS v3.3.0 · Windows',
-                      'Actual RUBE POS v3.3.0 screen · Windows Desktop'
+                      'ໜ້າຈໍຂາຍຈິງຂອງ RUBE POS v3.3.1 · Windows',
+                      'หน้าจอขายจริงของ RUBE POS v3.3.1 · Windows',
+                      'Actual RUBE POS v3.3.1 screen · Windows Desktop'
                     )}
                   </span>
                   <span className="tabular-nums-google text-white/85">ລາວ · ไทย · EN</span>
@@ -444,7 +444,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                     {pick('ສະຖານະການໜ້າຮ້ານ', 'สถานการณ์หน้าร้าน', 'Store Scenario')}
                   </th>
                   <th scope="col" className="w-[42%] bg-primary-soft/60 px-6 py-4 text-primary-dark">
-                    RUBE POS v3.3.0
+                    RUBE POS v3.3.1
                   </th>
                   <th scope="col" className="w-[34%] bg-surface-1 px-6 py-4 text-ink-muted">
                     {pick('Cloud POS ທົ່ວໄປ', 'Cloud POS ทั่วไป', 'Typical Cloud-Only POS')}

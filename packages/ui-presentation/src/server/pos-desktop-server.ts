@@ -62,6 +62,7 @@ import { AutoUpdateService } from './auto-update-service.ts';
 import { CloudEventHookPublisher } from './cloud-event-hooks.ts';
 import { CloudSyncWorker } from './cloud-sync-worker.ts';
 import { PosTerminalViewController } from '../views/pos-terminal/PosTerminalView.ts';
+import { resolveProfileFeatureFlags } from '../profiles/profile-config.ts';
 import { FinancialAndBackupReportViewController } from '../views/reports/FinancialAndBackupReportView.ts';
 import { SystemSecurityAndProfileViewController } from '../views/settings/SystemSecurityAndProfileView.ts';
 import {
@@ -1104,17 +1105,20 @@ export class RubePosInteractiveAppServer {
     assertNonNegativeSafeInt(discountSatang, 'discountSatang');
     const outletId = options?.outletId ?? 'OUTLET-HQ';
     const fiscal = this.ipc.getFiscalConfig();
+    const activeProfile = this.ipc.getVerifiedBusinessProfileMode();
+    const isConstructionProfile = activeProfile === 'CONSTRUCTION';
     const modifiersMap = new Map(this.ipc.listModifiers().map((m) => [m.id, m]));
-    const cMeta = options?.constructionMeta;
+    const cMeta = isConstructionProfile ? options?.constructionMeta : undefined;
     const hasConstruction =
-      cMeta !== undefined ||
-      lines.some(
-        (l) =>
-          Boolean(l.uomPackId) ||
-          l.soldQtyMilli !== undefined ||
-          l.soldUnitPriceSatang !== undefined ||
-          (l.cuttingFeeSatang ?? 0) > 0
-      );
+      isConstructionProfile &&
+      (cMeta !== undefined ||
+        lines.some(
+          (l) =>
+            Boolean(l.uomPackId) ||
+            l.soldQtyMilli !== undefined ||
+            l.soldUnitPriceSatang !== undefined ||
+            (l.cuttingFeeSatang ?? 0) > 0
+        ));
     const catalogById =
       options?.enforceCatalogPricing || hasConstruction
         ? new Map(this.ipc.getInventoryCatalog(outletId).map((v) => [v.id, v]))
@@ -1694,7 +1698,8 @@ export class RubePosInteractiveAppServer {
       await this.ensureSessionHmacSecretPersisted();
       await this.ensureActiveShiftOpen();
       const qrCfg = this.ipc.getQrOrderingConfig();
-      if (qrCfg.enabled) {
+      const bootProfile = this.ipc.getVerifiedBusinessProfileMode();
+      if (qrCfg.enabled && resolveProfileFeatureFlags(bootProfile).enableGuestQrOrdering) {
         await this.guestQrServer.syncWithConfig(qrCfg);
       }
       const staffScanCfg = this.staffScannerStore.getConfig();

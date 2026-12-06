@@ -9,6 +9,7 @@ import { ShieldCheck } from 'lucide-react';
 import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src/fixed-point.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import type { BootstrapPayload } from '../../types.ts';
+import { getWarehouseProfileCopy, isVariantInProfileDomain } from '../../utils/profile-domain.ts';
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import type { WmsSubTab } from './warehouse-types.ts';
 
@@ -75,7 +76,19 @@ export const WarehouseLedgerTab: React.FC<WarehouseLedgerTabProps> = ({
   subTab,
   unitCost,
 }) => {
-  const { dateTime, pick } = useI18n();
+  const { dateTime, locale, pick } = useI18n();
+  const profileCopy = getWarehouseProfileCopy(bootstrap.profile, locale);
+  const scopedLedgerVariants = bootstrap.catalogDetailed.filter(
+    (v) =>
+      isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE') || v.id === ledgerVariantFilter
+  );
+  const allowedVariantIds = new Set(scopedLedgerVariants.map((v) => v.id));
+  const catalogVariantIdSet = new Set(bootstrap.catalogDetailed.map((v) => v.id));
+  const visibleLedgerRows = ledgerVariantFilter
+    ? ledgerRows
+    : ledgerRows.filter(
+        (row) => allowedVariantIds.has(row.variantId) || !catalogVariantIdSet.has(row.variantId)
+      );
   return (
     <>
       {subTab === 'LEDGER' && (
@@ -107,19 +120,15 @@ export const WarehouseLedgerTab: React.FC<WarehouseLedgerTabProps> = ({
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
               <select
-                aria-label={pick(
-                  'กรองสมุดบัญชีตามสินค้าหรือวัตถุดิบ',
-                  'ກັ່ນຕອງປຶ້ມບັນຊີຕາມສິນຄ້າ',
-                  'Filter ledger by item'
-                )}
+                aria-label={profileCopy.ledgerFilterAria}
                 value={ledgerVariantFilter}
                 onChange={(e) => setLedgerVariantFilter(e.target.value)}
                 className={`h-9 max-w-full rounded-lg border border-hairline bg-canvas px-3 text-xs font-medium text-ink ${UI_INTERACTION.focusSelect}`}
               >
                 <option value="">
-                  {pick('-- แสดงทุกรายการสินค้า --', '-- ສະແດງທຸກລາຍການ --', '-- All Inventory Items --')}
+                  {pick('-- แสดงทุกรายการ --', '-- ສະແດງທຸກລາຍການ --', '-- All Inventory Items --')}
                 </option>
-                {bootstrap.catalogDetailed.map((v) => (
+                {scopedLedgerVariants.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.sku} — {v.itemName}
                   </option>
@@ -146,7 +155,7 @@ export const WarehouseLedgerTab: React.FC<WarehouseLedgerTabProps> = ({
                     {pick('ประเภทธุรกรรม', 'ປະເພດທຸລະກຳ', 'Transaction Type')}
                   </th>
                   <th scope="col" className="py-2.5 px-4 whitespace-nowrap">
-                    {pick('สินค้า / วัตถุดิบ', 'ສິນຄ້າ / ວັດຖຸດິບ', 'Product / Material')}
+                    {profileCopy.ledgerItemColumn}
                   </th>
                   <th scope="col" className="py-2.5 px-4 text-right whitespace-nowrap">
                     {pick('เปลี่ยนแปลง', 'ປ່ຽນແປງ', 'Delta')}
@@ -160,7 +169,7 @@ export const WarehouseLedgerTab: React.FC<WarehouseLedgerTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline/65 bg-canvas">
-                {ledgerRows.length === 0 ? (
+                {visibleLedgerRows.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-ink-muted">
                       {pick(
@@ -171,7 +180,7 @@ export const WarehouseLedgerTab: React.FC<WarehouseLedgerTabProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  ledgerRows.map((row, idx) => (
+                  visibleLedgerRows.map((row, idx) => (
                     <tr
                       key={row.id}
                       className={`hover:bg-surface-1/80 transition-colors duration-150 ${

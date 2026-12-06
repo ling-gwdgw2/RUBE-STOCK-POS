@@ -41,6 +41,7 @@ import {
   getAllowedOrderTypesForProfile,
   getCategoriesForProfile,
   getOrderReferenceFieldMeta,
+  getReceiptReferenceLabel,
   isVariantInProfileDomain,
 } from '../utils/profile-domain.ts';
 import { renderThaiReceiptTo203DpiCanvasRaster } from '../utils/thai-canvas-rasterizer.ts';
@@ -369,18 +370,18 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   );
 
   useEffect(() => {
-    if (posSubView === 'QR_ORDERS') {
+    if (posSubView === 'QR_ORDERS' && bootstrap.featureFlags.enableGuestQrOrdering) {
       void refreshQrGuestOrders(false);
     }
-  }, [posSubView, refreshQrGuestOrders]);
+  }, [bootstrap.featureFlags.enableGuestQrOrdering, posSubView, refreshQrGuestOrders]);
 
   useEffect(() => {
-    if (!bootstrap.qrOrderingConfig?.enabled) return;
+    if (!bootstrap.featureFlags.enableGuestQrOrdering || !bootstrap.qrOrderingConfig?.enabled) return;
     const timer = window.setInterval(() => {
       void refreshQrGuestOrders(true);
     }, 5_000);
     return () => window.clearInterval(timer);
-  }, [bootstrap.qrOrderingConfig?.enabled, refreshQrGuestOrders]);
+  }, [bootstrap.featureFlags.enableGuestQrOrdering, bootstrap.qrOrderingConfig?.enabled, refreshQrGuestOrders]);
 
   const pendingQrOrdersCount = useMemo(
     () => qrGuestOrders.filter((o) => o.status === 'PENDING_CONFIRM').length,
@@ -991,7 +992,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       for (const line of held.cart) {
         const isLockedLine = Boolean(line.heldLineLocked ?? true);
         const variant = bootstrap.catalogDetailed.find((v) => v.id === line.variantId);
-        const isVariantUnavailable = !variant || !variant.active;
+        const isVariantUnavailable =
+          !variant ||
+          !variant.active ||
+          !isVariantInProfileDomain(variant, bootstrap.profile, 'POS');
         if (isVariantUnavailable && !isLockedLine) {
           droppedNames.push(line.itemName);
           continue;
@@ -1375,6 +1379,24 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
   const handleOpenVoidHeldBillModal = useCallback(
     (held: HeldBillRecordDto) => {
+      const voidHeldSuffix =
+        bootstrap.profile === 'RETAIL'
+          ? pick(
+              'ยกเลิกบิลพักทั้งหมดในคิว',
+              'ຍົກເລີກບິນພັກທັງໝົດໃນຄິວ',
+              'Void full held bill'
+            )
+          : bootstrap.profile === 'CONSTRUCTION'
+            ? pick(
+                'ยกเลิกบิลพักและใบจัดวัสดุลานที่เชื่อมอยู่',
+                'ຍົກເລີກບິນພັກ ແລະ ໃບຈັດວັດສະດຸລານທີ່ເຊື່ອມຢູ່',
+                'Void held bill & cancel linked yard picking tickets'
+              )
+            : pick(
+                'ยกเลิกบิลพักทั้งหมดและตั๋วครัวที่เชื่อมอยู่',
+                'ຍົກເລີກບິນພັກທັງໝົດ ແລະ ປີ້ຄົວທີ່ເຊື່ອມຢູ່',
+                'Void full held bill & cancel linked kitchen tickets'
+              );
       setVoidAuthContext({
         summary: {
           mode: 'HELD_BILL_VOID',
@@ -1382,11 +1404,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           receiptNumber: held.referenceLabel,
           abbTaxInvoiceNo: null,
           totalSatang: held.totalSatang,
-          subtitle: `${held.cart.length} ${t('pos.itemsUnit')} (${money(held.totalSatang)}) · ${pick(
-            'ยกเลิกบิลพักทั้งหมดและตั๋วครัวที่เชื่อมอยู่',
-            'ຍົກເລີກບິນພັກທັງໝົດ ແລະ ປີ້ຄົວທີ່ເຊື່ອມຢູ່',
-            'Void full held bill & cancel linked kitchen tickets'
-          )}`,
+          subtitle: `${held.cart.length} ${t('pos.itemsUnit')} (${money(held.totalSatang)}) · ${voidHeldSuffix}`,
         },
         onConfirmVoid: async (params) => {
           const res = await posTransport.voidHeldBill({
@@ -1405,25 +1423,32 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             setDiscountInput('0');
           }
           await onRefreshState();
+          const cancelledTicketsSuffix =
+            res.cancelledKdsOrderIds.length > 0
+              ? bootstrap.profile === 'CONSTRUCTION'
+                ? pick(
+                    ` (ยกเลิกใบจัดลานวัสดุ ${res.cancelledKdsOrderIds.length} ใบ)`,
+                    ` (ຍົກເລີກໃບຈັດລານວັດສະດຸ ${res.cancelledKdsOrderIds.length} ໃບ)`,
+                    ` (${res.cancelledKdsOrderIds.length} yard ticket(s) cancelled)`
+                  )
+                : pick(
+                    ` (ยกเลิกตั๋วครัว ${res.cancelledKdsOrderIds.length} ใบ)`,
+                    ` (ຍົກເລີກປີ້ຄົວ ${res.cancelledKdsOrderIds.length} ໃບ)`,
+                    ` (${res.cancelledKdsOrderIds.length} KDS ticket(s) cancelled)`
+                  )
+              : '';
           onToast(
             `${pick(
               `ยกเลิกบิลพัก "${held.referenceLabel}" และบันทึก Audit Log เรียบร้อย`,
               `ຍົກເລີກບິນພັກ "${held.referenceLabel}" ແລະ ບັນທຶກ Audit Log ແລ້ວ`,
               `Voided held bill "${held.referenceLabel}" and recorded to Audit Log`
-            )}${res.cancelledKdsOrderIds.length > 0
-              ? pick(
-                ` (ยกเลิกตั๋วครัว ${res.cancelledKdsOrderIds.length} ใบ)`,
-                ` (ຍົກເລີກປີ້ຄົວ ${res.cancelledKdsOrderIds.length} ໃບ)`,
-                ` (${res.cancelledKdsOrderIds.length} KDS ticket(s) cancelled)`
-              )
-              : ''
-            }`,
+            )}${cancelledTicketsSuffix}`,
             'warn'
           );
         },
       });
     },
-    [activeHeldBillMeta?.id, money, onRefreshState, onToast, outletId, pick, setActiveHeldBillMeta, setCart, setDiscountInput, setQueueOrTableLabel, t]
+    [activeHeldBillMeta?.id, bootstrap.profile, money, onRefreshState, onToast, outletId, pick, setActiveHeldBillMeta, setCart, setDiscountInput, setQueueOrTableLabel, t]
   );
 
   const handleRequestReduceOrRemoveCartLine = useCallback(
@@ -1464,10 +1489,13 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           receiptNumber: activeHeldBillMeta?.referenceLabel || queueOrTableLabel.trim() || line.itemName,
           abbTaxInvoiceNo: null,
           totalSatang: cartSummary.totalSatang,
-          subtitle: `${line.itemName}: ${curQtyLabel} -> ${nextQtyLabel}${line.kdsDispatched
-            ? pick(' (ส่งเข้าครัว KDS แล้ว)', ' (ສົ່ງເຂົ້າຄົວ KDS ແລ້ວ)', ' (Dispatched to KDS)')
-            : pick(' (รายการบิลพัก)', ' (ລາຍການບິນພັກ)', ' (Held bill item)')
-            }`,
+          subtitle: `${line.itemName}: ${curQtyLabel} -> ${nextQtyLabel}${
+            line.kdsDispatched && bootstrap.featureFlags.enableKitchenDisplaySystem
+              ? bootstrap.profile === 'CONSTRUCTION'
+                ? pick(' (ส่งลานจัดวัสดุแล้ว)', ' (ສົ່ງລານຈັດວັດສະດຸແລ້ວ)', ' (Dispatched to Yard)')
+                : pick(' (ส่งเข้าครัว KDS แล้ว)', ' (ສົ່ງເຂົ້າຄົວ KDS ແລ້ວ)', ' (Dispatched to KDS)')
+              : pick(' (รายการบิลพัก)', ' (ລາຍການບິນພັກ)', ' (Held bill item)')
+          }`,
         },
         onConfirmVoid: async (params) => {
           if (activeHeldBillMeta) {
@@ -1711,12 +1739,19 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         claimToken,
       });
       setCart(reconciledCart);
-      setOrderType(targetHeld.orderType);
+      const safeOrderType = allowedOrderTypes.some((o) => o.value === targetHeld.orderType)
+        ? targetHeld.orderType
+        : (allowedOrderTypes[0]?.value ?? 'RETAIL');
+      setOrderType(safeOrderType);
       setTaxMode(targetHeld.taxMode);
       if (targetHeld.discountMode) setDiscountMode(targetHeld.discountMode);
       setDiscountInput(targetHeld.discountInput ?? '0');
       setQueueOrTableLabel(targetHeld.referenceLabel);
-      setPosSubView(bootstrap.profile === 'RETAIL' ? 'SCAN_LEDGER' : 'STUDIO_CARDS');
+      setPosSubView(
+        bootstrap.profile === 'RETAIL' || bootstrap.profile === 'CONSTRUCTION'
+          ? 'SCAN_LEDGER'
+          : 'STUDIO_CARDS'
+      );
       void onRefreshState();
       if (warnings.length > 0) {
         onToast(
@@ -1811,11 +1846,23 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     if (cart.length > 0) {
       if (hasLockedHeldLines) {
         onToast(
-          pick(
-            'มีรายการที่ส่งครัว/ล็อกอยู่ในตะกร้า กรุณาพักบิลหรือขอ PIN ก่อนสลับบิล',
-            'ມີລາຍການທີ່ສົ່ງຄົວ/ລັອກຢູ່ໃນກະຕ່າ ກະລຸນາພັກບິນ ຫຼື ຂໍ PIN ກ່ອນປ່ຽນບິນ',
-            'Cart contains locked/kitchen-dispatched items — hold or authorize with PIN before switching'
-          ),
+          bootstrap.profile === 'RETAIL'
+            ? pick(
+                'มีรายการบิลพักที่ล็อกอยู่ในตะกร้า กรุณาพักบิลหรือขอ PIN ก่อนสลับบิล',
+                'ມີລາຍການບິນພັກທີ່ລັອກຢູ່ໃນກະຕ່າ ກະລຸນາພັກບິນ ຫຼື ຂໍ PIN ກ່ອນປ່ຽນບິນ',
+                'Cart contains locked held-bill items — hold or authorize with PIN before switching'
+              )
+            : bootstrap.profile === 'CONSTRUCTION'
+              ? pick(
+                  'มีรายการที่ส่งลานจัดวัสดุ/ล็อกอยู่ในตะกร้า กรุณาพักบิลหรือขอ PIN ก่อนสลับบิล',
+                  'ມີລາຍການທີ່ສົ່ງລານຈັດວັດສະດຸ/ລັອກຢູ່ໃນກະຕ່າ ກະລຸນາພັກບິນ ຫຼື ຂໍ PIN ກ່ອນປ່ຽນບິນ',
+                  'Cart contains locked/yard-dispatched items — hold or authorize with PIN before switching'
+                )
+              : pick(
+                  'มีรายการที่ส่งครัว/ล็อกอยู่ในตะกร้า กรุณาพักบิลหรือขอ PIN ก่อนสลับบิล',
+                  'ມີລາຍການທີ່ສົ່ງຄົວ/ລັອກຢູ່ໃນກະຕ່າ ກະລຸນາພັກບິນ ຫຼື ຂໍ PIN ກ່ອນປ່ຽນບິນ',
+                  'Cart contains locked/kitchen-dispatched items — hold or authorize with PIN before switching'
+                ),
           'warn'
         );
         return;
@@ -2079,12 +2126,19 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   const getUnavailableCartWarning = useCallback((): string | null => {
     const unavailableItem = cart.find((l) => Boolean(l.unavailableReason));
     if (!unavailableItem) return null;
+    if (!bootstrap.featureFlags.enableRoleBasedModifiers) {
+      return pick(
+        `รายการ "${unavailableItem.itemName}" ถูกพักขายหรือถูกลบแล้ว กรุณากดปุ่มแม่กุญแจรายบรรทัดเพื่อขอ PIN ผู้จัดการยกเลิกก่อนชำระเงิน`,
+        `ລາຍການ "${unavailableItem.itemName}" ຖືກພັກຂາຍ ຫຼື ຖືກລຶບແລ້ວ ກະລຸນາກົດປຸ່ມກະແຈແຕ່ລະແຖວເພື່ອຂໍ PIN ຜູ້ຈັດການຍົກເລີກກ່ອນຊຳລະ`,
+        `Item "${unavailableItem.itemName}" is paused or deleted — please void it with Manager PIN before checkout`
+      );
+    }
     return pick(
       `รายการ "${unavailableItem.itemName}" ถูกพักขายหรือลบตัวเลือกเสริมแล้ว กรุณากดปุ่มแม่กุญแจรายบรรทัดเพื่อขอ PIN ผู้จัดการยกเลิกก่อนชำระเงิน`,
       `ລາຍການ "${unavailableItem.itemName}" ຖືກພັກຂາຍ ຫຼື ລຶບຕົວເລືອກເສີມແລ້ວ ກະລຸນາກົດປຸ່ມກະແຈແຕ່ລະແຖວເພື່ອຂໍ PIN ຜູ້ຈັດການຍົກເລີກກ່ອນຊຳລະ`,
       `Item "${unavailableItem.itemName}" is paused or has a deleted modifier — please void it with Manager PIN before checkout`
     );
-  }, [cart, pick]);
+  }, [bootstrap.featureFlags.enableRoleBasedModifiers, cart, pick]);
 
   const openCheckoutModal = useCallback(
     async (initialTab: 'CASH' | 'PROMPTPAY_QR' | 'CARD' | 'SPLIT') => {
@@ -2687,7 +2741,9 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           }`
       );
       if (snapshotQueueOrTable) {
-        paymentSummaryLines.unshift(`${pick('ป้ายคิว/โต๊ะ', 'ເລກຄິວ/ໂຕະ', 'Queue/Table')}: ${snapshotQueueOrTable}`);
+        paymentSummaryLines.unshift(
+          `${getReceiptReferenceLabel(bootstrap.profile, receiptLocale)}: ${snapshotQueueOrTable}`
+        );
       }
       if (res.order.fxTender) {
         paymentSummaryLines.push(formatFxTenderReceiptLine(res.order.fxTender, receiptLocale));
@@ -3408,6 +3464,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           handleProductSelect={handleProductSelect}
           inCartQtyByVariant={inCartQtyByVariant}
           posSubView={posSubView}
+          profile={bootstrap.profile}
           searchQuery={searchQuery}
           selectedCategoryId={selectedCategoryId}
           sellableCatalog={sellableCatalog}
@@ -3442,6 +3499,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           heldBills={heldBills}
           outletId={outletId}
           posSubView={posSubView}
+          profile={bootstrap.profile}
           refreshServerHeldBills={refreshServerHeldBills}
           syncingHeldBills={syncingHeldBills}
         />
@@ -3643,6 +3701,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         open={Boolean(voidAuthContext)}
         order={voidAuthContext?.summary ?? null}
         currentUser={currentUser}
+        profile={bootstrap.profile}
         onClose={() => setVoidAuthContext(null)}
         onVoidAuthorized={async (params) => {
           if (!voidAuthContext) return;

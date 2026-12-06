@@ -10,6 +10,7 @@ import type { PrinterHardwareConfig } from '../../../../hal-drivers/src/printer/
 import { CURRENT_RUBE_POS_VERSION } from '../../../../shared-contracts/src/cloud-companion.ts';
 import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { resolveProfileFeatureFlags } from '../../profiles/profile-config.ts';
+import { isServerKdsTicketInProfile } from '../server-profile-guard.ts';
 import {
   sanitizeCatalogForRole,
   sanitizeDrawerMovementsForRole,
@@ -255,7 +256,9 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
     const bomEdges = ctx.ipc.listBomEdges();
     const modifiers = ctx.ipc.listModifiers();
     const modifierGroups = ctx.ipc.listModifierGroupsWithModifiers();
-    const kdsTickets = ctx.ipc.listKitchenOrdersAllStations(outletId, false);
+    const kdsTickets = ctx.ipc
+      .listKitchenOrdersAllStations(outletId, false)
+      .filter((t) => isServerKdsTicketInProfile(t, profile));
     const recentOrders = sanitizeRecentOrdersForRole(
       ctx.ipc.listRecentSalesOrders(outletId, 100),
       sessionUser
@@ -274,10 +277,18 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
     const staffUsers = ctx.ipc.listStaffUsers();
     const storeSettings = ctx.ipc.getStoreIdentitySettings(outletId);
     const fiscalConfig = ctx.ipc.getFiscalConfig();
-    const qrOrderingConfig = ctx.ipc.getQrOrderingConfig();
-    const qrOrderingStatus = ctx.guestQrServer.getRuntimeStatus(qrOrderingConfig);
-    const qrGuestOrders = ctx.ipc.listGuestOrders(outletId);
-    const qrTableSessions = ctx.ipc.listTableQrSessions(outletId, qrOrderingStatus.baseUrl);
+    const qrOrderingConfig = featureFlags.enableGuestQrOrdering
+      ? ctx.ipc.getQrOrderingConfig()
+      : { ...ctx.ipc.getQrOrderingConfig(), enabled: false };
+    const qrOrderingStatus = featureFlags.enableGuestQrOrdering
+      ? ctx.guestQrServer.getRuntimeStatus(qrOrderingConfig)
+      : { ...ctx.guestQrServer.getRuntimeStatus(qrOrderingConfig), running: false };
+    const qrGuestOrders = featureFlags.enableGuestQrOrdering
+      ? ctx.ipc.listGuestOrders(outletId)
+      : [];
+    const qrTableSessions = featureFlags.enableGuestQrOrdering
+      ? ctx.ipc.listTableQrSessions(outletId, qrOrderingStatus.baseUrl)
+      : [];
     const canViewWifiSecrets =
       !sessionUser ||
       sessionUser.role === 'OWNER' ||
@@ -298,7 +309,9 @@ export async function tryHandleOnboardingAndBootstrapRoutes(
     const safeStaffScannerStatus = canViewStaffPairingSecrets
       ? rawStaffScannerStatus
       : { ...rawStaffScannerStatus, pairingCode: '', pairingQrUrl: '' };
-    const qrServiceCalls = ctx.ipc.listGuestServiceCalls(outletId);
+    const qrServiceCalls = featureFlags.enableGuestQrOrdering
+      ? ctx.ipc.listGuestServiceCalls(outletId)
+      : [];
     const ledgerInvariant = ctx.ipc.verifyLedgerConservationInvariant(outletId);
     const upsBanner = ctx.upsMonitor.getActiveUiAlertBanner();
 

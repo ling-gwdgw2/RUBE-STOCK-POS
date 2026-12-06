@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   Boxes,
   Layers,
@@ -15,6 +15,10 @@ import {
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
+import {
+  getCategoriesForProfile,
+  isVariantInProfileDomain,
+} from '../utils/profile-domain.ts';
 import type {
   BootstrapPayload,
   BulkPriceUpdateResultDto,
@@ -112,6 +116,19 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
   const [bulkPreview, setBulkPreview] = useState<BulkPriceUpdateResultDto | null>(null);
 
   const canManageFloorMargin = currentUser.role === 'OWNER' || currentUser.role === 'MANAGER';
+
+  const constructionVariants = useMemo(
+    () =>
+      bootstrap.catalogDetailed.filter((v) =>
+        isVariantInProfileDomain(v, 'CONSTRUCTION', 'WAREHOUSE')
+      ),
+    [bootstrap.catalogDetailed]
+  );
+
+  const constructionCategories = useMemo(
+    () => getCategoriesForProfile(bootstrap.categories, 'CONSTRUCTION', 'WAREHOUSE'),
+    [bootstrap.categories]
+  );
 
   const loadData = useCallback(async () => {
     try {
@@ -325,7 +342,7 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
           <button
             type="button"
             onClick={() => {
-              const first = bootstrap.catalogDetailed[0]?.id ?? '';
+              const first = constructionVariants[0]?.id ?? '';
               hydrateSpecForm(first);
               setSpecModalOpen(true);
             }}
@@ -337,7 +354,7 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
           <button
             type="button"
             onClick={() => {
-              setTargetVariantId(bootstrap.catalogDetailed[0]?.id ?? '');
+              setTargetVariantId(constructionVariants[0]?.id ?? '');
               setUomTierModalOpen(true);
             }}
             className={`inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas px-3.5 py-1.5 font-semibold text-ink hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
@@ -422,7 +439,7 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
                 onChange={(e) => hydrateSpecForm(e.target.value)}
                 className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusSelect}`}
               >
-                {bootstrap.catalogDetailed.map((v) => (
+                {constructionVariants.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.sku} — {v.itemName} ({v.unitName})
                   </option>
@@ -644,7 +661,7 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
               onChange={(e) => setTargetVariantId(e.target.value)}
               className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusSelect}`}
             >
-              {bootstrap.catalogDetailed.map((v) => (
+              {constructionVariants.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.sku} — {v.itemName} ({v.unitName} · {money(v.priceSatang)})
                 </option>
@@ -903,7 +920,7 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
                 className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5 ${UI_INTERACTION.focusSelect}`}
               >
                 <option value="">{pick('ทุกหมวดหมู่', 'ທຸກໝວດໝູ່', 'All Categories')}</option>
-                {bootstrap.categories.map((c) => (
+                {constructionCategories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

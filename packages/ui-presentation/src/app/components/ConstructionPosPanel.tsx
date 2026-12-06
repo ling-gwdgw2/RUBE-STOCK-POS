@@ -18,6 +18,7 @@ import { computeLineWeightGrams, convertSoldPackToBaseMilli } from '../../../../
 import { formatMilliUnitsToQtyString, SCALE_MILLI } from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { isVariantInProfileDomain } from '../utils/profile-domain.ts';
 import type {
   BootstrapPayload,
   CartItem,
@@ -350,8 +351,16 @@ export const ConstructionPosPanel: React.FC<ConstructionPosPanelProps> = ({
     return `${kgInt.toLocaleString('en-US')}.${kgFrac} ${pick('กก.', 'ກກ.', 'kg')}`;
   }, [pick, totalWeightGrams]);
 
+  const constructionSellableCatalog = useMemo(
+    () =>
+      bootstrap.catalogDetailed.filter(
+        (v) => v.active && isVariantInProfileDomain(v, 'CONSTRUCTION', 'POS')
+      ),
+    [bootstrap.catalogDetailed]
+  );
+
   const handleRunAreaEstimate = async () => {
-    const targetVar = estVariantId || bootstrap.catalogDetailed[0]?.id || '';
+    const targetVar = estVariantId || constructionSellableCatalog[0]?.id || '';
     if (!targetVar) return;
     const wMilli = parseSafeDecimalToMilli(estWidthStr);
     const lMilli = parseSafeDecimalToMilli(estLengthStr);
@@ -377,8 +386,8 @@ export const ConstructionPosPanel: React.FC<ConstructionPosPanelProps> = ({
 
   const handleAddEstimatedToCart = () => {
     if (!estResult) return;
-    const targetVar = bootstrap.catalogDetailed.find(
-      (v) => v.id === (estVariantId || bootstrap.catalogDetailed[0]?.id)
+    const targetVar = constructionSellableCatalog.find(
+      (v) => v.id === (estVariantId || constructionSellableCatalog[0]?.id)
     );
     if (!targetVar) return;
     const cartKey = `${targetVar.id}::EST-${Date.now()}`;
@@ -549,7 +558,7 @@ export const ConstructionPosPanel: React.FC<ConstructionPosPanelProps> = ({
         <button
           type="button"
           onClick={() => {
-            setEstVariantId(bootstrap.catalogDetailed[0]?.id ?? '');
+            setEstVariantId(constructionSellableCatalog[0]?.id ?? '');
             setEstResult(null);
             setEstimatorModalOpen(true);
           }}
@@ -688,7 +697,7 @@ export const ConstructionPosPanel: React.FC<ConstructionPosPanelProps> = ({
               onChange={(e) => setEstVariantId(e.target.value)}
               className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusSelect}`}
             >
-              {bootstrap.catalogDetailed.map((v) => (
+              {constructionSellableCatalog.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.itemName} ({v.unitName})
                 </option>

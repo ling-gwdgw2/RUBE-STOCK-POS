@@ -32,6 +32,7 @@ import { extractHttpStatusCodeFromErrorMessage } from './http-error-status.ts';
 import { ensurePersistedLocalTlsCert, type LocalTlsCertificateBundle } from './local-tls-cert.ts';
 import { tryServeOfflineFontAsset } from './offline-font-assets.ts';
 import { localizeServerMessage, resolveRequestLocale } from './server-error-i18n.ts';
+import { isServerCategoryInProfile } from './server-profile-guard.ts';
 import { renderStaffScannerHtml } from './staff-scanner-html.ts';
 import type { StaffScannerStore, SubmitStaffDraftInput } from './staff-scanner-store.ts';
 
@@ -672,20 +673,50 @@ export class StaffMobileScannerServer {
           const outletId = this.getActiveOutletId();
           const identity = this.deps.ipc.getStoreIdentitySettings(outletId);
           const fiscal = identity.fiscalConfig ?? this.deps.ipc.getFiscalConfig();
-          const categories = this.deps.ipc.listCategories().map((c) => ({ id: c.id, name: c.name }));
+          const activeProfile = this.deps.ipc.getVerifiedBusinessProfileMode();
+          const allCats = this.deps.ipc.listCategories();
+          const hasConstSeedCats = allCats.some((c) => c.id.startsWith('CAT-CONST-'));
+          const scopedCats = allCats.filter((c) =>
+            isServerCategoryInProfile(c, activeProfile, 'WAREHOUSE', hasConstSeedCats)
+          );
+          const orderedCats =
+            activeProfile === 'CONSTRUCTION' && hasConstSeedCats
+              ? [...scopedCats].sort((a, b) => {
+                  const rank = (id: string) =>
+                    id.startsWith('CAT-CONST-') ? 0 : id === 'CAT-RETAIL' ? 2 : 1;
+                  return rank(a.id) - rank(b.id);
+                })
+              : scopedCats;
+          const categories = orderedCats.map((c) => ({
+            id: c.id,
+            name: c.name,
+          }));
           const cfg = this.deps.store.getConfig();
           const unitPresets =
-            fiscal.uiLocale === 'lo'
-              ? ['ອັນ', 'ຕຸກ', 'ຊອງ', 'ແພັກ', 'ກ່ອງ', 'ກກ.']
-              : fiscal.uiLocale === 'en'
-                ? ['pcs', 'bottle', 'pack', 'box', 'bag', 'kg']
-                : ['ชิ้น', 'ขวด', 'ซอง', 'แพ็ค', 'กล่อง', 'กก.'];
+            activeProfile === 'CONSTRUCTION'
+              ? fiscal.uiLocale === 'lo'
+                ? ['ຖົງ', 'ເສັ້ນ', 'ແຜ່ນ', 'ອັນ', 'ກ່ອງ', 'ກກ.']
+                : fiscal.uiLocale === 'en'
+                  ? ['bag', 'bar', 'sheet', 'pcs', 'box', 'kg']
+                  : ['ถุง', 'เส้น', 'แผ่น', 'ชิ้น', 'กล่อง', 'กก.']
+              : activeProfile === 'HOSPITALITY'
+                ? fiscal.uiLocale === 'lo'
+                  ? ['ຈອກ', 'ຈານ', 'ກຣາມ', 'ມລ.', 'ກກ.', 'ຖົງ']
+                  : fiscal.uiLocale === 'en'
+                    ? ['cup', 'plate', 'g', 'ml', 'kg', 'bag']
+                    : ['แก้ว', 'จาน', 'กรัม', 'มล.', 'กก.', 'ถุง']
+                : fiscal.uiLocale === 'lo'
+                  ? ['ອັນ', 'ຕຸກ', 'ຊອງ', 'ແພັກ', 'ກ່ອງ', 'ກກ.']
+                  : fiscal.uiLocale === 'en'
+                    ? ['pcs', 'bottle', 'pack', 'box', 'bag', 'kg']
+                    : ['ชิ้น', 'ขวด', 'ซอง', 'แพ็ค', 'กล่อง', 'กก.'];
           this.sendJson(
             res,
             200,
             {
               storeName: identity.storeName || 'RUBE POS',
               outletId,
+              businessProfile: activeProfile,
               currencyCode: fiscal.currencyCode,
               countryCode: fiscal.countryCode,
               defaultLocale: fiscal.uiLocale,
@@ -760,7 +791,13 @@ export class StaffMobileScannerServer {
             return;
           }
           const body = await this.readJsonBody<SubmitStaffDraftInput>(req, 2_600_000);
-          const validCategoryIds = new Set(this.deps.ipc.listCategories().map((c) => c.id));
+          const activeProfile = this.deps.ipc.getVerifiedBusinessProfileMode();
+          const allCats = this.deps.ipc.listCategories();
+          const validCategoryIds = new Set(
+            allCats
+              .filter((c) => isServerCategoryInProfile(c, activeProfile, 'WAREHOUSE', false))
+              .map((c) => c.id)
+          );
           const draft = this.deps.store.submitDraft(device, {
             ...body,
             outletId: this.getActiveOutletId(),

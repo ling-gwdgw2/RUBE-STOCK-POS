@@ -6,7 +6,9 @@
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import { RefreshCw, PauseCircle, Lock, Clock, PlayCircle } from 'lucide-react';
 import { canApproveVoidWithoutOverride } from '../../utils/rbac.ts';
+import type { BusinessProfile } from '../../../../../shared-contracts/src/ipc-commands.ts';
 import { type HeldBillRecordDto, type StaffUserDto } from '../../types.ts';
+import { formatOrderTypeLabel } from '../../utils/profile-domain.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import React from 'react';
 
@@ -17,6 +19,7 @@ export interface PosHeldBillsViewProps {
   heldBills: HeldBillRecordDto[];
   outletId: string;
   posSubView: "STUDIO_CARDS" | "SCAN_LEDGER" | "HELD_BILLS" | "QR_ORDERS" | "ORDER_HISTORY";
+  profile: BusinessProfile;
   refreshServerHeldBills: () => Promise<void>;
   syncingHeldBills: boolean;
 }
@@ -28,10 +31,11 @@ export const PosHeldBillsView: React.FC<PosHeldBillsViewProps> = ({
   heldBills,
   outletId,
   posSubView,
+  profile,
   refreshServerHeldBills,
   syncingHeldBills,
 }) => {
-  const { dateTime, money, pick, t } = useI18n();
+  const { dateTime, locale, money, pick, t } = useI18n();
   return (
 <>
         {posSubView === 'HELD_BILLS' && (
@@ -99,12 +103,14 @@ export const PosHeldBillsView: React.FC<PosHeldBillsViewProps> = ({
                             {h.referenceLabel}
                           </span>
                           <span className="rounded-[4px] border border-hairline bg-surface-1 px-2 py-0.5 text-xs text-ink-muted">
-                            {h.orderType}
+                            {formatOrderTypeLabel(h.orderType, profile, locale)}
                           </span>
                           <span className="inline-flex items-center gap-1 rounded-[4px] border border-primary/30 bg-primary-soft px-2 py-0.5 text-[11px] font-medium text-primary-dark">
                             <Lock className="h-3 w-3" />
-                            {hasKdsItems
-                              ? pick('ส่งครัว KDS (ล็อก)', 'ສົ່ງຄົວ KDS (ລັອກ)', 'KDS Sent (Locked)')
+                            {hasKdsItems && profile !== 'RETAIL'
+                              ? profile === 'CONSTRUCTION'
+                                ? pick('ส่งลานจัดวัสดุ (ล็อก)', 'ສົ່ງລານຈັດວັດສະດຸ (ລັອກ)', 'Yard Sent (Locked)')
+                                : pick('ส่งครัว KDS (ล็อก)', 'ສົ່ງຄົວ KDS (ລັອກ)', 'KDS Sent (Locked)')
                               : pick('บิลพัก (ล็อก)', 'ບິນພັກ (ລັອກ)', 'Held Bill (Locked)')}
                           </span>
                           {isCurrentlyClaimed && (

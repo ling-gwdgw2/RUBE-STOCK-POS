@@ -7,6 +7,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { UpsertCatalogVariantInput } from '../../../../core-engine/src/runtime/sqlite-engine.ts';
 import type { ComponentRole } from '../../../../shared-contracts/src/ipc-commands.ts';
+import {
+  assertServerProfileFeature,
+  isServerKdsTicketInProfile,
+} from '../server-profile-guard.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 export async function tryHandleCatalogAndKdsRoutes(
@@ -23,15 +27,22 @@ export async function tryHandleCatalogAndKdsRoutes(
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER', 'WAREHOUSE', 'KITCHEN']);
     const outletId = url.searchParams.get('outletId') ?? 'OUTLET-HQ';
     const includeServed = url.searchParams.get('includeServed') === 'true';
-    ctx.sendJson(res, 200, {
-      tickets: ctx.ipc.listKitchenOrdersAllStations(outletId, includeServed),
-    });
+    const activeProfile = ctx.ipc.getVerifiedBusinessProfileMode();
+    const tickets = ctx.ipc
+      .listKitchenOrdersAllStations(outletId, includeServed)
+      .filter((t) => isServerKdsTicketInProfile(t, activeProfile));
+    ctx.sendJson(res, 200, { tickets });
     return true;
   }
 
   if (method === 'POST' && url.pathname === '/api/kds/bump') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER', 'WAREHOUSE', 'KITCHEN']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableKitchenDisplaySystem',
+      'ระบบจอครัว/จอลานจัดวัสดุไม่ได้เปิดใช้งานในโหมดร้านค้าปัจจุบัน'
+    );
     const body = await ctx.readJsonBody<{
       kitchenOrderId: string;
       ackedSequenceId: number;
@@ -184,6 +195,11 @@ export async function tryHandleCatalogAndKdsRoutes(
   if (method === 'POST' && url.pathname === '/api/catalog/modifier-group') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableRoleBasedModifiers',
+      'ระบบตัวเลือกเสริม (Modifiers) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น'
+    );
     const body = await ctx.readJsonBody<{
       id?: string;
       name: string;
@@ -202,6 +218,11 @@ export async function tryHandleCatalogAndKdsRoutes(
   if (method === 'DELETE' && url.pathname === '/api/catalog/modifier-group') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableRoleBasedModifiers',
+      'ระบบตัวเลือกเสริม (Modifiers) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น'
+    );
     const body = await ctx.readJsonBody<{ id: string }>(req);
     await ctx.ipc.deleteModifierGroup(body.id);
     ctx.sendJson(res, 200, {
@@ -214,6 +235,11 @@ export async function tryHandleCatalogAndKdsRoutes(
   if (method === 'POST' && url.pathname === '/api/catalog/modifier') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableRoleBasedModifiers',
+      'ระบบตัวเลือกเสริม (Modifiers) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น'
+    );
     const body = await ctx.readJsonBody<{
       id?: string;
       modifierGroupId: string;
@@ -237,6 +263,11 @@ export async function tryHandleCatalogAndKdsRoutes(
   if (method === 'DELETE' && url.pathname === '/api/catalog/modifier') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableRoleBasedModifiers',
+      'ระบบตัวเลือกเสริม (Modifiers) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น'
+    );
     const body = await ctx.readJsonBody<{ id: string }>(req);
     await ctx.ipc.deleteModifierItem(body.id);
     ctx.sendJson(res, 200, {

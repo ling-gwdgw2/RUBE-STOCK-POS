@@ -771,11 +771,11 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
                     {
                       id: 'HYBRID' as const,
                       icon: Layers,
-                      title: pick('ร้านผสมครบวงจร', 'ຮ້ານປະສົມຄົບວົງຈອນ', 'All-in-One'),
+                      title: pick('ร้านผสมครบวงจร', 'ຮ້ານປະສົມຄົບວົງຈອນ', 'All-in-One (Retail + Café)'),
                       sub: pick(
-                        'เปิดใช้ครบทุกฟีเจอร์ สลับหน้าจอขายได้อิสระ',
-                        'ເປີດໃຊ້ຄົບທຸກຟີເຈີ ສະຫຼັບໜ້າຂາຍໄດ້ອິດສະຫຼະ',
-                        'Every retail & restaurant feature enabled'
+                        'รวมค้าปลีก + คาเฟ่/ร้านอาหาร สลับหน้าขายได้อิสระ',
+                        'ລວມຂາຍຍ່ອຍ + ຄາເຟ່/ຮ້ານອາຫານ ສະຫຼັບໜ້າຂາຍໄດ້ອິດສະຫຼະ',
+                        'Combines retail & café/restaurant features in one register'
                       ),
                     },
                     {
@@ -859,7 +859,19 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
                             'ເຊັ່ນ ຮ້ານຈະເລີນວັດສະດຸກໍ່ສ້າງ',
                             'e.g. Charoen Building Materials'
                           )
-                        : pick('เช่น คาเฟ่บ้านสวน', 'ເຊັ່ນ ຄາເຟ່ບ້ານສວນ', 'e.g. Garden Café')
+                        : businessProfile === 'RETAIL'
+                          ? pick(
+                              'เช่น ร้านโชคดีมินิมาร์ท',
+                              'ເຊັ່ນ ຮ້ານໂຊກດີມິນິມາດ',
+                              'e.g. Lucky Minimart'
+                            )
+                          : businessProfile === 'HYBRID'
+                            ? pick(
+                                'เช่น ร้านบ้านสวน คาเฟ่ & มาร์ท',
+                                'ເຊັ່ນ ຮ້ານບ້ານສວນ ຄາເຟ່ & ມາດ',
+                                'e.g. Garden Café & Mart'
+                              )
+                            : pick('เช่น คาเฟ่บ้านสวน', 'ເຊັ່ນ ຄາເຟ່ບ້ານສວນ', 'e.g. Garden Café')
                     }
                     className={inputClass}
                   />
@@ -990,17 +1002,47 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
                         {pick('ใส่สินค้าตัวอย่างให้ลองกดเล่นก่อน', 'ໃສ່ສິນຄ້າຕົວຢ່າງໃຫ້ລອງກົດຫຼິ້ນກ່ອນ', 'Include sample items to try out')}
                       </div>
                       <div className="mt-0.5 text-xs text-ink-muted">
-                        {countryCode === 'LA'
+                        {businessProfile === 'CONSTRUCTION'
                           ? pick(
-                              'มีกาแฟลาว 35,000 ₭, เบียร์ลาว และสินค้าชั่งกิโลให้ทดลอง',
-                              'ມີກາເຟລາວ 35,000 ₭, ເບຍລາວ ແລະ ສິນຄ້າຊັ່ງກິໂລໃຫ້ທົດລອງ',
-                              'Adds sample Lao coffee, Beerlao & weighted items'
+                              'มีปูนซีเมนต์ 50 กก., เหล็กข้ออ้อย DB12, ท่อ PVC และตะปูชั่งกิโลพร้อมสเปกลานวัสดุให้ทดลองขาย',
+                              'ມີປູນຊີເມັນ 50 ກກ., ເຫຼັກຂໍ້ອ້ອຍ DB12, ທໍ່ PVC ແລະ ຕະປູຊັ່ງກິໂລພ້ອມສະເປັກລານວັດສະດຸ',
+                              'Adds sample 50kg cement, DB12 rebar, PVC pipes & weighted nails with yard specs'
                             )
-                          : pick(
-                              'มีชานมไข่มุก น้ำดื่ม และหมูสามชั้นชั่งกิโลให้ทดลองขาย',
-                              'ມີຊານົມໄຂ່ມຸກ, ນ້ຳດື່ມ ແລະ ຊີ້ນໝູຊັ່ງກິໂລໃຫ້ທົດລອງຂາຍ',
-                              'Adds sample tea, bottled water & weighted items'
-                            )}
+                          : businessProfile === 'RETAIL'
+                            ? countryCode === 'LA'
+                              ? pick(
+                                  'มีน้ำดื่ม เบียร์ลาว และสินค้าชั่งกิโลให้ทดลองยิงบาร์โค้ด',
+                                  'ມີນ້ຳດື່ມ, ເບຍລາວ ແລະ ສິນຄ້າຊັ່ງກິໂລໃຫ້ທົດລອງຍິງບາໂຄດ',
+                                  'Adds sample drinking water, Beerlao & weighted retail items'
+                                )
+                              : pick(
+                                  'มีน้ำดื่มคริสตัล 600 มล. และสินค้าชั่งกิโลให้ทดลองยิงบาร์โค้ด',
+                                  'ມີນ້ຳດື່ມ 600 ມລ. ແລະ ສິນຄ້າຊັ່ງກິໂລໃຫ້ທົດລອງຍິງບາໂຄດ',
+                                  'Adds sample bottled water & weighted retail items'
+                                )
+                            : businessProfile === 'HOSPITALITY'
+                              ? countryCode === 'LA'
+                                ? pick(
+                                    'มีกาแฟลาว 35,000 ₭, ชานมไข่มุก และวัตถุดิบผูกสูตร BOM ให้ทดลองขาย',
+                                    'ມີກາເຟລາວ 35,000 ₭, ຊານົມໄຂ່ມຸກ ແລະ ວັດຖຸດິບຜູກສູດ BOM ໃຫ້ທົດລອງຂາຍ',
+                                    'Adds sample Lao coffee, boba tea & BOM recipe ingredients'
+                                  )
+                                : pick(
+                                    'มีชานมไข่มุก ชาเขียว และวัตถุดิบผูกสูตร BOM ให้ทดลองขายและส่งครัว',
+                                    'ມີຊານົມໄຂ່ມຸກ, ຊາຂຽວ ແລະ ວັດຖຸດິບຜູກສູດ BOM ໃຫ້ທົດລອງຂາຍ',
+                                    'Adds sample boba tea, iced green tea & BOM recipe ingredients'
+                                  )
+                              : countryCode === 'LA'
+                                ? pick(
+                                    'มีกาแฟลาว 35,000 ₭, เบียร์ลาว และสินค้าชั่งกิโลให้ทดลอง',
+                                    'ມີກາເຟລາວ 35,000 ₭, ເບຍລາວ ແລະ ສິນຄ້າຊັ່ງກິໂລໃຫ້ທົດລອງ',
+                                    'Adds sample Lao coffee, Beerlao & weighted items'
+                                  )
+                                : pick(
+                                    'มีชานมไข่มุก น้ำดื่ม และหมูสามชั้นชั่งกิโลให้ทดลองขาย',
+                                    'ມີຊານົມໄຂ່ມຸກ, ນ້ຳດື່ມ ແລະ ຊີ້ນໝູຊັ່ງກິໂລໃຫ້ທົດລອງຂາຍ',
+                                    'Adds sample tea, bottled water & weighted items'
+                                  )}
                       </div>
                     </div>
                   </label>

@@ -314,6 +314,10 @@ export class SecuritySettingsDomain {
       value: profile,
       updatedByUserId,
     });
+    const fiscal = this.getFiscalConfig();
+    await this.host.executeWriteImmediate((db) => {
+      this.ensureBaselineCategoriesForProfileOnDb(db, profile, fiscal.countryCode);
+    });
     return {
       profile,
       hmacSignatureHex: res.hmacSignatureHex,
@@ -1121,9 +1125,306 @@ export class SecuritySettingsDomain {
     });
   }
 
+  private ensureBaselineCategoriesForProfileOnDb(
+    db: DatabaseSync,
+    profile: BusinessProfile,
+    countryCode: CountryCode
+  ): void {
+    const isLa = countryCode === 'LA';
+    if (profile === 'CONSTRUCTION') {
+      if (isLa) {
+        db.prepare(
+          `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+           VALUES
+             ('CAT-CONST-CEMENT', 'ຊີມັງ / ດິນຊາຍ / ຫີນ (Cement & Aggregates)', '#b45309', 'NONE', 10),
+             ('CAT-CONST-STEEL', 'ເຫຼັກເສັ້ນ / ເມທັລຊີດ (Steel & Roofing)', '#1d4ed8', 'NONE', 11),
+             ('CAT-CONST-PIPE', 'ທໍ່ PVC / ປະປາ & ໄຟຟ້າ (Plumbing & Electrical)', '#0f766e', 'NONE', 12),
+             ('CAT-CONST-PAINT', 'ສີ / ກະເບື້ອງ & ເຄມີພັນ (Paint, Tiles & Chemicals)', '#7c3aed', 'NONE', 13),
+             ('CAT-CONST-TOOLS', 'ເຄື່ອງມືຊ່າງ & ຮາດແວ (Tools & Hardware)', '#334155', 'NONE', 14)`
+        ).run();
+      } else {
+        db.prepare(
+          `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+           VALUES
+             ('CAT-CONST-CEMENT', 'ปูนซีเมนต์ / หิน / ทราย', '#b45309', 'NONE', 10),
+             ('CAT-CONST-STEEL', 'เหล็กเส้น / เหล็กรูปพรรณ / หลังคา', '#1d4ed8', 'NONE', 11),
+             ('CAT-CONST-PIPE', 'ท่อ PVC / ประปา & ไฟฟ้า', '#0f766e', 'NONE', 12),
+             ('CAT-CONST-PAINT', 'สีทาอาคาร / กระเบื้อง & เคมีภัณฑ์', '#7c3aed', 'NONE', 13),
+             ('CAT-CONST-TOOLS', 'เครื่องมือช่าง / น็อตสกรู & ฮาร์ดแวร์', '#334155', 'NONE', 14)`
+        ).run();
+      }
+      return;
+    }
+
+    if (profile === 'RETAIL' || profile === 'HYBRID') {
+      db.prepare(
+        `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+         VALUES ('CAT-RETAIL', ?, '#1a73e8', 'NONE', 1)`
+      ).run(isLa ? 'ສິນຄ້າທົ່ວໄປ & ຂາຍຍ່ອຍ' : 'สินค้าทั่วไป & ค้าปลีก');
+    }
+    if (profile === 'HOSPITALITY' || profile === 'HYBRID') {
+      db.prepare(
+        `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+         VALUES
+           ('CAT-CAFE', ?, '#1a73e8', 'BAR', 2),
+           ('CAT-RAW', ?, '#5f6368', 'PREP', 3)`
+      ).run(
+        isLa ? 'ເຄື່ອງດື່ມ & ອາຫານ' : 'เครื่องดื่ม & อาหาร',
+        isLa ? 'ວັດຖຸດິບຫຼັງຮ້ານ' : 'วัตถุดิบหลังร้าน'
+      );
+    }
+  }
+
+  private seedConstructionDemoCatalogOnDb(
+    db: DatabaseSync,
+    outletId: string,
+    countryCode: CountryCode
+  ): void {
+    const isLa = countryCode === 'LA';
+    this.ensureBaselineCategoriesForProfileOnDb(db, 'CONSTRUCTION', countryCode);
+
+    db.prepare(
+      `INSERT OR IGNORE INTO suppliers (id, code, name, tax_id, phone)
+       VALUES ('SUP-001', 'SUP-CONST-01', ?, ?, ?)`
+    ).run(
+      isLa
+        ? 'ບໍລິສັດ ຈະເລີນວັດສະດຸກໍ່ສ້າງ (Vientiane Materials)'
+        : 'บริษัท เจริญวัสดุก่อสร้าง ซัพพลาย จำกัด',
+      isLa ? '123456789012' : '0105566889900',
+      isLa ? '020-5555-7799' : '02-888-9900'
+    );
+
+    const insertItem = db.prepare(
+      `INSERT OR IGNORE INTO items (id, name, category_id, unit_name, track_stock, is_composite, use_production, is_weighted_scale)
+       VALUES (?, ?, ?, ?, 1, 0, 0, ?)`
+    );
+    const insertVar = db.prepare(
+      `INSERT OR IGNORE INTO item_variants (id, item_id, sku, barcode, variant_name, price_satang, default_purchase_cost_micro_baht)
+       VALUES (?, ?, ?, ?, 'Standard', ?, ?)`
+    );
+    const insertLvl = db.prepare(
+      `INSERT OR IGNORE INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht, optimal_stock_milli, low_stock_threshold_milli)
+       VALUES (?, ?, ?, ?, ?, 200000, 20000)`
+    );
+    const insertTx = db.prepare(
+      `INSERT OR IGNORE INTO inventory_transactions (
+         id, outlet_id, variant_id, transaction_type, quantity_change_milli,
+         stock_before_milli, stock_after_milli, unit_cost_micro_baht,
+         reference_type, reference_id, performed_by
+       ) VALUES (?, ?, ?, 'PO_RECEIVE', ?, 0, ?, ?, 'INITIAL_SEED', 'CONST-SEED-001', 'USR-OWNER-01')`
+    );
+    const insertSpec = db.prepare(
+      `INSERT OR IGNORE INTO variant_construction_specs (
+         variant_id, brand, spec_summary, dimension_text, yard_station, bin_location,
+         weight_grams_per_base_unit, allow_cut_to_length, cutting_fee_per_cut_satang,
+         min_margin_bps, block_below_cost
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 500, 1)`
+    );
+
+    const demoMaterials = isLa
+      ? [
+          {
+            itemId: 'ITM-CONST-CEM',
+            varId: 'VAR-CONST-CEM',
+            name: 'ຊີມັງປອດແລນ 50 ກກ. (Portland Cement 50kg)',
+            catId: 'CAT-CONST-CEMENT',
+            unit: 'ຖົງ',
+            sku: 'CON-CEM-50',
+            barcode: '8859001000015',
+            priceMinor: 95_000 * 100,
+            costMicro: 78_000 * 1_000_000,
+            stockMilli: 240_000,
+            isWeighted: 0,
+            brand: 'SCG',
+            spec: '50kg Type 1',
+            dim: '50 kg/bag',
+            station: 'CEMENT_SAND',
+            bin: 'A-01',
+            grams: 50_000,
+            allowCut: 0,
+            cutFee: 0,
+          },
+          {
+            itemId: 'ITM-CONST-STL',
+            varId: 'VAR-CONST-STL',
+            name: 'ເຫຼັກຂໍ້ອ້ອຍ DB12 x 10 ມ. (Rebar DB12)',
+            catId: 'CAT-CONST-STEEL',
+            unit: 'ເສັ້ນ',
+            sku: 'CON-STL-12',
+            barcode: '8859001000022',
+            priceMinor: 115_000 * 100,
+            costMicro: 92_000 * 1_000_000,
+            stockMilli: 150_000,
+            isWeighted: 0,
+            brand: 'TATA',
+            spec: 'SD40 DB12',
+            dim: '12mm x 10m',
+            station: 'STEEL_PIPE',
+            bin: 'B-02',
+            grams: 8_880,
+            allowCut: 1,
+            cutFee: 5_000 * 100,
+          },
+          {
+            itemId: 'ITM-CONST-PVC',
+            varId: 'VAR-CONST-PVC',
+            name: 'ທໍ່ PVC 4 ນິ້ວ ຊັ້ນ 8.5 x 4 ມ. (PVC Pipe 4")',
+            catId: 'CAT-CONST-PIPE',
+            unit: 'ເສັ້ນ',
+            sku: 'CON-PVC-04',
+            barcode: '8859001000039',
+            priceMinor: 185_000 * 100,
+            costMicro: 145_000 * 1_000_000,
+            stockMilli: 80_000,
+            isWeighted: 0,
+            brand: 'SCG',
+            spec: 'Class 8.5',
+            dim: '4" x 4m',
+            station: 'STEEL_PIPE',
+            bin: 'B-05',
+            grams: 5_200,
+            allowCut: 1,
+            cutFee: 3_000 * 100,
+          },
+          {
+            itemId: 'ITM-CONST-NAIL',
+            varId: 'VAR-CONST-NAIL',
+            name: 'ຕະປູຕອກໄມ້ 3 ນິ້ວ ຊັ່ງກິໂລ (Wood Nails 3" / kg)',
+            catId: 'CAT-CONST-TOOLS',
+            unit: 'ກກ.',
+            sku: 'CON-HW-03',
+            barcode: null,
+            priceMinor: 42_000 * 100,
+            costMicro: 31_000 * 1_000_000,
+            stockMilli: 120_000,
+            isWeighted: 1,
+            brand: 'Hardware',
+            spec: '3-inch Steel Nail',
+            dim: '3 inch',
+            station: 'PAINT_HARDWARE',
+            bin: 'C-01',
+            grams: 1_000,
+            allowCut: 0,
+            cutFee: 0,
+          },
+        ]
+      : [
+          {
+            itemId: 'ITM-CONST-CEM',
+            varId: 'VAR-CONST-CEM',
+            name: 'ปูนซีเมนต์ปอร์ตแลนด์ 50 กก.',
+            catId: 'CAT-CONST-CEMENT',
+            unit: 'ถุง',
+            sku: 'CON-CEM-50',
+            barcode: '8859001000015',
+            priceMinor: 15_500,
+            costMicro: 125_000_000,
+            stockMilli: 240_000,
+            isWeighted: 0,
+            brand: 'SCG',
+            spec: 'ปูนโครงสร้างประเภท 1 (50 กก.)',
+            dim: '50 กก./ถุง',
+            station: 'CEMENT_SAND',
+            bin: 'A-01',
+            grams: 50_000,
+            allowCut: 0,
+            cutFee: 0,
+          },
+          {
+            itemId: 'ITM-CONST-STL',
+            varId: 'VAR-CONST-STL',
+            name: 'เหล็กข้ออ้อย DB12 ยาว 10 ม.',
+            catId: 'CAT-CONST-STEEL',
+            unit: 'เส้น',
+            sku: 'CON-STL-12',
+            barcode: '8859001000022',
+            priceMinor: 19_500,
+            costMicro: 162_000_000,
+            stockMilli: 150_000,
+            isWeighted: 0,
+            brand: 'TATA',
+            spec: 'SD40 เต็มเส้น มอก.',
+            dim: '12 มม. × 10 ม.',
+            station: 'STEEL_PIPE',
+            bin: 'B-02',
+            grams: 8_880,
+            allowCut: 1,
+            cutFee: 1_000,
+          },
+          {
+            itemId: 'ITM-CONST-PVC',
+            varId: 'VAR-CONST-PVC',
+            name: 'ท่อ PVC 4 นิ้ว ชั้น 8.5 ยาว 4 ม.',
+            catId: 'CAT-CONST-PIPE',
+            unit: 'เส้น',
+            sku: 'CON-PVC-04',
+            barcode: '8859001000039',
+            priceMinor: 31_000,
+            costMicro: 248_000_000,
+            stockMilli: 80_000,
+            isWeighted: 0,
+            brand: 'SCG',
+            spec: 'ท่อน้ำทิ้ง/ประปา ชั้น 8.5',
+            dim: '4 นิ้ว × 4 ม.',
+            station: 'STEEL_PIPE',
+            bin: 'B-05',
+            grams: 5_200,
+            allowCut: 1,
+            cutFee: 500,
+          },
+          {
+            itemId: 'ITM-CONST-NAIL',
+            varId: 'VAR-CONST-NAIL',
+            name: 'ตะปูตอกไม้ 3 นิ้ว (ชั่ง กก.)',
+            catId: 'CAT-CONST-TOOLS',
+            unit: 'กก.',
+            sku: 'CON-HW-03',
+            barcode: null,
+            priceMinor: 6_500,
+            costMicro: 48_000_000,
+            stockMilli: 120_000,
+            isWeighted: 1,
+            brand: 'Hardware',
+            spec: 'ตะปูเหล็ก 3 นิ้ว ขายปลีกชั่งน้ำหนัก',
+            dim: '3 นิ้ว',
+            station: 'PAINT_HARDWARE',
+            bin: 'C-01',
+            grams: 1_000,
+            allowCut: 0,
+            cutFee: 0,
+          },
+        ];
+
+    for (const p of demoMaterials) {
+      insertItem.run(p.itemId, p.name, p.catId, p.unit, p.isWeighted);
+      insertVar.run(p.varId, p.itemId, p.sku, p.barcode, p.priceMinor, p.costMicro);
+      insertLvl.run(`INV-${outletId}-${p.varId}`, outletId, p.varId, p.stockMilli, p.costMicro);
+      insertTx.run(
+        `TX-SEED-${p.varId}`,
+        outletId,
+        p.varId,
+        p.stockMilli,
+        p.stockMilli,
+        p.costMicro
+      );
+      insertSpec.run(
+        p.varId,
+        p.brand,
+        p.spec,
+        p.dim,
+        p.station,
+        p.bin,
+        p.grams,
+        p.allowCut,
+        p.cutFee
+      );
+    }
+  }
+
   private seedDefaultWarehouseAndCatalogOnDb(
     db: DatabaseSync,
-    outletId: string = 'OUTLET-HQ'
+    outletId: string = 'OUTLET-HQ',
+    profile: BusinessProfile = 'HYBRID'
   ): void {
     db.prepare(
       `INSERT OR IGNORE INTO outlets (id, code, name, tax_id, branch_code, rd_pos_reg_no, is_warehouse)
@@ -1143,24 +1444,44 @@ export class SecuritySettingsDomain {
            ('USR-WH-01', 'warehouse1', 'หัวหน้าคลังสินค้า', 'WAREHOUSE', 'sha256:wh_pin')`
     ).run();
 
-    const defaultProfileHmac = this.computeProtectedConfigHmacHex('business_profile', 'HYBRID');
+    const defaultProfileHmac = this.computeProtectedConfigHmacHex('business_profile', profile);
     db.prepare(
       `INSERT OR IGNORE INTO store_config (key, value, is_protected, hmac_signature_hex, updated_by)
-         VALUES ('business_profile', 'HYBRID', 1, ?, 'USR-OWNER-01')`
-    ).run(defaultProfileHmac);
+         VALUES ('business_profile', ?, 1, ?, 'USR-OWNER-01')`
+    ).run(profile, defaultProfileHmac);
+
+    if (profile === 'CONSTRUCTION') {
+      this.seedConstructionDemoCatalogOnDb(db, outletId, 'TH');
+      return;
+    }
+
+    const includeRetail = profile === 'RETAIL' || profile === 'HYBRID';
+    const includeHospitality = profile === 'HOSPITALITY' || profile === 'HYBRID';
 
     db.prepare(
       `INSERT OR IGNORE INTO suppliers (id, code, name, tax_id, phone)
-         VALUES ('SUP-001', 'SUP-THAI-FOODS', 'บริษัท ไทยฟู้ดส์ แอนด์ เบฟเวอเรจ จำกัด', '0105559998887', '02-123-4567')`
-    ).run();
+         VALUES ('SUP-001', ?, ?, '0105559998887', '02-123-4567')`
+    ).run(
+      includeHospitality ? 'SUP-THAI-FOODS' : 'SUP-GENERAL',
+      includeHospitality
+        ? 'บริษัท ไทยฟู้ดส์ แอนด์ เบฟเวอเรจ จำกัด'
+        : 'ผู้จำหน่ายสินค้าค้าปลีกทั่วไป (General Retail Supplier)'
+    );
 
-    db.prepare(
-      `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+    if (includeRetail) {
+      db.prepare(
+        `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+         VALUES ('CAT-RETAIL', 'สินค้าค้าปลีก & อาหารสด', '#2563EB', 'NONE', 1)`
+      ).run();
+    }
+    if (includeHospitality) {
+      db.prepare(
+        `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
          VALUES
-           ('CAT-RETAIL', 'สินค้าค้าปลีก & อาหารสด', '#2563EB', 'NONE', 1),
            ('CAT-CAFE', 'เครื่องดื่มคาเฟ่', '#D97706', 'BAR', 2),
            ('CAT-RAW', 'วัตถุดิบและของกึ่งสำเร็จรูป', '#059669', 'PREP', 3)`
-    ).run();
+      ).run();
+    }
 
     const insertItem = db.prepare(
       `INSERT OR IGNORE INTO items (id, name, category_id, unit_name, track_stock, is_composite, use_production, is_weighted_scale)
@@ -1182,7 +1503,11 @@ export class SecuritySettingsDomain {
          ) VALUES (?, ?, ?, 'PO_RECEIVE', ?, 0, ?, ?, 'INITIAL_SEED', 'SEED-001', 'USR-WH-01')`
     );
 
-    for (const v of SEED_VARIANTS) {
+    const variantsToSeed = SEED_VARIANTS.filter((v) =>
+      v.id.includes('RET') ? includeRetail : includeHospitality
+    );
+
+    for (const v of variantsToSeed) {
       const catId = v.id.includes('RET')
         ? 'CAT-RETAIL'
         : v.id.includes('CAFE')
@@ -1227,57 +1552,78 @@ export class SecuritySettingsDomain {
       }
     }
 
-    const insertBomEdge = db.prepare(
-      `INSERT OR IGNORE INTO item_components (id, composite_variant_id, component_variant_id, component_role, quantity_milli, wastage_basis_points)
-         VALUES (?, ?, ?, ?, ?, ?)`
-    );
-    for (const edge of SEED_BOM_EDGES) {
-      insertBomEdge.run(
-        `BOM-${edge.compositeVariantId}-${edge.componentVariantId}`,
-        edge.compositeVariantId,
-        edge.componentVariantId,
-        edge.componentRole,
-        edge.quantityMilli,
-        edge.wastageBasisPoints
+    if (includeHospitality) {
+      const insertBomEdge = db.prepare(
+        `INSERT OR IGNORE INTO item_components (id, composite_variant_id, component_variant_id, component_role, quantity_milli, wastage_basis_points)
+           VALUES (?, ?, ?, ?, ?, ?)`
       );
-    }
+      for (const edge of SEED_BOM_EDGES) {
+        insertBomEdge.run(
+          `BOM-${edge.compositeVariantId}-${edge.componentVariantId}`,
+          edge.compositeVariantId,
+          edge.componentVariantId,
+          edge.componentRole,
+          edge.quantityMilli,
+          edge.wastageBasisPoints
+        );
+      }
 
-    db.prepare(
-      `INSERT OR IGNORE INTO modifier_groups (id, name, selection_type, min_selections, max_selections)
-         VALUES
-           ('GRP-SWEETNESS', 'ระดับความหวาน', 'SINGLE', 1, 1),
-           ('GRP-TOPPING', 'ท็อปปิ้งเพิ่มเติม', 'MULTIPLE', 0, 3)`
-    ).run();
+      db.prepare(
+        `INSERT OR IGNORE INTO modifier_groups (id, name, selection_type, min_selections, max_selections)
+           VALUES
+             ('GRP-SWEETNESS', 'ระดับความหวาน', 'SINGLE', 1, 1),
+             ('GRP-TOPPING', 'ท็อปปิ้งเพิ่มเติม', 'MULTIPLE', 0, 3)`
+      ).run();
 
-    const insertModifier = db.prepare(
-      `INSERT OR IGNORE INTO modifiers (
-           id, modifier_group_id, name, price_delta_satang, modifier_mode,
-           component_variant_id, quantity_delta_milli, target_component_role, scale_basis_points
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-    for (const mod of SEED_MODIFIERS) {
-      insertModifier.run(
-        mod.id,
-        mod.modifierGroupId,
-        mod.name,
-        mod.priceDeltaSatang,
-        mod.modifierMode,
-        mod.componentVariantId,
-        mod.quantityDeltaMilli,
-        mod.targetComponentRole,
-        mod.scaleBasisPoints
+      const insertModifier = db.prepare(
+        `INSERT OR IGNORE INTO modifiers (
+             id, modifier_group_id, name, price_delta_satang, modifier_mode,
+             component_variant_id, quantity_delta_milli, target_component_role, scale_basis_points
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
+      for (const mod of SEED_MODIFIERS) {
+        insertModifier.run(
+          mod.id,
+          mod.modifierGroupId,
+          mod.name,
+          mod.priceDeltaSatang,
+          mod.modifierMode,
+          mod.componentVariantId,
+          mod.quantityDeltaMilli,
+          mod.targetComponentRole,
+          mod.scaleBasisPoints
+        );
+      }
     }
   }
 
-  private seedLaoDemoCatalogOnDb(db: DatabaseSync, outletId: string): void {
-    db.prepare(
-      `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
-       VALUES
-         ('CAT-RETAIL', 'ສິນຄ້າຂາຍຍ່ອຍ & ອາຫານສົດ', '#1a73e8', 'NONE', 1),
-         ('CAT-CAFE', 'ກາເຟ & ເຄື່ອງດື່ມຄາເຟ່', '#1a73e8', 'BAR', 2),
-         ('CAT-RAW', 'ວັດຖຸດິບຫຼັງຮ້ານ', '#5f6368', 'PREP', 3)`
-    ).run();
+  private seedLaoDemoCatalogOnDb(
+    db: DatabaseSync,
+    outletId: string,
+    profile: BusinessProfile = 'HYBRID'
+  ): void {
+    if (profile === 'CONSTRUCTION') {
+      this.seedConstructionDemoCatalogOnDb(db, outletId, 'LA');
+      return;
+    }
+
+    const includeRetail = profile === 'RETAIL' || profile === 'HYBRID';
+    const includeHospitality = profile === 'HOSPITALITY' || profile === 'HYBRID';
+
+    if (includeRetail) {
+      db.prepare(
+        `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+         VALUES ('CAT-RETAIL', 'ສິນຄ້າຂາຍຍ່ອຍ & ອາຫານສົດ', '#1a73e8', 'NONE', 1)`
+      ).run();
+    }
+    if (includeHospitality) {
+      db.prepare(
+        `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
+         VALUES
+           ('CAT-CAFE', 'ກາເຟ & ເຄື່ອງດື່ມຄາເຟ່', '#1a73e8', 'BAR', 2),
+           ('CAT-RAW', 'ວັດຖຸດິບຫຼັງຮ້ານ', '#5f6368', 'PREP', 3)`
+      ).run();
+    }
 
     db.prepare(
       `INSERT OR IGNORE INTO suppliers (id, code, name, tax_id, phone)
@@ -1317,71 +1663,79 @@ export class SecuritySettingsDomain {
       stockMilli: number;
       isWeighted: number;
     }> = [
-        {
-          itemId: 'ITM-LA-WATER',
-          varId: 'VAR-LA-WATER',
-          name: 'ນ້ຳດື່ມ 600ml (Water 600ml)',
-          catId: 'CAT-RETAIL',
-          unit: 'ຂວດ',
-          sku: 'LA-RET-001',
-          barcode: '8850123456789',
-          priceLak: 8_000,
-          costLak: 4_500,
-          stockMilli: 100_000,
-          isWeighted: 0,
-        },
-        {
-          itemId: 'ITM-LA-BEER',
-          varId: 'VAR-LA-BEER',
-          name: 'ເບຍລາວ 640ml (Beerlao Lager)',
-          catId: 'CAT-RETAIL',
-          unit: 'ຂວດ',
-          sku: 'LA-RET-002',
-          barcode: '8851234000012',
-          priceLak: 25_000,
-          costLak: 18_000,
-          stockMilli: 60_000,
-          isWeighted: 0,
-        },
-        {
-          itemId: 'ITM-LA-PORK',
-          varId: 'VAR-LA-PORK',
-          name: 'ຊີ້ນໝູສາມຊັ້ນສົດ (Fresh Pork Belly)',
-          catId: 'CAT-RETAIL',
-          unit: 'ກກ.',
-          sku: '00123',
-          barcode: null,
-          priceLak: 120_000,
-          costLak: 95_000,
-          stockMilli: 25_000,
-          isWeighted: 1,
-        },
-        {
-          itemId: 'ITM-LA-COFFEE',
-          varId: 'VAR-LA-COFFEE',
-          name: 'ກາເຟເຢັນລາວ (Iced Lao Coffee)',
-          catId: 'CAT-CAFE',
-          unit: 'ຈອກ',
-          sku: 'LA-CAF-001',
-          barcode: null,
-          priceLak: 35_000,
-          costLak: 12_000,
-          stockMilli: 80_000,
-          isWeighted: 0,
-        },
-        {
-          itemId: 'ITM-LA-MILKTEA',
-          varId: 'VAR-LA-MILKTEA',
-          name: 'ຊານົມໄຂ່ມຸກ (Brown Sugar Milk Tea)',
-          catId: 'CAT-CAFE',
-          unit: 'ຈອກ',
-          sku: 'LA-CAF-002',
-          barcode: null,
-          priceLak: 40_000,
-          costLak: 15_000,
-          stockMilli: 80_000,
-          isWeighted: 0,
-        },
+        ...(includeRetail
+          ? [
+              {
+                itemId: 'ITM-LA-WATER',
+                varId: 'VAR-LA-WATER',
+                name: 'ນ້ຳດື່ມ 600ml (Water 600ml)',
+                catId: 'CAT-RETAIL',
+                unit: 'ຂວດ',
+                sku: 'LA-RET-001',
+                barcode: '8850123456789',
+                priceLak: 8_000,
+                costLak: 4_500,
+                stockMilli: 100_000,
+                isWeighted: 0,
+              },
+              {
+                itemId: 'ITM-LA-BEER',
+                varId: 'VAR-LA-BEER',
+                name: 'ເບຍລາວ 640ml (Beerlao Lager)',
+                catId: 'CAT-RETAIL',
+                unit: 'ຂວດ',
+                sku: 'LA-RET-002',
+                barcode: '8851234000012',
+                priceLak: 25_000,
+                costLak: 18_000,
+                stockMilli: 60_000,
+                isWeighted: 0,
+              },
+              {
+                itemId: 'ITM-LA-PORK',
+                varId: 'VAR-LA-PORK',
+                name: 'ຊີ້ນໝູສາມຊັ້ນສົດ (Fresh Pork Belly)',
+                catId: 'CAT-RETAIL',
+                unit: 'ກກ.',
+                sku: '00123',
+                barcode: null,
+                priceLak: 120_000,
+                costLak: 95_000,
+                stockMilli: 25_000,
+                isWeighted: 1,
+              },
+            ]
+          : []),
+        ...(includeHospitality
+          ? [
+              {
+                itemId: 'ITM-LA-COFFEE',
+                varId: 'VAR-LA-COFFEE',
+                name: 'ກາເຟເຢັນລາວ (Iced Lao Coffee)',
+                catId: 'CAT-CAFE',
+                unit: 'ຈອກ',
+                sku: 'LA-CAF-001',
+                barcode: null,
+                priceLak: 35_000,
+                costLak: 12_000,
+                stockMilli: 80_000,
+                isWeighted: 0,
+              },
+              {
+                itemId: 'ITM-LA-MILKTEA',
+                varId: 'VAR-LA-MILKTEA',
+                name: 'ຊານົມໄຂ່ມຸກ (Brown Sugar Milk Tea)',
+                catId: 'CAT-CAFE',
+                unit: 'ຈອກ',
+                sku: 'LA-CAF-002',
+                barcode: null,
+                priceLak: 40_000,
+                costLak: 15_000,
+                stockMilli: 80_000,
+                isWeighted: 0,
+              },
+            ]
+          : []),
       ];
 
     for (const p of demoProducts) {
@@ -1482,7 +1836,7 @@ export class SecuritySettingsDomain {
 
     const activeShift = await this.host.executeWriteImmediate((db) => {
       if (input.loadDemoSampleCatalog && countryCode === 'TH') {
-        this.seedDefaultWarehouseAndCatalogOnDb(db, outletId);
+        this.seedDefaultWarehouseAndCatalogOnDb(db, outletId, input.businessProfile);
       }
 
       db.prepare(
@@ -1522,60 +1876,18 @@ export class SecuritySettingsDomain {
       );
 
       if (input.loadDemoSampleCatalog && countryCode === 'LA') {
-        this.seedLaoDemoCatalogOnDb(db, outletId);
-      } else {
-        // Ensure baseline categories & default general supplier exist even on Clean Production Start
-        if (countryCode === 'LA') {
-          db.prepare(
-            `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
-             VALUES
-               ('CAT-RETAIL', 'ສິນຄ້າທົ່ວໄປ & ຂາຍຍ່ອຍ', '#1a73e8', 'NONE', 1),
-               ('CAT-CAFE', 'ເຄື່ອງດື່ມ & ອາຫານ', '#1a73e8', 'BAR', 2),
-               ('CAT-RAW', 'ວັດຖຸດິບຫຼັງຮ້ານ', '#5f6368', 'PREP', 3)`
-          ).run();
-
-          db.prepare(
-            `INSERT OR IGNORE INTO suppliers (id, code, name)
-             VALUES ('SUP-001', 'SUP-GENERAL', 'ຜູ້ສະໜອງສິນຄ້າທົ່ວໄປ (General Supplier)')`
-          ).run();
-        } else {
-          db.prepare(
-            `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
-             VALUES
-               ('CAT-RETAIL', 'สินค้าทั่วไป & ค้าปลีก', '#1a73e8', 'NONE', 1),
-               ('CAT-CAFE', 'เครื่องดื่ม & อาหาร', '#1a73e8', 'BAR', 2),
-               ('CAT-RAW', 'วัตถุดิบหลังร้าน', '#5f6368', 'PREP', 3)`
-          ).run();
-
-          db.prepare(
-            `INSERT OR IGNORE INTO suppliers (id, code, name)
-             VALUES ('SUP-001', 'SUP-GENERAL', 'ผู้จำหน่ายทั่วไป (General Supplier)')`
-          ).run();
-        }
-      }
-
-      if (input.businessProfile === 'CONSTRUCTION') {
-        if (countryCode === 'LA') {
-          db.prepare(
-            `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
-             VALUES
-               ('CAT-CONST-CEMENT', 'ຊີມັງ / ດິນຊາຍ / ຫີນ (Cement & Aggregates)', '#b45309', 'NONE', 10),
-               ('CAT-CONST-STEEL', 'ເຫຼັກເສັ້ນ / ເມທັລຊີດ (Steel & Roofing)', '#1d4ed8', 'NONE', 11),
-               ('CAT-CONST-PIPE', 'ທໍ່ PVC / ປະປາ & ໄຟຟ້າ (Plumbing & Electrical)', '#0f766e', 'NONE', 12),
-               ('CAT-CONST-PAINT', 'ສີ / ກະເບື້ອງ & ເຄມີພັນ (Paint, Tiles & Chemicals)', '#7c3aed', 'NONE', 13),
-               ('CAT-CONST-TOOLS', 'ເຄື່ອງມືຊ່າງ & ຮາດແວ (Tools & Hardware)', '#334155', 'NONE', 14)`
-          ).run();
-        } else {
-          db.prepare(
-            `INSERT OR IGNORE INTO categories (id, name, display_color, kitchen_station, sort_order)
-             VALUES
-               ('CAT-CONST-CEMENT', 'ปูนซีเมนต์ / หิน / ทราย', '#b45309', 'NONE', 10),
-               ('CAT-CONST-STEEL', 'เหล็กเส้น / เหล็กรูปพรรณ / หลังคา', '#1d4ed8', 'NONE', 11),
-               ('CAT-CONST-PIPE', 'ท่อ PVC / ประปา & ไฟฟ้า', '#0f766e', 'NONE', 12),
-               ('CAT-CONST-PAINT', 'สีทาอาคาร / กระเบื้อง & เคมีภัณฑ์', '#7c3aed', 'NONE', 13),
-               ('CAT-CONST-TOOLS', 'เครื่องมือช่าง / น็อตสกรู & ฮาร์ดแวร์', '#334155', 'NONE', 14)`
-          ).run();
-        }
+        this.seedLaoDemoCatalogOnDb(db, outletId, input.businessProfile);
+      } else if (!input.loadDemoSampleCatalog) {
+        // Ensure strictly profile-scoped baseline categories & default supplier on Clean Production Start
+        this.ensureBaselineCategoriesForProfileOnDb(db, input.businessProfile, countryCode);
+        db.prepare(
+          `INSERT OR IGNORE INTO suppliers (id, code, name)
+           VALUES ('SUP-001', 'SUP-GENERAL', ?)`
+        ).run(
+          countryCode === 'LA'
+            ? 'ຜູ້ສະໜອງສິນຄ້າທົ່ວໄປ (General Supplier)'
+            : 'ผู้จำหน่ายทั่วไป (General Supplier)'
+        );
       }
 
       db.prepare(

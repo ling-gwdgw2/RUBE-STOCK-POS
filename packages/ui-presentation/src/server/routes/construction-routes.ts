@@ -24,6 +24,7 @@ import {
   sanitizeSalesReturnsForRole,
 } from '../server-rbac-sanitizers.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
+import { assertServerProfileFeature } from '../server-profile-guard.ts';
 
 export async function tryHandleConstructionRoutes(
   ctx: ServerRouteContext,
@@ -35,6 +36,11 @@ export async function tryHandleConstructionRoutes(
   }
 
   await ctx.ensureSeededIfAppropriate();
+  assertServerProfileFeature(
+    ctx.ipc.getVerifiedBusinessProfileMode(),
+    'enableConstructionSuite',
+    'ฟีเจอร์วัสดุก่อสร้างใช้ได้เฉพาะเมื่อเปิดโหมดร้านวัสดุก่อสร้าง (CONSTRUCTION) เท่านั้น'
+  );
 
   // 1. Unified Construction Bootstrap Bundle
   if (method === 'GET' && url.pathname === '/api/construction/bootstrap') {

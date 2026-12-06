@@ -1,11 +1,16 @@
 import type { LocaleCode } from '../../../../shared-contracts/src/currency.ts';
+import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { translateKey } from '../i18n/translations.ts';
 import type { BootstrapPayload, UserRole, WorkspaceTabId } from '../types.ts';
 
 export const SIMULATION_MODE_STORAGE_KEY = 'rube_pos_v3_simulation_mode';
 export const ACTIVE_SESSION_USER_STORAGE_KEY = 'rube_pos_v3_active_session_user_id';
 
-export function getLocalizedRoleLabel(role: UserRole, locale: LocaleCode = 'th'): string {
+export function getLocalizedRoleLabel(
+  role: UserRole,
+  locale: LocaleCode = 'th',
+  profile?: BusinessProfile
+): string {
   switch (role) {
     case 'OWNER':
       return translateKey('role.OWNER', locale);
@@ -16,7 +21,7 @@ export function getLocalizedRoleLabel(role: UserRole, locale: LocaleCode = 'th')
     case 'WAREHOUSE':
       return translateKey('role.WAREHOUSE', locale);
     case 'KITCHEN':
-      return translateKey('role.KITCHEN', locale);
+      return translateKey(profile === 'CONSTRUCTION' ? 'role.YARD' : 'role.KITCHEN', locale);
   }
 }
 

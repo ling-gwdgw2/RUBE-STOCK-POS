@@ -797,7 +797,7 @@ export class SalesShiftDomain {
           Number(heldBill.version ?? 1) !== request.expectedHeldBillVersion
         ) {
           throw new Error(
-            'HTTP 409 บิลพักมีการอัปเดตรายการใหม่ (เช่น ออเดอร์ QR สั่งเพิ่ม) กรุณากดอัปเดตยอดล่าสุดก่อนรับชำระ'
+            'HTTP 409 บิลพักมีการอัปเดตรายการใหม่จากภายนอก กรุณากดอัปเดตยอดล่าสุดก่อนรับชำระ'
           );
         }
         const deficits = this.host.findHeldBillLineDeficits(heldBill.cart, request.lines);

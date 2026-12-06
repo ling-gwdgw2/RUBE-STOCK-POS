@@ -694,12 +694,21 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
     return s;
   }, [bootstrap.catalogDetailed]);
 
+  const otherProfileItemsCount = useMemo(
+    () =>
+      bootstrap.catalogDetailed.filter(
+        (v) => !isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
+      ).length,
+    [bootstrap.catalogDetailed, bootstrap.profile]
+  );
+
   const scopedCatalog = useMemo(() => {
-    const base = showAllProfiles
-      ? bootstrap.catalogDetailed
-      : bootstrap.catalogDetailed.filter((v) =>
-          isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
-        );
+    const base =
+      showAllProfiles && otherProfileItemsCount > 0
+        ? bootstrap.catalogDetailed
+        : bootstrap.catalogDetailed.filter((v) =>
+            isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
+          );
     const q = catalogFilter.trim().toLowerCase();
     if (!q) return base;
     return base.filter(
@@ -708,7 +717,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
         v.sku.toLowerCase().includes(q) ||
         (v.barcode ?? '').toLowerCase().includes(q)
     );
-  }, [bootstrap.catalogDetailed, bootstrap.profile, catalogFilter, showAllProfiles]);
+  }, [bootstrap.catalogDetailed, bootstrap.profile, catalogFilter, otherProfileItemsCount, showAllProfiles]);
 
   const resolvedQueueItems = useMemo<
     Array<{ key: string; entry: BarcodeQueueEntry; item: BarcodeLabelPrintItemDto }>
@@ -770,11 +779,10 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
       if (v) return buildSinglePreview(v);
     }
     if (resolvedPrintItems[0]) return resolvedPrintItems[0];
-    const firstCatalog = scopedCatalog[0] ?? bootstrap.catalogDetailed[0];
+    const firstCatalog = scopedCatalog[0];
     if (!firstCatalog) return null;
     return buildSinglePreview(firstCatalog);
   }, [
-    bootstrap.catalogDetailed,
     money,
     resolvedPrintItems,
     resolvedQueueItems,
@@ -813,7 +821,12 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
   };
 
   const handleBatchAssignMissingEan13 = async () => {
-    const missing = scopedCatalog.filter((v) => !v.barcode && !v.isWeightedScale);
+    const missing = scopedCatalog.filter(
+      (v) =>
+        !v.barcode &&
+        !v.isWeightedScale &&
+        isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
+    );
     if (missing.length === 0) {
       onToast(
         pick(
@@ -1060,19 +1073,25 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
               {pick('ใส่ตามจำนวนสต็อก', 'ໃສ່ຕາມຈຳນວນສະຕັອກ', 'Queue by Stock')}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowAllProfiles((v) => !v)}
-              className={`h-10 rounded-[48px] border px-3 text-[11px] font-medium ${UI_INTERACTION.focusButton} ${
-                showAllProfiles
-                  ? 'border-ink bg-ink text-white'
-                  : 'border-hairline bg-canvas text-ink-muted hover:border-primary'
-              }`}
-            >
-              {showAllProfiles
-                ? pick('ซ่อนต่างโหมด', 'ຊ່ອນຕ່າງໂໝດ', 'Hide Other Modes')
-                : pick('รวมทุกโหมด', 'ລວມທຸກໂໝດ', 'Show All Modes')}
-            </button>
+            {otherProfileItemsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllProfiles((v) => !v)}
+                className={`h-10 rounded-[48px] border px-3 text-[11px] font-medium ${UI_INTERACTION.focusButton} ${
+                  showAllProfiles
+                    ? 'border-ink bg-ink text-white'
+                    : 'border-hairline bg-canvas text-ink-muted hover:border-primary'
+                }`}
+              >
+                {showAllProfiles
+                  ? pick('ซ่อนต่างโหมด', 'ຊ່ອນຕ່າງໂໝດ', 'Hide Other Modes')
+                  : pick(
+                      `รวมทุกโหมด (+${otherProfileItemsCount})`,
+                      `ລວມທຸກໂໝດ (+${otherProfileItemsCount})`,
+                      `Show All Modes (+${otherProfileItemsCount})`
+                    )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1105,7 +1124,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                   >
                     <div className="font-medium text-ink flex items-center gap-1.5 truncate">
                       <span className="truncate">{v.itemName}</span>
-                      {v.isWeightedScale && (
+                      {v.isWeightedScale && bootstrap.featureFlags.enableScaleBarcodeParser && (
                         <span className="inline-flex items-center gap-0.5 rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-[10px] font-medium text-primary-dark shrink-0">
                           <Scale className="h-3 w-3" /> {pick('ตราชั่ง', 'ຊິງຊັ່ງ', 'Scale')}
                         </span>
@@ -1419,7 +1438,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
               >
                 <option value="AUTO">{pick('อัตโนมัติ (EAN-13 / EAN-8 / Code 128)', 'ອັດຕະໂນມັດ (EAN-13 / EAN-8 / Code 128)', 'Auto (EAN-13 / EAN-8 / Code 128)')}</option>
                 <option value="CODE_128">{pick('Code 128 (รองรับตัวอักษร SKU + ตัวเลข)', 'Code 128 (ຮອງຮັບຕົວອັກສອນ SKU + ຕົວເລກ)', 'Code 128 (Alphanumeric SKU & digits)')}</option>
-                <option value="EAN_13">{pick('EAN-13 (ตัวเลข 13 หลักมาตรฐานสากล)', 'EAN-13 (ຕົວເລກ 13 ຫຼັກມາດຕະຖານສາກົນ)', 'EAN-13 (13-digit retail standard)')}</option>
+                <option value="EAN_13">{pick('EAN-13 (ตัวเลข 13 หลักมาตรฐานสากล)', 'EAN-13 (ຕົວເລກ 13 ຫຼັກມາດຕະຖານສາກົນ)', 'EAN-13 (13-digit standard barcode)')}</option>
                 <option value="EAN_8">{pick('EAN-8 (ตัวเลข 8 หลักขนาดเล็ก)', 'EAN-8 (ຕົວເລກ 8 ຫຼັກຂະໜາດນ້ອຍ)', 'EAN-8 (Compact 8-digit)')}</option>
                 <option value="QR_CODE">{pick('QR Code สินค้า (สแกนเร็วแม้ป้ายเล็ก)', 'QR Code ສິນຄ້າ (ສະແກນໄວແມ້ປ້າຍນ້ອຍ)', 'Product QR Code (fast tiny-label scan)')}</option>
               </select>
@@ -1596,7 +1615,11 @@ export const QuickBarcodePrintModal: React.FC<QuickBarcodePrintModalProps> = ({
 
   useEffect(() => {
     if (!open || !variant) return;
-    setScaleMode(variant.isWeightedScale ? 'SCALE_WEIGHT' : 'STANDARD');
+    setScaleMode(
+      variant.isWeightedScale && bootstrap.featureFlags.enableScaleBarcodeParser
+        ? 'SCALE_WEIGHT'
+        : 'STANDARD'
+    );
     setScaleWeightInput('0.500');
     setScalePriceInput(
       variant.priceSatang > 0
@@ -1810,7 +1833,7 @@ export const QuickBarcodePrintModal: React.FC<QuickBarcodePrintModalProps> = ({
           </div>
         )}
 
-        {variant.isWeightedScale && (
+        {variant.isWeightedScale && bootstrap.featureFlags.enableScaleBarcodeParser && (
           <div className="rounded-[4px] border border-hairline bg-surface-1 p-3.5 space-y-2.5">
             <div className="font-medium text-ink flex items-center gap-1.5">
               <Scale className="h-4 w-4 text-primary" />

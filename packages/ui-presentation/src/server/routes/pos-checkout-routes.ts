@@ -30,6 +30,8 @@ import type {
   SplitPaymentLegInput,
 } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { localizeServerMessage } from '../server-error-i18n.ts';
+import { resolveProfileFeatureFlags } from '../../profiles/profile-config.ts';
+import { getServerDefaultOrderTypeForProfile } from '../server-profile-guard.ts';
 import { sanitizeRecentOrdersForRole } from '../server-rbac-sanitizers.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
@@ -477,13 +479,21 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       );
     }
 
+    const activeProfile = ctx.ipc.getVerifiedBusinessProfileMode();
+    const activeFeatureFlags = resolveProfileFeatureFlags(activeProfile);
+    if (body.constructionMeta && activeProfile !== 'CONSTRUCTION') {
+      throw new Error(
+        'HTTP 403 Forbidden: ฟีเจอร์วัสดุก่อสร้างใช้ได้เฉพาะเมื่อเปิดโหมดร้านวัสดุก่อสร้าง (CONSTRUCTION) เท่านั้น'
+      );
+    }
+
     const order = await ctx.ipc.checkoutSalesOrder({
       idempotencyKey,
       outletId,
       terminalId,
       shiftId: resolvedShiftId,
       cashierId: sessionUser?.id ?? body.cashierId ?? 'USR-CASHIER-01',
-      orderType: body.orderType ?? 'TAKEAWAY',
+      orderType: body.orderType ?? getServerDefaultOrderTypeForProfile(activeProfile),
       ...(body.tableOrQueueNo !== undefined ? { tableOrQueueNo: body.tableOrQueueNo } : {}),
       taxMode,
       discountSatang,
@@ -531,17 +541,19 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       commitVerifiedBotSlipHash(h, ctx.usedSlipHashes);
     }
 
-    // Automatically settle table QR orders/service calls and revoke active Table QR session when that table settles its bill
-    const settledTableLabel =
-      body.tableOrQueueNo?.trim() || order.settledHeldBillTableLabel?.trim() || '';
-    if (settledTableLabel) {
-      await ctx.ipc
-        .settleTableQrOrdersAndSessions({
-          outletId,
-          tableLabel: settledTableLabel,
-          actorUserId: sessionUser?.id ?? body.cashierId ?? 'USR-CASHIER-01',
-        })
-        .catch(() => {});
+    // Automatically settle table QR orders/service calls only when Guest QR Ordering is enabled for the active profile
+    if (activeFeatureFlags.enableGuestQrOrdering) {
+      const settledTableLabel =
+        body.tableOrQueueNo?.trim() || order.settledHeldBillTableLabel?.trim() || '';
+      if (settledTableLabel) {
+        await ctx.ipc
+          .settleTableQrOrdersAndSessions({
+            outletId,
+            tableLabel: settledTableLabel,
+            actorUserId: sessionUser?.id ?? body.cashierId ?? 'USR-CASHIER-01',
+          })
+          .catch(() => {});
+      }
     }
 
     const settings = ctx.ipc.getStoreIdentitySettings(outletId);

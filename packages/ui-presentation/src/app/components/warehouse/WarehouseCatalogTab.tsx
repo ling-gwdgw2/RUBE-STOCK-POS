@@ -7,13 +7,15 @@ import { Store, Search, ScanBarcode, Camera, ImagePlus, AlertCircle, Printer, Tr
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import { resolveBackendAssetUrl } from '../../api/pos-transport.ts';
 import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src/fixed-point.ts';
-import { type CatalogVariantDetailDto } from '../../types.ts';
+import { type BusinessProfile, type CatalogVariantDetailDto } from '../../types.ts';
+import { getCategoryDepartment, getWarehouseProfileCopy } from '../../utils/profile-domain.ts';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
 
 import type { WmsSubTab } from './warehouse-types.ts';
 
 export interface WarehouseCatalogTabProps {
+  bootstrapProfile: BusinessProfile;
   busy: boolean;
   catalogFilterMode: "ALL" | "LOW_STOCK" | "PAUSED";
   catalogSearch: string;
@@ -44,6 +46,7 @@ export interface WarehouseCatalogTabProps {
 }
 
 export const WarehouseCatalogTab: React.FC<WarehouseCatalogTabProps> = ({
+  bootstrapProfile,
   busy,
   catalogFilterMode,
   catalogSearch,
@@ -72,7 +75,8 @@ export const WarehouseCatalogTab: React.FC<WarehouseCatalogTabProps> = ({
   unitCost,
   warehouseScanInput,
 }) => {
-  const { money, pick } = useI18n();
+  const { locale, money, pick } = useI18n();
+  const profileCopy = getWarehouseProfileCopy(bootstrapProfile, locale);
   return (
 <>
       {subTab === 'CATALOG' && (
@@ -92,13 +96,7 @@ export const WarehouseCatalogTab: React.FC<WarehouseCatalogTabProps> = ({
                 <h3 className="font-google-display text-[20px] font-normal text-ink">
                   {profileMeta.catalogTitleThai} ({outletId})
                 </h3>
-                <p className="text-xs text-ink-muted mt-0.5">
-                  {pick(
-                    'ยิงปืนบาร์โค้ดที่ตัวสินค้าได้เลยเพื่อเปิดแก้ไข หรือเพิ่มสินค้าใหม่พร้อมใส่รูปภาพและลบรายการได้ยืดหยุ่น',
-                    'ຍິງປືນບາໂຄດທີ່ສິນຄ້າໄດ້ເລີຍເພື່ອແກ້ໄຂ ຫຼື ເພີ່ມສິນຄ້າໃໝ່ພ້ອມຮູບພາບ ແລະ ລຶບລາຍການໄດ້ຍືດຫຍຸ່ນ',
-                    'Scan any item barcode to edit directly, or add new products with photos and flexible delete'
-                  )}
-                </p>
+                <p className="text-xs text-ink-muted mt-0.5">{profileCopy.catalogSubtitle}</p>
               </div>
               <div className="relative w-full sm:w-80">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-muted" />
@@ -231,16 +229,8 @@ export const WarehouseCatalogTab: React.FC<WarehouseCatalogTabProps> = ({
                   <tr>
                     <td colSpan={7} className="py-12 text-center text-ink-muted">
                       {catalogSearch.trim()
-                        ? pick(
-                          'ไม่พบสินค้าหรือวัตถุดิบที่ตรงกับคำค้นหา',
-                          'ບໍ່ພົບສິນຄ້າ ຫຼື ວັດຖຸດິບທີ່ກົງກັບຄຳຄົ້ນຫາ',
-                          'No matching products or raw materials found'
-                        )
-                        : pick(
-                          'ยังไม่มีรายการสินค้า/วัตถุดิบในคลัง — กดปุ่ม "+ เพิ่มสินค้า / วัตถุดิบใหม่" มุมขวาบนเพื่อเริ่มต้น',
-                          'ຍັງບໍ່ມີສິນຄ້າ/ວັດຖຸດິບໃນສາງ — ກົດປຸ່ມ "+ ເພີ່ມສິນຄ້າ / ວັດຖຸດິບໃໝ່" ມຸມຂວາເທິງເພື່ອເລີ່ມຕົ້ນ',
-                          'Catalog is empty — click "+ New Product / Material" at the top right to start'
-                        )}
+                        ? profileCopy.catalogSearchNoMatch
+                        : profileCopy.catalogEmptyHint}
                     </td>
                   </tr>
                 ) : (
@@ -289,23 +279,40 @@ export const WarehouseCatalogTab: React.FC<WarehouseCatalogTabProps> = ({
                           </div>
                         </td>
                         <td className="py-3 px-4 space-y-1">
-                          <div className="inline-flex items-center gap-1.5 rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] text-ink">
-                            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                            {v.categoryName}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] text-ink">
+                              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                              {v.categoryName}
+                            </span>
+                            {(bootstrapProfile === 'HOSPITALITY' || bootstrapProfile === 'HYBRID') &&
+                              getCategoryDepartment({
+                                id: v.categoryId ?? '',
+                                kitchenStation: v.kitchenStation,
+                              }) === 'RAW_MATERIAL' && (
+                                <span className="rounded-[4px] border border-hairline bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                                  {pick('วัตถุดิบหลังร้าน', 'ວັດຖຸດິບຫຼັງຮ້ານ', 'Ingredient')}
+                                </span>
+                              )}
                           </div>
                           <div className="text-[11px] text-ink-muted">
                             {v.useProduction
                               ? pick('Pre-Built ต้มเตรียมขาย', 'Pre-Built ຕົ້ມກຽມຂາຍ', 'Pre-Built Prep Batch')
                               : v.isComposite
-                                ? pick('เมนูผูกสูตร BOM ตัดสด', 'ເມນູຜູກສູດ BOM ຕັດສົດ', 'Live BOM Recipe')
+                                ? bootstrapProfile === 'CONSTRUCTION'
+                                  ? pick('ชุดประกอบ / ผสมสี (BOM)', 'ຊຸດປະກອບ / ປະສົມສີ (BOM)', 'Kit / Assembly (BOM)')
+                                  : pick('เมนูผูกสูตร BOM ตัดสด', 'ເມນູຜູກສູດ BOM ຕັດສົດ', 'Live BOM Recipe')
                                 : v.isWeightedScale
-                                  ? pick('สินค้าชั่งน้ำหนักสด EAN-13', 'ສິນຄ້າຊັ່ງນ້ຳໜັກສົດ EAN-13', 'Weighted Scale EAN-13')
-                                  : pick('ตัดสต็อกรายชิ้นโดยตรง', 'ຕັດສະຕັອກລາຍຊິ້ນໂດຍກົງ', 'Direct Unit Deduction')}
+                                  ? profileCopy.weightedScaleBadge
+                                  : profileCopy.directStockLabel}
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right tabular-nums-google">
                           {v.isComposite && !v.useProduction ? (
-                            <span className="text-ink-muted">{pick('ตามวัตถุดิบ', 'ຕາມວັດຖຸດິບ', 'By Ingredients')}</span>
+                            <span className="text-ink-muted">
+                              {bootstrapProfile === 'CONSTRUCTION'
+                                ? pick('ตามชิ้นส่วน', 'ຕາມຊິ້ນສ່ວນ', 'By Parts')
+                                : pick('ตามวัตถุดิบ', 'ຕາມວັດຖຸດິບ', 'By Ingredients')}
+                            </span>
                           ) : (
                             <div>
                               <span className="text-sm font-medium text-ink">

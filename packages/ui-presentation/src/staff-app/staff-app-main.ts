@@ -25,10 +25,12 @@ import {
 } from '../app/utils/camera-barcode-decoder.ts';
 
 type UiLang = 'lo' | 'th' | 'en';
+type StoreProfile = 'RETAIL' | 'HOSPITALITY' | 'HYBRID' | 'CONSTRUCTION';
 
 interface StaffSessionPayload {
   storeName: string;
   outletId: string;
+  businessProfile?: StoreProfile | undefined;
   currencyCode: 'THB' | 'LAK';
   countryCode: 'TH' | 'LA';
   defaultLocale: UiLang;
@@ -53,6 +55,85 @@ const UNIT_PRESETS_BY_LANG: Record<UiLang, readonly string[]> = {
   th: ['ชิ้น', 'ขวด', 'ซอง', 'แพ็ค', 'กล่อง', 'กก.'],
   en: ['pcs', 'bottle', 'pack', 'box', 'bag', 'kg'],
 };
+
+const CONSTRUCTION_UNIT_PRESETS_BY_LANG: Record<UiLang, readonly string[]> = {
+  lo: ['ຖົງ', 'ເສັ້ນ', 'ແຜ່ນ', 'ອັນ', 'ກ່ອງ', 'ກກ.'],
+  th: ['ถุง', 'เส้น', 'แผ่น', 'ชิ้น', 'กล่อง', 'กก.'],
+  en: ['bag', 'bar', 'sheet', 'pcs', 'box', 'kg'],
+};
+
+const HOSPITALITY_UNIT_PRESETS_BY_LANG: Record<UiLang, readonly string[]> = {
+  lo: ['ຈອກ', 'ຈານ', 'ກຣາມ', 'ມລ.', 'ກກ.', 'ຖົງ'],
+  th: ['แก้ว', 'จาน', 'กรัม', 'มล.', 'กก.', 'ถุง'],
+  en: ['cup', 'plate', 'g', 'ml', 'kg', 'bag'],
+};
+
+function resolveUnitPresetsForSession(
+  activeSession: StaffSessionPayload | null,
+  uiLang: UiLang
+): readonly string[] {
+  if (
+    activeSession &&
+    Array.isArray(activeSession.unitPresets) &&
+    activeSession.unitPresets.length > 0 &&
+    uiLang === activeSession.defaultLocale
+  ) {
+    return activeSession.unitPresets;
+  }
+  const profile = activeSession?.businessProfile;
+  if (profile === 'CONSTRUCTION') return CONSTRUCTION_UNIT_PRESETS_BY_LANG[uiLang];
+  if (profile === 'HOSPITALITY') return HOSPITALITY_UNIT_PRESETS_BY_LANG[uiLang];
+  return UNIT_PRESETS_BY_LANG[uiLang];
+}
+
+function getProfileItemNamePlaceholder(
+  profile: StoreProfile | undefined,
+  uiLang: UiLang,
+  fallback: string
+): string {
+  if (profile === 'CONSTRUCTION') {
+    if (uiLang === 'lo') return 'ເຊັ່ນ ປູນຊີເມັນ 50 ກກ. ຫຼື ເຫຼັກຂໍ້ອ້ອຍ DB12';
+    if (uiLang === 'en') return 'e.g. Portland Cement 50kg or Rebar DB12';
+    return 'เช่น ปูนซีเมนต์ 50 กก. หรือ เหล็กข้ออ้อย DB12';
+  }
+  if (profile === 'HOSPITALITY') {
+    if (uiLang === 'lo') return 'ເຊັ່ນ ເມັດກາເຟ 1 ກກ. ຫຼື ຊານົມໄຂ່ມຸກ';
+    if (uiLang === 'en') return 'e.g. Arabica Beans 1kg or Iced Latte';
+    return 'เช่น เมล็ดกาแฟ 1 กก. หรือ ชานมไข่มุก';
+  }
+  return fallback;
+}
+
+function getProfileNotesPlaceholder(
+  profile: StoreProfile | undefined,
+  uiLang: UiLang,
+  fallback: string
+): string {
+  if (profile === 'CONSTRUCTION') {
+    if (uiLang === 'lo') return 'ເຊັ່ນ ໂຊນລານ A-01 ຮັບຈາກສາງ';
+    if (uiLang === 'en') return 'e.g. Yard bin A-01, pallet batch';
+    return 'เช่น โซนลาน A-01 ล็อตใหม่';
+  }
+  if (profile === 'HOSPITALITY') {
+    if (uiLang === 'lo') return 'ເຊັ່ນ ວາງຊັ້ນຄົວເຢັນ / ຕູ້ແຊ່';
+    if (uiLang === 'en') return 'e.g. Kitchen chiller shelf / cold storage';
+    return 'เช่น วางชั้นครัวเย็น / ตู้แช่วัตถุดิบ';
+  }
+  return fallback;
+}
+
+function getOnlineFoundTitle(
+  profile: StoreProfile | undefined,
+  uiLang: UiLang,
+  defaultTitle: string
+): string {
+  if (profile === 'CONSTRUCTION') {
+    if (uiLang === 'lo') return 'ດຶງຊື່ສິນຄ້າອັດຕະໂນມັດຈາກຖານຂໍ້ມູນອອນໄລນ໌ແລ້ວ';
+    if (uiLang === 'en') return 'Auto-filled from online barcode database';
+    return 'ดึงชื่อสินค้าอัตโนมัติจากฐานข้อมูลออนไลน์แล้ว';
+  }
+  return defaultTitle;
+}
 
 const I18N: Record<UiLang, Record<string, string>> = {
   th: {
@@ -609,7 +690,7 @@ function bootStaffScannerApp(): void {
     }
     const unitEl = document.getElementById('unitInput') as HTMLInputElement | null;
     if (unitEl) {
-      unitEl.value = UNIT_PRESETS_BY_LANG[lang][0] || 'ชิ้น';
+      unitEl.value = resolveUnitPresetsForSession(session, lang)[0] || 'ชิ้น';
     }
     const qtyEl = document.getElementById('qtyInput') as HTMLInputElement | null;
     if (qtyEl) qtyEl.value = '1';
@@ -871,7 +952,7 @@ function bootStaffScannerApp(): void {
       } else if (currentLookup.tier === 'OPEN_FOOD_FACTS' && currentLookup.suggestion) {
         host.className = 'lookup-card lookup-auto';
         host.innerHTML = `
-          <div class="lookup-title">✨ ${escapeHtml(tr('foundOffTitle'))}</div>
+          <div class="lookup-title">✨ ${escapeHtml(getOnlineFoundTitle(session.businessProfile, lang, tr('foundOffTitle')))}</div>
           <div class="lookup-meta">${escapeHtml(currentLookup.suggestion.itemName)}</div>
         `;
       } else {
@@ -956,7 +1037,7 @@ function bootStaffScannerApp(): void {
       if (notesEl) notesEl.value = '';
       if (qtyEl) qtyEl.value = '1';
       if (unitEl) {
-        unitEl.value = UNIT_PRESETS_BY_LANG[lang][0] || 'ชิ้น';
+        unitEl.value = resolveUnitPresetsForSession(session, lang)[0] || 'ชิ้น';
       }
 
       if (result.tier === 'LOCAL_STORE' && result.existingVariant) {
@@ -1229,12 +1310,22 @@ function bootStaffScannerApp(): void {
           .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
           .join('')
       : `<option value="">--</option>`;
-    const langUnitPresets = UNIT_PRESETS_BY_LANG[lang];
+    const langUnitPresets = resolveUnitPresetsForSession(session, lang);
     const unitChips = langUnitPresets
       .map(
         (u) => `<button type="button" class="chip" data-unit="${escapeHtml(u)}">${escapeHtml(u)}</button>`
       )
       .join('');
+    const itemNamePlaceholder = getProfileItemNamePlaceholder(
+      session.businessProfile,
+      lang,
+      tr('itemNamePlaceholder')
+    );
+    const notesPlaceholder = getProfileNotesPlaceholder(
+      session.businessProfile,
+      lang,
+      tr('notesPlaceholder')
+    );
 
     root.innerHTML = `
       <header class="top-bar">
@@ -1291,7 +1382,7 @@ function bootStaffScannerApp(): void {
           <form id="draftForm" class="card form-stack">
             <label class="field">
               <span>${escapeHtml(tr('itemNameLabel'))}</span>
-              <input id="itemNameInput" type="text" required placeholder="${escapeHtml(tr('itemNamePlaceholder'))}" class="input" />
+              <input id="itemNameInput" type="text" required placeholder="${escapeHtml(itemNamePlaceholder)}" class="input" />
             </label>
 
             <div class="grid-2">
@@ -1338,7 +1429,7 @@ function bootStaffScannerApp(): void {
 
             <label class="field">
               <span>${escapeHtml(tr('notesLabel'))}</span>
-              <input id="notesInput" type="text" placeholder="${escapeHtml(tr('notesPlaceholder'))}" class="input" />
+              <input id="notesInput" type="text" placeholder="${escapeHtml(notesPlaceholder)}" class="input" />
             </label>
 
             <div class="submit-row">

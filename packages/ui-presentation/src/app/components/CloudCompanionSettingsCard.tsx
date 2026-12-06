@@ -26,6 +26,7 @@ import {
   type CloudCompanionStatusDto,
   type CloudPairingStartResponseDto,
 } from '../../../../shared-contracts/src/cloud-companion.ts';
+import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { sanitizePinInput } from '../utils/keyboard-digits.ts';
@@ -67,6 +68,7 @@ function formatSizeMbIntegerMath(sizeBytes: number): string {
 
 export interface CloudCompanionSettingsCardProps {
   outletId?: string;
+  profile?: BusinessProfile | undefined;
   initialStatus?: CloudCompanionStatusDto | undefined;
   isOwner: boolean;
   categoryBreadcrumb?: string | undefined;
@@ -76,6 +78,7 @@ export interface CloudCompanionSettingsCardProps {
 
 export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProps> = ({
   outletId = 'OUTLET-HQ',
+  profile,
   initialStatus,
   isOwner,
   categoryBreadcrumb,
@@ -609,7 +612,15 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
 
         <SettingsRow
           labelId={`${uid}-alert-lowstock`}
-          label={pick('แจ้งเตือนเมื่อสินค้าหรือวัตถุดิบใกล้หมด', 'ແຈ້ງເຕືອນເມື່ອສິນຄ້າ ຫຼື ວັດຖຸດິບໃກ້ໝົດ', 'Low stock alert')}
+          label={
+            profile === 'RETAIL' || profile === 'CONSTRUCTION'
+              ? pick('แจ้งเตือนเมื่อสินค้าใกล้หมด', 'ແຈ້ງເຕືອນເມື່ອສິນຄ້າໃກ້ໝົດ', 'Low stock alert')
+              : pick(
+                  'แจ้งเตือนเมื่อสินค้าหรือวัตถุดิบใกล้หมด',
+                  'ແຈ້ງເຕືອນເມື່ອສິນຄ້າ ຫຼື ວັດຖຸດິບໃກ້ໝົດ',
+                  'Low stock alert'
+                )
+          }
           description={pick(
             'แจ้งเตือนเมื่อยอดคงเหลือลดต่ำกว่าที่ตั้งไว้',
             'ແຈ້ງເຕືອນເມື່ອຍອດຄົງເຫຼືອຫຼຸດຕ່ຳກວ່າທີ່ຕັ້ງໄວ້',

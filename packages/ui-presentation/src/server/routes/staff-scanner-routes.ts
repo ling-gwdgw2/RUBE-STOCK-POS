@@ -18,6 +18,7 @@ import {
   type StaffScannerConfigDto,
 } from '../../../../shared-contracts/src/staff-scanner.ts';
 import { localizeServerMessage } from '../server-error-i18n.ts';
+import { isServerVariantInProfile } from '../server-profile-guard.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 interface ApproveDraftOverrides {
@@ -122,8 +123,25 @@ async function approveSingleDraftLocked(
     (categoryId ? allCategories.find((c) => c.id === categoryId)?.name ?? '' : '');
 
   const fiscal = ctx.ipc.getFiscalConfig();
+  const activeProfile = ctx.ipc.getVerifiedBusinessProfileMode();
   const fallbackUnit =
-    fiscal.uiLocale === 'lo' ? 'ອັນ' : fiscal.uiLocale === 'en' ? 'pcs' : 'ชิ้น';
+    activeProfile === 'CONSTRUCTION'
+      ? fiscal.uiLocale === 'lo'
+        ? 'ຖົງ'
+        : fiscal.uiLocale === 'en'
+          ? 'bag'
+          : 'ถุง'
+      : activeProfile === 'HOSPITALITY'
+        ? fiscal.uiLocale === 'lo'
+          ? 'ຈອກ'
+          : fiscal.uiLocale === 'en'
+            ? 'cup'
+            : 'แก้ว'
+        : fiscal.uiLocale === 'lo'
+          ? 'ອັນ'
+          : fiscal.uiLocale === 'en'
+            ? 'pcs'
+            : 'ชิ้น';
   const unitName = (overrides?.unitName ?? draft.unitName).trim() || fallbackUnit;
   const priceSatang = assertPositiveSafeInt(
     overrides?.priceSatang ?? draft.priceSatang,
@@ -140,12 +158,16 @@ async function approveSingleDraftLocked(
   const notes = (overrides?.notes ?? draft.notes).trim();
 
   const existingVariants = ctx.ipc.listCatalogVariantsDetailed(targetOutletId);
+  const profileScopedVariants = existingVariants.filter((v) =>
+    isServerVariantInProfile(v, activeProfile, 'WAREHOUSE')
+  );
   const draftKey = normalizeKey(draft.barcode);
 
-  // Cross-mode Construction UOM Pack Barcode check (`variant_uom_packs.barcode`):
-  const matchedUomPackRecord = ctx.ipc.findUomPackByBarcode(draft.barcode);
+  // Construction UOM Pack Barcode check (`variant_uom_packs.barcode`) — strictly gated to CONSTRUCTION profile:
+  const matchedUomPackRecord =
+    activeProfile === 'CONSTRUCTION' ? ctx.ipc.findUomPackByBarcode(draft.barcode) : null;
   const uomPackParentVariant = matchedUomPackRecord
-    ? existingVariants.find((v) => v.id === matchedUomPackRecord.variantId)
+    ? profileScopedVariants.find((v) => v.id === matchedUomPackRecord.variantId)
     : undefined;
 
   if (matchedUomPackRecord && draft.mode === 'CREATE' && !draft.matchedUomPack) {
@@ -157,7 +179,7 @@ async function approveSingleDraftLocked(
   // Zero-trust: `existingVariantId` comes from the staff phone. Only honour it when that variant's
   // barcode, SKU, or UOM pack barcode actually matches the scanned barcode.
   const claimedVariant = draft.existingVariantId
-    ? existingVariants.find((v) => v.id === draft.existingVariantId)
+    ? profileScopedVariants.find((v) => v.id === draft.existingVariantId)
     : undefined;
   const claimedIsConsistent =
     claimedVariant !== undefined &&
@@ -169,8 +191,8 @@ async function approveSingleDraftLocked(
   const matchedExisting = isUomPackReceive
     ? uomPackParentVariant
     : (claimedIsConsistent ? claimedVariant : undefined) ??
-      existingVariants.find((v) => normalizeKey(v.barcode) === draftKey) ??
-      existingVariants.find((v) => normalizeKey(v.sku) === draftKey);
+      profileScopedVariants.find((v) => normalizeKey(v.barcode) === draftKey) ??
+      profileScopedVariants.find((v) => normalizeKey(v.sku) === draftKey);
 
   const isUpdate = Boolean(matchedExisting);
 

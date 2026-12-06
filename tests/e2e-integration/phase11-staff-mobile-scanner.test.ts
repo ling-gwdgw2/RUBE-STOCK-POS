@@ -1001,6 +1001,12 @@ describe('Phase 11: Staff Mobile Barcode Scanner, Local HTTPS, 3-Tier Lookup & D
 
     try {
       const { url: posBase } = await app.start(0, '127.0.0.1');
+      const switchRes = await fetch(`${posBase}/api/profile/switch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile: 'CONSTRUCTION' }),
+      });
+      assert.equal(switchRes.status, 200);
       const staffPort = await getFreePort();
       const cfgRes = await fetch(`${posBase}/api/staff-scanner/config`, {
         method: 'POST',

@@ -3,6 +3,7 @@ import { Delete, KeyRound, RotateCcw, ShieldAlert, ShieldCheck, X } from 'lucide
 import type { LocaleCode } from '../../../../shared-contracts/src/currency.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { pickLocaleText, useI18n } from '../i18n/index.tsx';
+import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
 import type { StaffUserDto } from '../types.ts';
 import { resolveDigitFromKeyboardEvent } from '../utils/keyboard-digits.ts';
 import { canApproveVoidWithoutOverride } from '../utils/rbac.ts';
@@ -26,6 +27,7 @@ interface VoidOrderAuthModalProps {
   open: boolean;
   order: VoidTargetOrderSummary | null;
   currentUser: StaffUserDto;
+  profile?: BusinessProfile | undefined;
   onClose: () => void;
   onVoidAuthorized: (params: {
     salesOrderId: string;
@@ -80,8 +82,89 @@ function getSalesVoidReasonPresets(
 }
 
 function getHeldBillVoidReasonPresets(
-  locale: LocaleCode
+  locale: LocaleCode,
+  profile?: BusinessProfile
 ): ReadonlyArray<{ id: string; label: string }> {
+  if (profile === 'RETAIL') {
+    return [
+      {
+        id: 'CUSTOMER_CANCEL_RETAIL',
+        label: pickLocaleText(
+          locale,
+          'ลูกค้าเปลี่ยนใจ / ไม่รับสินค้าแล้ว',
+          'ລູກຄ້າປ່ຽນໃຈ / ບໍ່ຮັບສິນຄ້າແລ້ວ',
+          'Customer changed mind / cancelled purchase'
+        ),
+      },
+      {
+        id: 'SCAN_WRONG_ITEM',
+        label: pickLocaleText(
+          locale,
+          'สแกนสินค้าผิด / พักบิลซ้ำ',
+          'ສະແກນສິນຄ້າຜິດ / ພັກບິນຊ້ຳ',
+          'Scanned wrong item / duplicate held bill'
+        ),
+      },
+      {
+        id: 'OUT_OF_STOCK_RETAIL',
+        label: pickLocaleText(
+          locale,
+          'สินค้าหมด / ไม่ครบตามจำนวน',
+          'ສິນຄ້າໝົດ / ບໍ່ຄົບຕາມຈຳນວນ',
+          'Item out of stock / insufficient quantity'
+        ),
+      },
+      {
+        id: 'CUSTOM',
+        label: pickLocaleText(
+          locale,
+          'ระบุเหตุผลอื่นเพิ่มเติม',
+          'ລະບຸເຫດຜົນອື່ນເພີ່ມເຕີມ',
+          'Specify another reason'
+        ),
+      },
+    ];
+  }
+  if (profile === 'CONSTRUCTION') {
+    return [
+      {
+        id: 'CUSTOMER_CANCEL_CONST',
+        label: pickLocaleText(
+          locale,
+          'ลูกค้า/ช่างขอยกเลิกรายการหรือปรับแบบหน้างาน',
+          'ລູກຄ້າ/ຊ່າງຂໍຍົກເລີກລາຍການ ຫຼື ປັບແບບໜ້າງານ',
+          'Customer/contractor cancelled or revised order'
+        ),
+      },
+      {
+        id: 'OUT_OF_STOCK_YARD',
+        label: pickLocaleText(
+          locale,
+          'ลานวัสดุแจ้งของหมด / สต็อกไม่พอจัดส่ง',
+          'ລານວັດສະດຸແຈ້ງຂອງໝົດ / ສະຕັອກບໍ່ພໍຈັດສົ່ງ',
+          'Yard out of stock / cannot fulfill load'
+        ),
+      },
+      {
+        id: 'DUPLICATE_HELD_CONST',
+        label: pickLocaleText(
+          locale,
+          'เปิดบิลซ้ำ / เปลี่ยนลูกค้าหรือหน้างาน',
+          'ເປີດບິນຊ້ຳ / ປ່ຽນລູກຄ້າ ຫຼື ໜ້າງານ',
+          'Duplicate bill / wrong customer or site'
+        ),
+      },
+      {
+        id: 'CUSTOM',
+        label: pickLocaleText(
+          locale,
+          'ระบุเหตุผลอื่นเพิ่มเติม',
+          'ລະບຸເຫດຜົນອື່ນເພີ່ມເຕີມ',
+          'Specify another reason'
+        ),
+      },
+    ];
+  }
   return [
     {
       id: 'CUSTOMER_CANCEL_TABLE',
@@ -126,6 +209,7 @@ export const VoidOrderAuthModal: React.FC<VoidOrderAuthModalProps> = ({
   open,
   order,
   currentUser,
+  profile,
   onClose,
   onVoidAuthorized,
 }) => {
@@ -138,8 +222,8 @@ export const VoidOrderAuthModal: React.FC<VoidOrderAuthModalProps> = ({
     () =>
       mode === 'SALES_ORDER_VOID'
         ? getSalesVoidReasonPresets(locale)
-        : getHeldBillVoidReasonPresets(locale),
-    [locale, mode]
+        : getHeldBillVoidReasonPresets(locale, profile),
+    [locale, mode, profile]
   );
 
   const [selectedPresetId, setSelectedPresetId] = useState<string>(reasonPresets[0]!.id);
@@ -152,15 +236,15 @@ export const VoidOrderAuthModal: React.FC<VoidOrderAuthModalProps> = ({
     if (open) {
       const nextPresets =
         (order?.mode ?? 'SALES_ORDER_VOID') === 'SALES_ORDER_VOID'
-          ? getSalesVoidReasonPresets('th')
-          : getHeldBillVoidReasonPresets('th');
+          ? getSalesVoidReasonPresets(locale)
+          : getHeldBillVoidReasonPresets(locale, profile);
       setSelectedPresetId(nextPresets[0]!.id);
       setCustomNote('');
       setManagerPin('');
       setErrorMsg(null);
       setSubmitting(false);
     }
-  }, [open, order?.salesOrderId, order?.mode]);
+  }, [locale, open, order?.salesOrderId, order?.mode, profile]);
 
   const appendDigit = useCallback((digit: string) => {
     setErrorMsg(null);

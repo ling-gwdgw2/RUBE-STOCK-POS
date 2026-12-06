@@ -8,6 +8,7 @@ import { formatMicroUnitCostForInput } from '../../../../../shared-contracts/src
 import { Plus, X, Printer } from 'lucide-react';
 import { type BootstrapPayload, type CatalogVariantDetailDto, type VariantUomPackDto } from '../../types.ts';
 import { type BarcodeQueueEntry } from '../BarcodeLabelPrintWorkspace.tsx';
+import { getWarehouseProfileCopy } from '../../utils/profile-domain.ts';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
 
@@ -63,7 +64,8 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
   subTab,
   unitCost,
 }) => {
-  const { money, pick } = useI18n();
+  const { locale, money, pick } = useI18n();
+  const profileCopy = getWarehouseProfileCopy(bootstrap.profile, locale);
   return (
 <>
       {subTab === 'PO_LANDED' && (
@@ -131,11 +133,7 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
 
               {purchasableVariants.length === 0 ? (
                 <div className="rounded-[8px] bg-primary-soft p-4 text-xs text-ink">
-                  {pick(
-                    'ยังไม่มีสินค้าหรือวัตถุดิบที่รับเข้าสต็อกได้ กรุณาเพิ่มรายการในแท็บ "ทะเบียนสินค้า & คลัง" ก่อนออกใบ PO',
-                    'ຍັງບໍ່ມີສິນຄ້າ ຫຼື ວັດຖຸດິບທີ່ຮັບເຂົ້າສະຕັອກໄດ້ ກະລຸນາເພີ່ມໃນແທັບ "ທະບຽນສິນຄ້າ & ສາງ" ກ່ອນອອກໃບ PO',
-                    'No stockable items yet — add items in the "Catalog & Stock" tab before creating a PO'
-                  )}
+                  {profileCopy.poEmptyCatalogHint}
                 </div>
               ) : (
                 poLines.map((line, idx) => {
@@ -162,13 +160,11 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
                         }}
                         className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                       >
-                        {bootstrap.catalogDetailed
-                          .filter((v) => !v.isComposite || v.useProduction)
-                          .map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.itemName} ({v.unitName})
-                            </option>
-                          ))}
+                        {purchasableVariants.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.itemName} ({v.unitName})
+                          </option>
+                        ))}
                       </select>
                     </div>
                     {purchasablePacks.length > 0 && (
@@ -254,9 +250,7 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
                       ...prev,
                       {
                         costType: 'HANDLING',
-                        description: isLaos
-                          ? pick('ค่ายกของ/แช่เย็น', 'ຄ່າຈັດການ/ແຊ່ເຢັນ', 'Handling / Cold Storage')
-                          : pick('ค่ายกของ/แช่เย็น', 'ຄ່າຈັດການ/ແຊ່ເຢັນ', 'Handling / Cold Storage'),
+                        description: profileCopy.poDefaultHandlingDesc,
                         amountBahtInput: isLaos ? '20000' : '100.00',
                       },
                     ])

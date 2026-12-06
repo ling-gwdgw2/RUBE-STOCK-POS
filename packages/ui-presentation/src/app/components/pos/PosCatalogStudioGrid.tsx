@@ -8,6 +8,7 @@
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { Maximize2, Plus, Search } from 'lucide-react';
 import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src/fixed-point.ts';
+import type { BusinessProfile } from '../../../../../shared-contracts/src/ipc-commands.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import type { CatalogVariantDetailDto } from '../../types.ts';
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
@@ -18,6 +19,7 @@ export interface PosCatalogStudioGridProps {
   handleProductSelect: (variant: CatalogVariantDetailDto) => void;
   inCartQtyByVariant: Map<string, number>;
   posSubView: 'STUDIO_CARDS' | 'SCAN_LEDGER' | 'HELD_BILLS' | 'QR_ORDERS' | 'ORDER_HISTORY';
+  profile?: BusinessProfile | undefined;
   searchQuery: string;
   selectedCategoryId: string;
   sellableCatalog: CatalogVariantDetailDto[];
@@ -30,6 +32,7 @@ export const PosCatalogStudioGrid: React.FC<PosCatalogStudioGridProps> = ({
   handleProductSelect,
   inCartQtyByVariant,
   posSubView,
+  profile,
   searchQuery,
   selectedCategoryId,
   sellableCatalog,
@@ -100,7 +103,9 @@ export const PosCatalogStudioGrid: React.FC<PosCatalogStudioGridProps> = ({
               const topCategoryLabel =
                 (item.categoryId ? categoriesById?.get(item.categoryId) : undefined) ??
                 (item.isComposite
-                  ? pick('สูตร BOM', 'ສູດ BOM', 'BOM Recipe')
+                  ? profile === 'CONSTRUCTION'
+                    ? pick('ชุดประกอบ', 'ຊຸດປະກອບ', 'Kit')
+                    : pick('สูตร BOM', 'ສູດ BOM', 'BOM Recipe')
                   : item.isWeightedScale
                     ? pick('ชั่งน้ำหนัก', 'ຊັ່ງນ້ຳໜັກ', 'Weighted')
                     : item.sku);
@@ -158,6 +163,7 @@ export const PosCatalogStudioGrid: React.FC<PosCatalogStudioGridProps> = ({
                     <ProductEditorialArtwork
                       item={item}
                       inCartQtyMilli={inCartQty}
+                      profile={profile}
                       priority={idx < 6}
                     />
                   </div>
@@ -187,7 +193,9 @@ export const PosCatalogStudioGrid: React.FC<PosCatalogStudioGridProps> = ({
                           }`}
                         >
                           {item.isComposite && !item.useProduction
-                            ? pick('· สูตร BOM', '· ສູດ BOM', '· BOM')
+                            ? profile === 'CONSTRUCTION'
+                              ? pick('· ชุดประกอบ', '· ຊຸດປະກອບ', '· Kit')
+                              : pick('· สูตร BOM', '· ສູດ BOM', '· BOM')
                             : outOfStock
                               ? pick('· หมดสต็อก', '· ໝົດສະຕັອກ', '· 0 left')
                               : `· ${formatMilliUnitsToQtyString(item.inStockMilli, item.unitName).replace(/\.000 /, ' ')}`}

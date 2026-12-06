@@ -1,6 +1,6 @@
 {
   "name": "rube-stock-pos-monorepo",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "type": "module",
   "private": true,
   "description": "RUBE-STOCK-POS v3.1 Unified Local-First Warehouse & POS System Monorepo",
@@ -23,7 +23,8 @@
     "build:ui": "npm run build:guest && npm run build:staff && vite build --config packages/ui-presentation/vite.config.mjs",
     "tauri:dev": "cargo run --manifest-path src-tauri/Cargo.toml",
     "tauri:build": "npx tauri build",
-    "test": "node --test tests/property-invariants/accounting-invariants.test.ts tests/e2e-integration/phase0-assembly.test.ts tests/e2e-integration/phase1-warehouse-assembly.test.ts tests/e2e-integration/phase2-pos-assembly.test.ts tests/e2e-integration/phase3-cluster-resilience-assembly.test.ts tests/e2e-integration/phase4-security-chaos-soak-assembly.test.ts tests/e2e-integration/phase5-production-release-assembly.test.ts tests/e2e-integration/section6-hil-assembly-checklist.test.ts tests/e2e-integration/phase6-interactive-ui-server.test.ts tests/e2e-integration/phase7-lao-country-support.test.ts tests/e2e-integration/phase8-local-qr-ordering.test.ts tests/e2e-integration/phase9-barcode-printing.test.ts tests/e2e-integration/phase10-cloud-pwa-autoupdate.test.ts tests/e2e-integration/phase11-checkout-shift-inventory-hardening.test.ts tests/e2e-integration/phase12-construction-materials.test.ts tests/e2e-integration/phase11-staff-mobile-scanner.test.ts",
+    "test": "node --test tests/property-invariants/accounting-invariants.test.ts tests/e2e-integration/phase0-assembly.test.ts tests/e2e-integration/phase1-warehouse-assembly.test.ts tests/e2e-integration/phase2-pos-assembly.test.ts tests/e2e-integration/phase3-cluster-resilience-assembly.test.ts tests/e2e-integration/phase4-security-chaos-soak-assembly.test.ts tests/e2e-integration/phase5-production-release-assembly.test.ts tests/e2e-integration/section6-hil-assembly-checklist.test.ts tests/e2e-integration/phase6-interactive-ui-server.test.ts tests/e2e-integration/phase7-lao-country-support.test.ts tests/e2e-integration/phase8-local-qr-ordering.test.ts tests/e2e-integration/phase9-barcode-printing.test.ts tests/e2e-integration/phase10-cloud-pwa-autoupdate.test.ts tests/e2e-integration/phase11-checkout-shift-inventory-hardening.test.ts tests/e2e-integration/phase12-construction-materials.test.ts tests/e2e-integration/phase11-staff-mobile-scanner.test.ts tests/e2e-integration/phase13-cross-profile-isolation.test.ts",
+    "test:phase13": "node --test tests/e2e-integration/phase13-cross-profile-isolation.test.ts",
     "test:phase12": "node --test tests/e2e-integration/phase12-construction-materials.test.ts",
     "test:phase11": "node --test tests/e2e-integration/phase11-checkout-shift-inventory-hardening.test.ts",
     "test:lao": "node --test tests/e2e-integration/phase7-lao-country-support.test.ts",

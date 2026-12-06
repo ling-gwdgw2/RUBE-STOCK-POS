@@ -261,7 +261,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rube-cluster-gateway"
-version = "3.3.0"
+version = "3.3.1"
 dependencies = [
  "rube-core-engine",
  "rube-shared-contracts",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "rube-core-engine"
-version = "3.3.0"
+version = "3.3.1"
 dependencies = [
  "hex",
  "hmac",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "rube-hal-drivers"
-version = "3.3.0"
+version = "3.3.1"
 dependencies = [
  "hex",
  "rube-shared-contracts",
@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "rube-shared-contracts"
-version = "3.3.0"
+version = "3.3.1"
 dependencies = [
  "serde",
  "serde_json",

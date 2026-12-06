@@ -322,7 +322,11 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                     className={`inline-flex items-center gap-1 rounded-[48px] bg-primary px-3 py-1 text-[11px] font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
                   >
                     <RefreshCw className="h-3 w-3" />
-                    <span>{pick('ดึงออเดอร์ QR ล่าสุด', 'ດຶງອໍເດີ QR ຫຼ້າສຸດ', 'Sync Latest QR Orders')}</span>
+                    <span>
+                      {bootstrap.featureFlags.enableGuestQrOrdering
+                        ? pick('ดึงออเดอร์ QR ล่าสุด', 'ດຶງອໍເດີ QR ຫຼ້າສຸດ', 'Sync Latest QR Orders')
+                        : pick('ดึงข้อมูลบิลล่าสุด', 'ດຶງຂໍ້ມູນບິນຫຼ້າສຸດ', 'Sync Latest Bill')}
+                    </span>
                   </button>
                 )}
                 <button
@@ -385,17 +389,33 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                           </button>
                           {isLineLocked && (
                             <span
-                              title={pick(
-                                'รายการนี้ถูกบันทึกในบิลพัก/ส่งครัวแล้ว — เพิ่มจำนวนได้ แต่ลด/ลบต้องใช้ PIN ผู้จัดการ',
-                                'ລາຍການນີ້ຖືກບັນທຶກໃນບິນພັກ/ສົ່ງຄົວແລ້ວ — ເພີ່ມຈຳນວນໄດ້ ແຕ່ຫຼຸດ/ລຶບຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ',
-                                'Locked held/KDS line — extra units can be added, but reducing/removing requires Manager PIN'
-                              )}
+                              title={
+                                bootstrap.profile === 'RETAIL'
+                                  ? pick(
+                                      'รายการนี้ถูกบันทึกในบิลพักแล้ว — เพิ่มจำนวนได้ แต่ลด/ลบต้องใช้ PIN ผู้จัดการ',
+                                      'ລາຍການນີ້ຖືກບັນທຶກໃນບິນພັກແລ້ວ — ເພີ່ມຈຳນວນໄດ້ ແຕ່ຫຼຸດ/ລຶບຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ',
+                                      'Locked held-bill line — extra units can be added, but reducing/removing requires Manager PIN'
+                                    )
+                                  : bootstrap.profile === 'CONSTRUCTION'
+                                    ? pick(
+                                        'รายการนี้ถูกบันทึกในบิลพัก/ส่งลานจัดวัสดุแล้ว — เพิ่มจำนวนได้ แต่ลด/ลบต้องใช้ PIN ผู้จัดการ',
+                                        'ລາຍການນີ້ຖືກບັນທຶກໃນບິນພັກ/ສົ່ງລານຈັດວັດສະດຸແລ້ວ — ເພີ່ມຈຳນວນໄດ້ ແຕ່ຫຼຸດ/ລຶບຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ',
+                                        'Locked held/yard line — extra units can be added, but reducing/removing requires Manager PIN'
+                                      )
+                                    : pick(
+                                        'รายการนี้ถูกบันทึกในบิลพัก/ส่งครัวแล้ว — เพิ่มจำนวนได้ แต่ลด/ลบต้องใช้ PIN ผู้จัดการ',
+                                        'ລາຍການນີ້ຖືກບັນທຶກໃນບິນພັກ/ສົ່ງຄົວແລ້ວ — ເພີ່ມຈຳນວນໄດ້ ແຕ່ຫຼຸດ/ລຶບຕ້ອງໃຊ້ PIN ຜູ້ຈັດການ',
+                                        'Locked held/KDS line — extra units can be added, but reducing/removing requires Manager PIN'
+                                      )
+                              }
                               className="inline-flex items-center gap-1 rounded-[4px] border border-primary/30 bg-primary-soft px-1.5 py-0.5 text-[10px] font-medium text-primary-dark"
                             >
                               <Lock className="h-2.5 w-2.5" />
                               <span>
-                                {line.kdsDispatched
-                                  ? pick('ส่งครัว KDS', 'ສົ່ງຄົວ KDS', 'Sent to KDS')
+                                {line.kdsDispatched && bootstrap.featureFlags.enableKitchenDisplaySystem
+                                  ? bootstrap.profile === 'CONSTRUCTION'
+                                    ? pick('ส่งลานจัดวัสดุ', 'ສົ່ງລານຈັດວັດສະດຸ', 'Sent to Yard')
+                                    : pick('ส่งครัว KDS', 'ສົ່ງຄົວ KDS', 'Sent to KDS')
                                   : pick('บิลพัก', 'ບິນພັກ', 'Held Bill')}
                               </span>
                             </span>
@@ -611,11 +631,23 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                         }
                         title={
                           isLineLocked
-                            ? pick(
-                              'รายการในบิลพัก/ส่งครัวแล้ว — ต้องใช้ PIN ผู้จัดการเพื่อลบออก',
-                              'ລາຍການໃນບິນພັກ/ສົ່ງຄົວແລ້ວ — ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການເພື່ອລຶບ',
-                              'Locked held/KDS item — removing requires Manager PIN'
-                            )
+                            ? bootstrap.profile === 'RETAIL'
+                              ? pick(
+                                  'รายการในบิลพัก — ต้องใช้ PIN ผู้จัดการเพื่อลบออก',
+                                  'ລາຍການໃນບິນພັກ — ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການເພື່ອລຶບ',
+                                  'Locked held-bill item — removing requires Manager PIN'
+                                )
+                              : bootstrap.profile === 'CONSTRUCTION'
+                                ? pick(
+                                    'รายการในบิลพัก/ส่งลานจัดวัสดุแล้ว — ต้องใช้ PIN ผู้จัดการเพื่อลบออก',
+                                    'ລາຍການໃນບິນພັກ/ສົ່ງລານຈັດວັດສະດຸແລ້ວ — ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການເພື່ອລຶບ',
+                                    'Locked held/yard item — removing requires Manager PIN'
+                                  )
+                                : pick(
+                                    'รายการในบิลพัก/ส่งครัวแล้ว — ต้องใช้ PIN ผู้จัดการเพื่อลบออก',
+                                    'ລາຍການໃນບິນພັກ/ສົ່ງຄົວແລ້ວ — ຕ້ອງໃຊ້ PIN ຜູ້ຈັດການເພື່ອລຶບ',
+                                    'Locked held/KDS item — removing requires Manager PIN'
+                                  )
                             : pick(`ลบ ${line.itemName}`, `ລຶບ ${line.itemName}`, `Remove ${line.itemName}`)
                         }
                         onClick={() => handleRequestReduceOrRemoveCartLine(line, 0)}
@@ -831,11 +863,23 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                         handleOpenVoidHeldBillModal(targetHeld);
                       } else {
                         onToast(
-                          pick(
-                            'มีรายการที่ส่งเข้าครัวแล้วในบิล — กรุณากดปุ่มแม่กุญแจรายบรรทัดเพื่อขอ PIN ผู้จัดการก่อนลบ',
-                            'ມີລາຍການທີ່ສົ່ງເຂົ້າຄົວແລ້ວໃນບິນ — ກະລຸນາກົດປຸ່ມກະແຈແຕ່ລະແຖວເພື່ອຂໍ PIN ຜູ້ຈັດການກ່ອນລຶບ',
-                            'Bill contains kitchen-dispatched items — use the per-line lock button with Manager PIN to void'
-                          ),
+                          bootstrap.profile === 'RETAIL'
+                            ? pick(
+                                'มีรายการบิลพักที่ล็อกอยู่ในบิล — กรุณากดปุ่มแม่กุญแจรายบรรทัดเพื่อขอ PIN ผู้จัดการก่อนลบ',
+                                'ມີລາຍການບິນພັກທີ່ລັອກຢູ່ໃນບິນ — ກະລຸນາກົດປຸ່ມກະແຈແຕ່ລະແຖວເພື່ອຂໍ PIN ຜູ້ຈັດການກ່ອນລຶບ',
+                                'Bill contains locked held-bill items — use the per-line lock button with Manager PIN to void'
+                              )
+                            : bootstrap.profile === 'CONSTRUCTION'
+                              ? pick(
+                                  'มีรายการที่ส่งลานจัดวัสดุแล้วในบิล — กรุณากดปุ่มแม่กุญแจรายบรรทัดเพื่อขอ PIN ผู้จัดการก่อนลบ',
+                                  'ມີລາຍການທີ່ສົ່ງລານຈັດວັດສະດຸແລ້ວໃນບິນ — ກະລຸນາກົດປຸ່ມກະແຈແຕ່ລະແຖວເພື່ອຂໍ PIN ຜູ້ຈັດການກ່ອນລຶບ',
+                                  'Bill contains yard-dispatched items — use the per-line lock button with Manager PIN to void'
+                                )
+                              : pick(
+                                  'มีรายการที่ส่งเข้าครัวแล้วในบิล — กรุณากดปุ่มแม่กุญแจรายบรรทัดเพื่อขอ PIN ผู้จัดการก่อนลบ',
+                                  'ມີລາຍການທີ່ສົ່ງເຂົ້າຄົວແລ້ວໃນບິນ — ກະລຸນາກົດປຸ່ມກະແຈແຕ່ລະແຖວເພື່ອຂໍ PIN ຜູ້ຈັດການກ່ອນລຶບ',
+                                  'Bill contains kitchen-dispatched items — use the per-line lock button with Manager PIN to void'
+                                ),
                           'warn'
                         );
                       }

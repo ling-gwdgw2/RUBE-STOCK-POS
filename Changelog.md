@@ -675,6 +675,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security Hardening, Server i18n & Regression Tests (`11A–11F`)**:
   - คัดกรอง `pairingCode` / `pairingQrUrl` ออกจาก `/api/bootstrap` สำหรับสิทธิ์ `CASHIER` และ `KITCHEN`, ป้องกัน malformed `Host` header DoS, แปลข้อความ error ฝั่ง Staff Scanner ครบทั้งลาว/อังกฤษใน `server-error-i18n.ts` และเพิ่มชุดทดสอบ `tests/e2e-integration/phase11-staff-mobile-scanner.test.ts` (`11A–11F`) — ผ่านครบ **100/100 Node E2E tests** + **28/28 Rust tests** + **3/3 PR Gatekeeping**
 
+---
+
+## [3.3.1] - 2026-12-06
+
+### Whole-System 4-Mode Cross-Profile Isolation (`RETAIL` / `HOSPITALITY` / `HYBRID` / `CONSTRUCTION`)
+
+#### Fixed & Improved (61 Audit Findings Resolved)
+- **Profile-Scoped Seeding & Switching (`security-settings-domain.ts`, `profile-domain.ts`)**:
+  - แยกการ Seed หมวดหมู่และสินค้าสาธิต TH/LA ตามโหมดร้านค้าอย่างเคร่งครัด พร้อมชุดสินค้าสาธิตวัสดุก่อสร้าง 4 รายการ (`VAR-CONST-CEM`, `VAR-CONST-STL`, `VAR-CONST-PVC`, `VAR-CONST-NAIL`), Auto-Seed หมวด `CAT-CONST-*` เมื่อสลับโหมด, และจำกัด `executeBulkPriceUpdate` ให้กระทบเฉพาะสินค้าในโดเมนวัสดุก่อสร้าง
+- **Backend HTTP 403 Guards, Guest QR, Ledger/Valuation & Trilingual Error i18n (`server-profile-guard.ts`)**:
+  - บล็อก `/api/construction/*` (26 เส้นทาง), `constructionMeta`, `/api/qr-ordering/*`, `/api/kds/bump`, Modifier CRUD และ `/api/warehouse/bom-*` / `build-prep` นอกโหมดที่เปิดใช้งานด้วย HTTP 403 พร้อมคำแปล 3 ภาษา (`th`/`lo`/`en`), หยุด Guest QR Server อัตโนมัติเมื่อสลับโหมด, และกรองเมนู Guest QR, คิว KDS/Yard, บัญชีเคลื่อนไหวคลัง (`/api/warehouse/ledger`) และรายงานมูลค่าคงคลังตามโหมด
+- **Staff Mobile Barcode Scanner Isolation (`staff-app-main.ts`, `staff-scanner-server.ts`)**:
+  - ส่ง `businessProfile` ใน `/staff-api/session`, กรองหมวดหมู่/Tier-1a lookup/Tier-1b UOM Pack/หน่วยนับด่วน/Placeholder และหัวข้อค้นหาออนไลน์ตามโหมดร้านค้า พร้อมคอมไพล์ `staff-scanner-client.bundle.js` ใหม่
+- **POS, Cart, Held Bills, Void, 80mm Receipt, Artwork, KDS/Yard, Warehouse, Barcode, BOM, Settings, Wizard, Reports & HIL**:
+  - แยกข้อความ Order Type, ป้ายอ้างอิงบิล, การ์ดสินค้า + ภาพเวกเตอร์วัสดุก่อสร้าง, Modal เพิ่ม/แก้ไขสินค้าในคลัง, ฉลากบาร์โค้ดตัวอย่าง, ชื่อบทบาท `KITCHEN` → `พนักงานลานวัสดุ` (`role.YARD`) ในโหมด `CONSTRUCTION`, การตั้งค่า, First-Run Wizard, รายงาน/ปิดกะ และ HIL presets ออกจากกันครบทั้ง 4 โหมดโดยไม่มีคำปะปนข้ามร้าน
+- **Verification (`Phase 13`)**:
+  - เพิ่มชุดทดสอบ `tests/e2e-integration/phase13-cross-profile-isolation.test.ts` (`13A`–`13E`) ครอบคลุม Live HTTP 4 โหมด + React SSR DOM Audit — ผ่านครบ **113/113 Node E2E tests** + **28/28 Rust tests** + **3/3 PR Gatekeeping**
+
+
 
 
 

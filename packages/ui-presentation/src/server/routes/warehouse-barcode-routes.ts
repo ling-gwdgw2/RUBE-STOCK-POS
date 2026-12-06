@@ -27,6 +27,10 @@ import {
   assertSafeInt,
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import type { BomEdgeDto } from '../../../../shared-contracts/src/ipc-commands.ts';
+import {
+  assertServerProfileFeature,
+  isServerVariantInProfile,
+} from '../server-profile-guard.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 export async function tryHandleWarehouseAndBarcodeRoutes(
@@ -135,6 +139,12 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
   if (method === 'POST' && url.pathname === '/api/warehouse/build-prep') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
+    const activeProfile = ctx.ipc.getVerifiedBusinessProfileMode();
+    if (activeProfile === 'RETAIL' || activeProfile === 'CONSTRUCTION') {
+      throw new Error(
+        'HTTP 403 Forbidden: ระบบผลิตเตรียมขายล่วงหน้า (Prep Batch) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น'
+      );
+    }
     const body = await ctx.readJsonBody<{
       outletId?: string;
       compositeVariantId?: string;
@@ -165,6 +175,11 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
   if (method === 'POST' && url.pathname === '/api/warehouse/bom-edge') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableMultiLevelBom',
+      'ระบบสูตร/ชุดประกอบ (BOM) ไม่ได้เปิดใช้งานในโหมดร้านค้าปัจจุบัน'
+    );
     const body = await ctx.readJsonBody<BomEdgeDto>(req);
     await ctx.ipc.upsertBomComponentEdge(body);
     ctx.sendJson(res, 200, { ok: true, bomEdges: ctx.ipc.listBomEdges() });
@@ -174,6 +189,11 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
   if (method === 'DELETE' && url.pathname === '/api/warehouse/bom-edge') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableMultiLevelBom',
+      'ระบบสูตร/ชุดประกอบ (BOM) ไม่ได้เปิดใช้งานในโหมดร้านค้าปัจจุบัน'
+    );
     const body = await ctx.readJsonBody<{
       compositeVariantId: string;
       componentVariantId: string;
@@ -186,6 +206,11 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
   if (method === 'POST' && url.pathname === '/api/warehouse/bom-preview') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
+    assertServerProfileFeature(
+      ctx.ipc.getVerifiedBusinessProfileMode(),
+      'enableMultiLevelBom',
+      'ระบบสูตร/ชุดประกอบ (BOM) ไม่ได้เปิดใช้งานในโหมดร้านค้าปัจจุบัน'
+    );
     const body = await ctx.readJsonBody<{
       outletId?: string;
       compositeVariantId: string;
@@ -343,8 +368,21 @@ export async function tryHandleWarehouseAndBarcodeRoutes(
     const outletId = url.searchParams.get('outletId') ?? 'OUTLET-HQ';
     const variantId = url.searchParams.get('variantId') ?? undefined;
     const limit = Number(url.searchParams.get('limit') ?? 100);
+    const activeProfile = ctx.ipc.getVerifiedBusinessProfileMode();
+    const rawLedger = ctx.ipc.listInventoryTransactions(outletId, limit, variantId);
+    const ledger = variantId
+      ? rawLedger
+      : (() => {
+          const allowedIds = new Set(
+            ctx.ipc
+              .listCatalogVariantsDetailed(outletId)
+              .filter((v) => isServerVariantInProfile(v, activeProfile, 'WAREHOUSE'))
+              .map((v) => v.id)
+          );
+          return rawLedger.filter((row) => allowedIds.has(row.variantId));
+        })();
     ctx.sendJson(res, 200, {
-      ledger: ctx.ipc.listInventoryTransactions(outletId, limit, variantId),
+      ledger,
       invariant: ctx.ipc.verifyLedgerConservationInvariant(outletId),
     });
     return true;

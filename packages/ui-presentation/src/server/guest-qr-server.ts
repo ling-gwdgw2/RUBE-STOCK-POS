@@ -33,6 +33,11 @@ import {
   type QrOrderingRuntimeStatusDto,
 } from '../../../shared-contracts/src/qr-ordering.ts';
 import { renderGuestMenuHtml } from './guest-menu-html.ts';
+import { resolveProfileFeatureFlags } from '../profiles/profile-config.ts';
+import {
+  isServerCategoryInProfile,
+  isServerVariantInProfile,
+} from './server-profile-guard.ts';
 import { extractHttpStatusCodeFromErrorMessage } from './http-error-status.ts';
 import { tryServeOfflineFontAsset } from './offline-font-assets.ts';
 import { localizeServerMessage, resolveRequestLocale } from './server-error-i18n.ts';
@@ -365,60 +370,62 @@ export class GuestQrOrderingServer {
       options?.overrideBrandTheme ?? qrCfg.brandTheme
     );
 
-    const visibleCategories = categoriesRaw
-      .filter(
-        (c) =>
-          c.id !== 'CAT-RAW' &&
-          c.kitchenStation.toUpperCase() !== 'PREP'
-      )
-      .map((c) => ({
-        id: c.id,
-        name: c.name,
-        displayColor: c.displayColor,
-        sortOrder: c.sortOrder,
-      }));
+    const activeProfile = this.deps.ipc.getVerifiedBusinessProfileMode();
+    const guestQrAllowed = resolveProfileFeatureFlags(activeProfile).enableGuestQrOrdering;
+
+    const visibleCategories = guestQrAllowed
+      ? categoriesRaw
+          .filter((c) => isServerCategoryInProfile(c, activeProfile, 'POS'))
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            displayColor: c.displayColor,
+            sortOrder: c.sortOrder,
+          }))
+      : [];
     const visibleCatIds = new Set(visibleCategories.map((c) => c.id));
 
     const availMap = this.deps.ipc.computeGuestMenuAvailabilityMap(outletId);
 
-    const visibleItems = variantsRaw
-      .filter((v) => {
-        if (!v.active) return false;
-        if (v.isWeightedScale) return false;
-        if (v.categoryId === 'CAT-RAW') return false;
-        if (v.kitchenStation.toUpperCase() === 'PREP') return false;
-        if (v.categoryId && visibleCatIds.size > 0 && !visibleCatIds.has(v.categoryId)) {
-          return false;
-        }
-        return true;
-      })
-      .map((v) => {
-        const fname = imgMap[v.id];
-        const cleanDesc =
-          typeof v.menuDescription === 'string' && v.menuDescription.trim()
-            ? v.menuDescription.trim()
-            : undefined;
-        const cleanBadges =
-          Array.isArray(v.menuBadges) && v.menuBadges.length > 0
-            ? normalizeGuestMenuBadges(v.menuBadges)
-            : undefined;
-        return {
-          variantId: v.id,
-          itemName: v.itemName,
-          variantName: v.variantName,
-          categoryId: v.categoryId,
-          categoryName: v.categoryName,
-          unitName: v.unitName,
-          priceSatang: v.priceSatang,
-          imageUrl: fname ? `${imgPrefix}/${encodeURIComponent(fname)}` : null,
-          isAvailable: availMap[v.id] ?? (v.isComposite || v.inStockMilli >= 1_000),
-          isComposite: v.isComposite,
-          kitchenStation: v.kitchenStation,
-          ...(v.modifierGroupIds !== undefined ? { modifierGroupIds: v.modifierGroupIds } : {}),
-          ...(cleanDesc !== undefined ? { description: cleanDesc } : {}),
-          ...(cleanBadges !== undefined && cleanBadges.length > 0 ? { badges: cleanBadges } : {}),
-        };
-      });
+    const visibleItems = guestQrAllowed
+      ? variantsRaw
+          .filter((v) => {
+            if (!v.active) return false;
+            if (v.isWeightedScale) return false;
+            if (!isServerVariantInProfile(v, activeProfile, 'POS')) return false;
+            if (v.categoryId && visibleCatIds.size > 0 && !visibleCatIds.has(v.categoryId)) {
+              return false;
+            }
+            return true;
+          })
+          .map((v) => {
+            const fname = imgMap[v.id];
+            const cleanDesc =
+              typeof v.menuDescription === 'string' && v.menuDescription.trim()
+                ? v.menuDescription.trim()
+                : undefined;
+            const cleanBadges =
+              Array.isArray(v.menuBadges) && v.menuBadges.length > 0
+                ? normalizeGuestMenuBadges(v.menuBadges)
+                : undefined;
+            return {
+              variantId: v.id,
+              itemName: v.itemName,
+              variantName: v.variantName,
+              categoryId: v.categoryId,
+              categoryName: v.categoryName,
+              unitName: v.unitName,
+              priceSatang: v.priceSatang,
+              imageUrl: fname ? `${imgPrefix}/${encodeURIComponent(fname)}` : null,
+              isAvailable: availMap[v.id] ?? (v.isComposite || v.inStockMilli >= 1_000),
+              isComposite: v.isComposite,
+              kitchenStation: v.kitchenStation,
+              ...(v.modifierGroupIds !== undefined ? { modifierGroupIds: v.modifierGroupIds } : {}),
+              ...(cleanDesc !== undefined ? { description: cleanDesc } : {}),
+              ...(cleanBadges !== undefined && cleanBadges.length > 0 ? { badges: cleanBadges } : {}),
+            };
+          })
+      : [];
 
     const sanitizedModGroups = modGroupsRaw.map((g) => ({
       id: g.id,

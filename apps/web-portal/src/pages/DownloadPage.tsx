@@ -29,17 +29,17 @@ interface ReleaseManifestView {
 
 const FALLBACK_MANIFEST: ReleaseManifestView = {
   product: 'RUBE-STOCK-POS',
-  version: '3.3.0',
+  version: '3.3.1',
   downloadUrl:
-    'https://github.com/ling-gwdgw2/RUBE-STOCK-POS/releases/download/v3.3.0/RubeStockPOS_3.3.0_x64_Setup.exe',
-  sha256Hex: '95638f7d32da884f3f408950414d8b5baba52dae9c015b3a4e23f893ff00c64d',
-  sizeBytes: 49333760,
+    'https://github.com/ling-gwdgw2/RUBE-STOCK-POS/releases/download/v3.3.1/RubeStockPOS_3.3.1_x64_Setup.exe',
+  sha256Hex: '821f1582afe495ef8f07a14b1b6881004165065efbd6e7346539d4f1780dbd80',
+  sizeBytes: 49411584,
   releaseNotes: {
-    lo: 'ໂໝດຮ້ານວັດສະດຸກໍ່ສ້າງຄົບວົງຈອນ (ຫຼາຍໜ່ວຍນັບ Multi-UOM, ລາຄາຊ່າງ, ມັດຈຳ/ລູກໜີ້ AR, ໃບສົ່ງຂອງບາງສ່ວນ, ພິມເອກະສານ A4 ອອບໄລນ໌), ລະບົບມືຖືພະນັກງານສະແກນບາໂຄດ Auto-Fill 3 ຊັ້ນຜ່ານ LAN HTTPS ພ້ອມຄິວອະນຸມັດລາຍການຮ່າງ ແລະ ແກ້ໄຂບັກເຊີງລຶກຄົບ 68 ຈຸດ',
-    th: 'โหมดร้านวัสดุก่อสร้างครบวงจร (หลายหน่วยนับ Multi-UOM, เรทราคาช่าง, มัดจำ/ลูกหนี้ AR & 50 ทวิ, ใบส่งของบางส่วน, พิมพ์เอกสาร A4 ออฟไลน์), ระบบมือถือพนักงานสแกนบาร์โค้ด Auto-Fill 3 ชั้นผ่าน LAN HTTPS พร้อมคิวอนุมัติรายการร่าง และแก้ไขบั๊กเชิงลึกครบ 68 จุด',
-    en: 'Construction Materials Mode (Multi-UOM packs, contractor tiers, deposits/AR & WHT, partial deliveries, offline A4 tax docs), Zero-Trust LAN Staff Mobile Barcode Scanner with 3-tier auto-fill & draft approval queue, plus 68 deep audit security, accounting & UX fixes.',
+    lo: 'ແຍກຂໍ້ຄວາມ, ຟັງຊັນ ແລະ ຂໍ້ມູນຂອງ 4 ໂໝດຮ້ານຄ້າ (ຂາຍຍ່ອຍ, ຄາເຟ່/ຮ້ານອາຫານ, ປະສົມ, ວັດສະດຸກໍ່ສ້າງ) ອອກຈາກກັນທົ່ວທັງລະບົບ 61 ຈຸດ ທັງ POS, ຄລັງສິນຄ້າ, ບາໂຄດ, KDS/ລານວັດສະດຸ, ມືຖືສະແກນພະນັກງານ, ຕັ້ງຄ່າ, ລາຍງານ ແລະ HTTP 403 Guards ຝັ່ງເຊີບເວີ',
+    th: 'แยกข้อความ ฟังก์ชัน และข้อมูลของทั้ง 4 โหมดร้านค้า (ค้าปลีก, คาเฟ่/ร้านอาหาร, ผสม, วัสดุก่อสร้าง) ออกจากกันอย่างสมบูรณ์ทั่วทั้งระบบครบ 61 จุด ทั้ง POS, คลังสินค้า/เพิ่มสินค้า, บาร์โค้ด, KDS/ลานวัสดุ, มือถือพนักงานสแกน, ตั้งค่า, รายงาน และ HTTP 403 Guards ฝั่งเซิร์ฟเวอร์',
+    en: 'Whole-system 4-mode cross-profile isolation across Retail, Hospitality, Hybrid, and Construction Materials (61 findings resolved): profile-scoped seeding, POS/cart/receipts, KDS/yard picking, warehouse & barcode modals, Staff Mobile Scanner, reports/settings, and backend HTTP 403 guards.',
   },
-  publishedAtIso: '2026-12-06T10:13:32.605Z',
+  publishedAtIso: '2026-12-06T18:06:20.780Z',
   keyId: 'rube-ed25519-4669990ee5ec',
 };
 

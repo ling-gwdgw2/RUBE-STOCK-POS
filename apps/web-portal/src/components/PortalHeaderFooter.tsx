@@ -281,7 +281,7 @@ export const PortalFooter: React.FC<{ onNavigate: (route: PortalRoute, hash?: st
             <div className="inline-flex items-center gap-2.5">
               <RubeFourColorMark size={26} />
               <span className="font-google-display text-base font-semibold text-ink">
-                RUBE POS v3.3.0
+                RUBE POS v3.3.1
               </span>
             </div>
             <p className="text-sm leading-relaxed text-ink-muted">

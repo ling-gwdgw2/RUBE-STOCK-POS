@@ -31,11 +31,14 @@ import type {
 import { compressImageFileToDataUrl } from '../utils/image-helper.ts';
 import {
   getCategoriesForProfile,
+  getCategoryDepartment,
   getDefaultCategoryForProfile,
   getDepartmentStationPreset,
   getProfileMeta,
+  getWarehouseProfileCopy,
   isVariantInProfileDomain,
   type ShopCategoryDepartment,
+  type WarehouseEditorItemKind,
 } from '../utils/profile-domain.ts';
 import {
   BarcodeLabelPrintWorkspace,
@@ -136,13 +139,29 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   // Catalog Create/Edit Modal
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingVariantId, setEditingVariantId] = useState<string | undefined>(undefined);
+  const [prodItemKind, setProdItemKind] = useState<WarehouseEditorItemKind>(() =>
+    bootstrap.profile === 'CONSTRUCTION'
+      ? 'CONSTRUCTION'
+      : bootstrap.profile === 'HOSPITALITY'
+        ? 'MENU'
+        : 'RETAIL'
+  );
   const [prodName, setProdName] = useState('');
   const [prodSku, setProdSku] = useState('');
   const [prodBarcode, setProdBarcode] = useState('');
   const [prodCategoryId, setProdCategoryId] = useState(
     getDefaultCategoryForProfile(bootstrap.categories, bootstrap.profile)?.id ?? 'CAT-RETAIL'
   );
-  const [prodUnit, setProdUnit] = useState(getProfileMeta(bootstrap.profile, locale).defaultUnit);
+  const [prodUnit, setProdUnit] = useState(
+    () =>
+      getWarehouseProfileCopy(bootstrap.profile, locale).defaultUnitByKind[
+        bootstrap.profile === 'CONSTRUCTION'
+          ? 'CONSTRUCTION'
+          : bootstrap.profile === 'HOSPITALITY'
+            ? 'MENU'
+            : 'RETAIL'
+      ]
+  );
   const [prodPriceBaht, setProdPriceBaht] = useState(() => (isLaos ? '35000' : '45.00'));
   const [prodCostBaht, setProdCostBaht] = useState(() => (isLaos ? '18000' : '22.0000'));
   const [prodInitStock, setProdInitStock] = useState('20.000');
@@ -189,13 +208,11 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   } | null>(null);
 
   // Purchase Order Builder
+  const initialProfileCopy = getWarehouseProfileCopy(bootstrap.profile, locale);
   const [poSupplierId, setPoSupplierId] = useState(bootstrap.suppliers[0]?.id ?? 'SUP-001');
   const [poLines, setPoLines] = useState<
     Array<{ variantId: string; uomPackId?: string | undefined; qtyInput: string; unitCostBahtInput: string }>
-  >([
-    { variantId: 'VAR-RET-002', qtyInput: '15.000', unitCostBahtInput: '125.0000' },
-    { variantId: 'VAR-RAW-TEA', qtyInput: '5.000', unitCostBahtInput: '0.3200' },
-  ]);
+  >([]);
   const [constructionUomPacks, setConstructionUomPacks] = useState<VariantUomPackDto[]>([]);
   const [poLandedCosts, setPoLandedCosts] = useState<
     Array<{
@@ -206,9 +223,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   >(() => [
     {
       costType: 'FREIGHT',
-      description: isLaos
-        ? pick('ค่าขนส่งห้องเย็น (Cold-Chain Freight)', 'ຄ່າຂົນສົ່ງ (Cold-Chain Freight)', 'Cold-Chain Freight')
-        : pick('ค่าขนส่งห้องเย็น (Cold-Chain Freight)', 'ຄ່າຂົນສົ່ງ (Cold-Chain Freight)', 'Cold-Chain Freight'),
+      description: initialProfileCopy.poDefaultFreightDesc,
       amountBahtInput: isLaos ? '50000' : '250.00',
     },
   ]);
@@ -219,24 +234,31 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
     Awaited<ReturnType<typeof posTransport.listPoHistory>>['purchaseOrders']
   >([]);
 
-  // Prep Production Build & Purchasable Variants
-  const prepCandidates = bootstrap.catalogDetailed.filter((v) => v.useProduction);
-  const purchasableVariants = bootstrap.catalogDetailed.filter(
-    (v) => !v.isComposite || v.useProduction
+  // Prep Production Build & Purchasable Variants (strictly scoped to active store profile!)
+  const profileWarehouseVariants = useMemo(
+    () =>
+      bootstrap.catalogDetailed.filter((v) =>
+        isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
+      ),
+    [bootstrap.catalogDetailed, bootstrap.profile]
   );
-  const [prepVariantId, setPrepVariantId] = useState(
-    prepCandidates[0]?.id ?? 'VAR-RAW-BOBA'
+  const prepCandidates = useMemo(
+    () => profileWarehouseVariants.filter((v) => v.useProduction),
+    [profileWarehouseVariants]
   );
+  const purchasableVariants = useMemo(
+    () => profileWarehouseVariants.filter((v) => !v.isComposite || v.useProduction),
+    [profileWarehouseVariants]
+  );
+  const [prepVariantId, setPrepVariantId] = useState(prepCandidates[0]?.id ?? '');
   const [prepQtyInput, setPrepQtyInput] = useState('5.000');
 
   // Stocktake & Inter-Outlet Transfer
   const [stocktakeInputs, setStocktakeInputs] = useState<Record<string, string>>({});
   const [newOutletCode, setNewOutletCode] = useState('BR-02');
-  const [newOutletName, setNewOutletName] = useState(
-    pick('สาขาสยามสแควร์ (Branch 02)', 'ສາຂາໃໝ່ (Branch 02)', 'Branch 02')
-  );
+  const [newOutletName, setNewOutletName] = useState(() => initialProfileCopy.defaultBranchName);
   const [trDestOutletId, setTrDestOutletId] = useState('');
-  const [trVariantId, setTrVariantId] = useState('VAR-RET-001');
+  const [trVariantId, setTrVariantId] = useState(purchasableVariants[0]?.id ?? '');
   const [trQtyInput, setTrQtyInput] = useState('5.000');
   const [transfersList, setTransfersList] = useState<
     Awaited<ReturnType<typeof posTransport.listTransfers>>['transfers']
@@ -279,12 +301,12 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       setModTargetGroupId('');
     }
     if (
-      bootstrap.catalogDetailed.length > 0 &&
+      profileWarehouseVariants.length > 0 &&
       modCompVariantId &&
-      !bootstrap.catalogDetailed.some((v) => v.id === modCompVariantId)
+      !profileWarehouseVariants.some((v) => v.id === modCompVariantId)
     ) {
-      setModCompVariantId(bootstrap.catalogDetailed[0]!.id);
-    } else if (bootstrap.catalogDetailed.length === 0 && modCompVariantId) {
+      setModCompVariantId(profileWarehouseVariants[0]!.id);
+    } else if (profileWarehouseVariants.length === 0 && modCompVariantId) {
       setModCompVariantId('');
     }
     if (prepCandidates.length > 0 && !prepCandidates.some((v) => v.id === prepVariantId)) {
@@ -427,27 +449,103 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
     () => getProfileMeta(bootstrap.profile, locale),
     [bootstrap.profile, locale]
   );
+  const profileCopy = useMemo(
+    () => getWarehouseProfileCopy(bootstrap.profile, locale),
+    [bootstrap.profile, locale]
+  );
   const profileWarehouseCategories = useMemo(
     () => getCategoriesForProfile(bootstrap.categories, bootstrap.profile, 'WAREHOUSE'),
     [bootstrap.categories, bootstrap.profile]
   );
 
-  // Ensure sub-tab stays valid when switching between RETAIL and HOSPITALITY
+  // Ensure sub-tab and category department stay strictly valid for the active store profile
   useEffect(() => {
+    const modifiersAllowed = Boolean(bootstrap.featureFlags.enableRoleBasedModifiers);
+    const prepAllowed =
+      bootstrap.profile === 'HOSPITALITY' || bootstrap.profile === 'HYBRID';
     if (
-      bootstrap.profile === 'RETAIL' &&
-      (subTab === 'MODIFIERS' || subTab === 'PREP_BUILD')
+      (subTab === 'MODIFIERS' && !modifiersAllowed) ||
+      (subTab === 'PREP_BUILD' && !prepAllowed)
     ) {
       setSubTab('CATALOG');
     }
     setCatDeptInput(bootstrap.profile === 'HOSPITALITY' ? 'HOSPITALITY' : 'RETAIL');
-  }, [bootstrap.profile, subTab]);
+  }, [bootstrap.featureFlags.enableRoleBasedModifiers, bootstrap.profile, subTab]);
+
+  const handleSelectItemKind = useCallback(
+    (nextKind: WarehouseEditorItemKind) => {
+      setProdItemKind(nextKind);
+      const targetDept: ShopCategoryDepartment =
+        nextKind === 'RAW_MATERIAL'
+          ? 'RAW_MATERIAL'
+          : nextKind === 'MENU'
+            ? 'HOSPITALITY'
+            : 'RETAIL';
+      const matchingCat = getDefaultCategoryForProfile(
+        bootstrap.categories,
+        bootstrap.profile,
+        targetDept
+      );
+      if (matchingCat) {
+        setProdCategoryId(matchingCat.id);
+      }
+
+      const allDefaultUnits = new Set(Object.values(profileCopy.defaultUnitByKind));
+      if (!prodUnit.trim() || allDefaultUnits.has(prodUnit.trim())) {
+        setProdUnit(profileCopy.defaultUnitByKind[nextKind]);
+      }
+
+      if (nextKind === 'RAW_MATERIAL') {
+        setProdPriceBaht('0');
+        setProdIsScale(false);
+        setProdActive(true);
+        setProdModBindingMode('AUTO');
+        setProdModifierGroupIds([]);
+        setProdMenuDesc('');
+        setProdMenuBadges([]);
+        if (!prodUseProduction) {
+          setProdIsComposite(false);
+        }
+      } else if (nextKind === 'RETAIL') {
+        if (!prodPriceBaht.trim() || prodPriceBaht.trim() === '0') {
+          setProdPriceBaht(isLaos ? '35000' : '55.00');
+        }
+        setProdIsComposite(false);
+        setProdUseProduction(false);
+        setProdModBindingMode('AUTO');
+        setProdModifierGroupIds([]);
+        setProdMenuDesc('');
+        setProdMenuBadges([]);
+      } else if (nextKind === 'MENU') {
+        if (!prodPriceBaht.trim() || prodPriceBaht.trim() === '0') {
+          setProdPriceBaht(isLaos ? '35000' : '55.00');
+        }
+        setProdIsScale(false);
+      }
+    },
+    [
+      bootstrap.categories,
+      bootstrap.profile,
+      isLaos,
+      prodPriceBaht,
+      prodUnit,
+      prodUseProduction,
+      profileCopy.defaultUnitByKind,
+    ]
+  );
 
   const openCreateProductModal = useCallback(
     (prefillBarcode = '') => {
+      const initKind: WarehouseEditorItemKind =
+        bootstrap.profile === 'CONSTRUCTION'
+          ? 'CONSTRUCTION'
+          : bootstrap.profile === 'HOSPITALITY'
+            ? 'MENU'
+            : 'RETAIL';
       const defaultCat = getDefaultCategoryForProfile(bootstrap.categories, bootstrap.profile);
       const cleanBarcode = prefillBarcode.trim();
       setEditingVariantId(undefined);
+      setProdItemKind(initKind);
       setProdName('');
       setProdSku(
         cleanBarcode
@@ -456,7 +554,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       );
       setProdBarcode(cleanBarcode);
       setProdCategoryId(defaultCat?.id ?? bootstrap.categories[0]?.id ?? 'CAT-RETAIL');
-      setProdUnit(getProfileMeta(bootstrap.profile, locale).defaultUnit);
+      setProdUnit(profileCopy.defaultUnitByKind[initKind]);
       setProdPriceBaht(isLaos ? '35000' : '55.00');
       setProdCostBaht(isLaos ? '18000' : '25.0000');
       setProdInitStock('20.000');
@@ -476,18 +574,31 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       setProductModalOpen(true);
       window.setTimeout(() => prodNameInputRef.current?.focus(), 60);
     },
-    [bootstrap.categories, bootstrap.profile, isLaos, locale]
+    [bootstrap.categories, bootstrap.profile, isLaos, profileCopy.defaultUnitByKind]
   );
 
   const openEditProductModal = useCallback(
     (v: CatalogVariantDetailDto) => {
+      const dept = getCategoryDepartment({
+        id: v.categoryId ?? '',
+        kitchenStation: v.kitchenStation,
+      });
+      const derivedKind: WarehouseEditorItemKind =
+        bootstrap.profile === 'CONSTRUCTION'
+          ? 'CONSTRUCTION'
+          : dept === 'RAW_MATERIAL'
+            ? 'RAW_MATERIAL'
+            : dept === 'HOSPITALITY' || bootstrap.profile === 'HOSPITALITY'
+              ? 'MENU'
+              : 'RETAIL';
       setEditingVariantId(v.id);
+      setProdItemKind(derivedKind);
       setProdName(v.itemName);
       setProdSku(v.sku);
       setProdBarcode(v.barcode ?? '');
       setProdCategoryId(v.categoryId ?? 'CAT-RETAIL');
       setProdUnit(v.unitName);
-      setProdPriceBaht(moneyInput(v.priceSatang));
+      setProdPriceBaht(derivedKind === 'RAW_MATERIAL' ? '0' : moneyInput(v.priceSatang));
       setProdCostBaht(formatMicroUnitCostForInput(v.averageCostMicroBaht ?? 0, currencyCode));
       setProdInitStock('0');
       setProdLowStock(formatMilliUnitsToQtyString(v.lowStockThresholdMilli));
@@ -510,27 +621,42 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       setInlineCatName('');
       setProductModalOpen(true);
     },
-    [currencyCode, moneyInput]
+    [bootstrap.profile, currencyCode, moneyInput]
   );
 
   const handleWarehouseBarcodeLookupOrCreate = useCallback(
     (rawCode: string) => {
       const code = rawCode.trim();
       if (!code) return;
-      const matched = bootstrap.catalogDetailed.find(
+      const matchedInProfile = profileWarehouseVariants.find(
         (v) => v.barcode === code || v.sku.toLowerCase() === code.toLowerCase()
       );
-      if (matched) {
-        openEditProductModal(matched);
+      if (matchedInProfile) {
+        openEditProductModal(matchedInProfile);
         onToast(
           pick(
-            `พบบาร์โค้ด "${code}" (${matched.itemName}) — เปิดหน้าแก้ไขสินค้าแล้ว`,
-            `ພົບບາໂຄດ "${code}" (${matched.itemName}) — ເປີດໜ້າແກ້ໄຂສິນຄ້າແລ້ວ`,
-            `Matched barcode "${code}" (${matched.itemName}) — editing item`
+            `พบบาร์โค้ด "${code}" (${matchedInProfile.itemName}) — เปิดหน้าแก้ไขสินค้าแล้ว`,
+            `ພົບບາໂຄດ "${code}" (${matchedInProfile.itemName}) — ເປີດໜ້າແກ້ໄຂສິນຄ້າແລ້ວ`,
+            `Matched barcode "${code}" (${matchedInProfile.itemName}) — editing item`
           ),
           'success'
         );
       } else {
+        const matchedOtherProfile = bootstrap.catalogDetailed.find(
+          (v) => v.barcode === code || v.sku.toLowerCase() === code.toLowerCase()
+        );
+        if (matchedOtherProfile) {
+          onToast(
+            pick(
+              `บาร์โค้ด "${code}" (${matchedOtherProfile.itemName}) อยู่ในโหมดร้านค้าอื่น — สลับโหมดร้านหรือเปิด "รวมทุกโหมด" เพื่อแก้ไข`,
+              `ບາໂຄດ "${code}" (${matchedOtherProfile.itemName}) ຢູ່ໃນໂໝດຮ້ານຄ້າອື່ນ`,
+              `Barcode "${code}" (${matchedOtherProfile.itemName}) belongs to another store mode`
+            ),
+            'warn'
+          );
+          setWarehouseScanInput('');
+          return;
+        }
         openCreateProductModal(code);
         onToast(
           pick(
@@ -543,7 +669,14 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       }
       setWarehouseScanInput('');
     },
-    [bootstrap.catalogDetailed, onToast, openCreateProductModal, openEditProductModal]
+    [
+      bootstrap.catalogDetailed,
+      onToast,
+      openCreateProductModal,
+      openEditProductModal,
+      pick,
+      profileWarehouseVariants,
+    ]
   );
 
   // Dedicated USB/Bluetooth Physical Barcode Gun Listener inside Warehouse Catalog & Add/Edit Product Modal
@@ -708,10 +841,34 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   const handleSaveProduct = async () => {
     setBusy(true);
     try {
-      const priceSatang = parseMoney(prodPriceBaht);
-      const defaultPurchaseCostMicroBaht = parseDecimalStringToScaledInt(prodCostBaht, 6);
+      const isRaw = prodItemKind === 'RAW_MATERIAL';
+      const isMenu = prodItemKind === 'MENU';
+      const isConstruction = bootstrap.profile === 'CONSTRUCTION' || prodItemKind === 'CONSTRUCTION';
+      const priceSatang = isRaw ? 0 : parseMoney(prodPriceBaht);
+      const defaultPurchaseCostMicroBaht = parseDecimalStringToScaledInt(prodCostBaht || '0', 6);
       const initialStockMilli = parseDecimalStringToScaledInt(prodInitStock || '0', 3);
       const lowStockThresholdMilli = parseDecimalStringToScaledInt(prodLowStock || '0', 3);
+
+      const allowPreBuilt =
+        Boolean(bootstrap.featureFlags.enableMultiLevelBom) &&
+        (bootstrap.profile === 'HOSPITALITY' || bootstrap.profile === 'HYBRID') &&
+        (isMenu || isRaw);
+      const effectiveUseProduction = allowPreBuilt ? prodUseProduction : false;
+      const allowComposite =
+        Boolean(bootstrap.featureFlags.enableMultiLevelBom) &&
+        (isMenu || isConstruction || (isRaw && effectiveUseProduction));
+      const effectiveIsComposite = allowComposite
+        ? effectiveUseProduction || prodIsComposite
+        : false;
+      const effectiveIsWeightedScale =
+        Boolean(bootstrap.featureFlags.enableScaleBarcodeParser) &&
+        (prodItemKind === 'RETAIL' || isConstruction)
+          ? prodIsScale
+          : false;
+      const allowModifiers =
+        Boolean(bootstrap.featureFlags.enableRoleBasedModifiers) && isMenu;
+      const allowGuestQr =
+        Boolean(bootstrap.featureFlags.enableGuestQrOrdering) && isMenu;
 
       const saved = await posTransport.upsertCatalogVariant({
         outletId,
@@ -725,16 +882,18 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         defaultPurchaseCostMicroBaht,
         initialStockMilli,
         lowStockThresholdMilli,
-        isComposite: bootstrap.profile === 'RETAIL' ? false : prodIsComposite,
-        useProduction: bootstrap.profile === 'RETAIL' ? false : prodUseProduction,
-        isWeightedScale: bootstrap.profile === 'HOSPITALITY' ? false : prodIsScale,
+        isComposite: effectiveIsComposite,
+        useProduction: effectiveUseProduction,
+        isWeightedScale: effectiveIsWeightedScale,
         active: prodActive,
-        ...(prodModBindingMode === 'CUSTOM' ? { modifierGroupIds: prodModifierGroupIds } : {}),
-        ...(bootstrap.profile !== 'RETAIL'
+        ...(allowModifiers && prodModBindingMode === 'CUSTOM'
+          ? { modifierGroupIds: prodModifierGroupIds }
+          : {}),
+        ...(allowGuestQr
           ? {
-            menuDescription: prodMenuDesc.trim(),
-            menuBadges: prodMenuBadges,
-          }
+              menuDescription: prodMenuDesc.trim(),
+              menuBadges: prodMenuBadges,
+            }
           : {}),
         performedByUserId: currentUser.id,
       });
@@ -1206,7 +1365,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       id: 'MODIFIERS' as const,
       label: t('wms.tab.modifiers'),
       icon: SlidersHorizontal,
-      visible: bootstrap.profile !== 'RETAIL',
+      visible: Boolean(bootstrap.featureFlags.enableRoleBasedModifiers),
       badge: undefined as number | undefined,
     },
     { id: 'PO_LANDED' as const, label: t('wms.tab.po'), icon: Truck, visible: true, badge: undefined as number | undefined },
@@ -1214,7 +1373,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       id: 'PREP_BUILD' as const,
       label: t('wms.tab.prep'),
       icon: Factory,
-      visible: bootstrap.profile !== 'RETAIL',
+      visible: bootstrap.profile === 'HOSPITALITY' || bootstrap.profile === 'HYBRID',
       badge: undefined as number | undefined,
     },
     {
@@ -1250,13 +1409,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
           <h1 className="font-google-display text-[20px] font-semibold tracking-[-0.2px] text-ink">
             {t('nav.warehouse')}
           </h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            {pick(
-              'ระบบบัญชีสต็อก Double-Entry ต้นทุนเฉลี่ยถ่วงน้ำหนัก (MAC) พร้อม SQLite Immutable Triggers',
-              'ລະບົບບັນຊີສະຕັອກ Double-Entry ຕົ້ນທຶນສະເລ່ຍ (MAC) ພ້ອມ SQLite Immutable Triggers',
-              'Double-entry inventory accounting with Moving Average Cost (MAC) and immutable ledger triggers'
-            )}
-          </p>
+          <p className="text-xs text-ink-muted mt-0.5">{profileCopy.workspaceSubtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1282,7 +1435,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
               className={`flex h-10 items-center gap-2 rounded-full bg-primary px-5 font-google-display text-xs font-semibold tracking-[0.2px] text-white shadow-xs hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
             >
               <PackagePlus className="h-4 w-4" aria-hidden="true" />
-              <span>{t('wms.addProduct')}</span>
+              <span>{profileMeta.newItemButtonLabel}</span>
             </button>
           )}
         </div>
@@ -1344,6 +1497,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
 
       {/* TAB 1: MASTER CATALOG & STOCK LEVELS (SHOP-SEPARATED + SCAN-TO-ADD + PHOTOS + DELETE) */}
       <WarehouseCatalogTab
+        bootstrapProfile={bootstrap.profile}
         busy={busy}
         catalogFilterMode={catalogFilterMode}
         catalogSearch={catalogSearch}
@@ -1536,6 +1690,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         handleProductPhotoFileSelect={handleProductPhotoFileSelect}
         handleSaveCategory={handleSaveCategory}
         handleSaveProduct={handleSaveProduct}
+        handleSelectItemKind={handleSelectItemKind}
         inlineCatName={inlineCatName}
         inlineCatOpen={inlineCatOpen}
         prodActive={prodActive}
@@ -1547,6 +1702,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         prodInitStock={prodInitStock}
         prodIsComposite={prodIsComposite}
         prodIsScale={prodIsScale}
+        prodItemKind={prodItemKind}
         prodLowStock={prodLowStock}
         prodMenuBadges={prodMenuBadges}
         prodMenuDesc={prodMenuDesc}

@@ -57,9 +57,21 @@ export const HilSimulatorDrawer: React.FC<HilSimulatorDrawerProps> = ({
 
   const [zIndex, setZIndex] = useState<number>(50);
   const [isTopmost, setIsTopmost] = useState<boolean>(true);
-  const [customBarcode, setCustomBarcode] = useState('2010045015004');
+  const defaultHilBarcode =
+    bootstrap.profile === 'CONSTRUCTION'
+      ? '8859001000015'
+      : bootstrap.profile === 'HOSPITALITY'
+        ? countryCode === 'LA'
+          ? 'LA-CAF-001'
+          : 'CAFE-MT-16'
+        : '2010045015004';
+  const [customBarcode, setCustomBarcode] = useState(defaultHilBarcode);
   const [lastHilLog, setLastHilLog] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setCustomBarcode(defaultHilBarcode);
+  }, [defaultHilBarcode]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -246,11 +258,17 @@ export const HilSimulatorDrawer: React.FC<HilSimulatorDrawerProps> = ({
                 )}
               </h2>
               <p className="text-xs text-ink-muted truncate">
-                {pick(
-                  'ทดสอบปืนบาร์โค้ดคีย์ไทย, ตราชั่ง EAN-13, เครื่องพิมพ์ 203-DPI, UPS และ USB',
-                  'ທົດສອບປືນບາໂຄດ, ຊິງຊັ່ງ EAN-13, ເຄື່ອງພິມ 203-DPI, UPS ແລະ USB',
-                  'Test HID barcode scanner, EAN-13 scale, 203-DPI printer, UPS & USB'
-                )}
+                {bootstrap.featureFlags.enableScaleBarcodeParser
+                  ? pick(
+                      'ทดสอบปืนบาร์โค้ดคีย์ไทย, ตราชั่ง EAN-13, เครื่องพิมพ์ 203-DPI, UPS และ USB',
+                      'ທົດສອບປືນບາໂຄດ, ຊິງຊັ່ງ EAN-13, ເຄື່ອງພິມ 203-DPI, UPS ແລະ USB',
+                      'Test HID barcode scanner, EAN-13 scale, 203-DPI printer, UPS & USB'
+                    )
+                  : pick(
+                      'ทดสอบปืนบาร์โค้ดคีย์ไทย, เครื่องพิมพ์ 203-DPI, UPS และ USB',
+                      'ທົດສອບປືນບາໂຄດ, ເຄື່ອງພິມ 203-DPI, UPS ແລະ USB',
+                      'Test HID barcode scanner, 203-DPI printer, UPS & USB'
+                    )}
               </p>
             </div>
           </div>
@@ -276,44 +294,93 @@ export const HilSimulatorDrawer: React.FC<HilSimulatorDrawerProps> = ({
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-google-display text-[16px] font-medium text-ink flex items-center gap-2">
                 <ScanBarcode className="h-4 w-4 text-primary shrink-0" />
-                {pick(
-                  '1. ปืนยิงบาร์โค้ด USB & บาร์โค้ดตราชั่งสด',
-                  '1. ປືນຍິງບາໂຄດ USB & ບາໂຄດຊິງຊັ່ງສົດ',
-                  '1. USB Barcode Scanner & Fresh Scale Barcodes'
-                )}
+                {bootstrap.profile === 'CONSTRUCTION'
+                  ? pick(
+                      '1. ปืนยิงบาร์โค้ด USB & สินค้าวัสดุก่อสร้าง',
+                      '1. ປືນຍິງບາໂຄດ USB & ວັດສະດຸກໍ່ສ້າງ',
+                      '1. USB Barcode Scanner & Construction Materials'
+                    )
+                  : bootstrap.featureFlags.enableScaleBarcodeParser
+                    ? pick(
+                        '1. ปืนยิงบาร์โค้ด USB & บาร์โค้ดตราชั่งสด',
+                        '1. ປືນຍິງບາໂຄດ USB & ບາໂຄດຊິງຊັ່ງສົດ',
+                        '1. USB Barcode Scanner & Fresh Scale Barcodes'
+                      )
+                    : pick(
+                        '1. ปืนยิงบาร์โค้ด USB (HID Keyboard Burst)',
+                        '1. ປືນຍິງບາໂຄດ USB (HID Keyboard Burst)',
+                        '1. USB Barcode Scanner (HID Keyboard Burst)'
+                      )}
               </h3>
               <span className="text-xs text-ink-muted shrink-0">&lt; 50ms KeyCode</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {(countryCode === 'LA'
+              {(bootstrap.profile === 'CONSTRUCTION'
                 ? [
                     {
-                      title: pick('น้ำดื่ม 600ml', 'ນ້ຳດື່ມ 600ml', 'Drinking Water 600ml'),
-                      code: '8851952350161',
+                      title: pick('ปูนซีเมนต์ 50 กก.', 'ປູນຊີເມັນ 50 ກກ.', 'Portland Cement 50kg'),
+                      code: '8859001000015',
                     },
                     {
-                      title: pick('หมูสามชั้น 1.50 กก.', 'ຊີ້ນໝູສາມຊັ້ນ 1.50 ກກ.', 'Pork Belly 1.50 kg'),
-                      code: '2010045015004',
+                      title: pick('เหล็กข้ออ้อย DB12', 'ເຫຼັກຂໍ້ອ້ອຍ DB12', 'Rebar DB12 x 10m'),
+                      code: '8859001000022',
                     },
                     {
-                      title: pick('หมูสามชั้น 150,000 ₭', 'ຊີ້ນໝູສາມຊັ້ນ 150,000 ₭', 'Pork Belly 150,000 ₭'),
-                      code: '2510045015009',
+                      title: pick('ท่อ PVC 4 นิ้ว', 'ທໍ່ PVC 4 ນິ້ວ', 'PVC Pipe 4" Class 8.5'),
+                      code: '8859001000039',
                     },
                   ]
-                : [
-                    {
-                      title: pick('น้ำดื่ม 600ml', 'ນ້ຳດື່ມ 600ml', 'Drinking Water 600ml'),
-                      code: '8851952350161',
-                    },
-                    {
-                      title: pick('หมูสามชั้น 1.50 กก.', 'ຊີ້ນໝູສາມຊັ້ນ 1.50 ກກ.', 'Pork Belly 1.50 kg'),
-                      code: '2010045015004',
-                    },
-                    {
-                      title: pick('หมูสามชั้น ฿225', 'ຊີ້ນໝູສາມຊັ້ນ ฿225', 'Pork Belly ฿225'),
-                      code: '2510045225009',
-                    },
-                  ]
+                : bootstrap.profile === 'HOSPITALITY'
+                  ? countryCode === 'LA'
+                    ? [
+                        {
+                          title: pick('กาแฟลาวเย็น', 'ກາເຟລາວເຢັນ', 'Iced Lao Coffee'),
+                          code: 'LA-CAF-001',
+                        },
+                        {
+                          title: pick('ชานมไข่มุก', 'ຊານົມໄຂ່ມຸກ', 'Brown Sugar Milk Tea'),
+                          code: 'LA-CAF-002',
+                        },
+                      ]
+                    : [
+                        {
+                          title: pick('ชานมไต้หวันพ่นไฟ', 'ຊານົມໄຕ້ຫວັນ', 'Taiwanese Milk Tea'),
+                          code: 'CAFE-MT-16',
+                        },
+                        {
+                          title: pick('ชาเขียวมะลิน้ำผึ้ง', 'ຊາຂຽວມະລິນ້ຳເຜິ້ງ', 'Honey Jasmine Green Tea'),
+                          code: 'CAFE-HT-16',
+                        },
+                      ]
+                  : countryCode === 'LA'
+                    ? [
+                        {
+                          title: pick('น้ำดื่ม 600ml', 'ນ້ຳດື່ມ 600ml', 'Drinking Water 600ml'),
+                          code: '8851952350161',
+                        },
+                        {
+                          title: pick('หมูสามชั้น 1.50 กก.', 'ຊີ້ນໝູສາມຊັ້ນ 1.50 ກກ.', 'Pork Belly 1.50 kg'),
+                          code: '2010045015004',
+                        },
+                        {
+                          title: pick('หมูสามชั้น 150,000 ₭', 'ຊີ້ນໝູສາມຊັ້ນ 150,000 ₭', 'Pork Belly 150,000 ₭'),
+                          code: '2510045015009',
+                        },
+                      ]
+                    : [
+                        {
+                          title: pick('น้ำดื่ม 600ml', 'ນ້ຳດື່ມ 600ml', 'Drinking Water 600ml'),
+                          code: '8851952350161',
+                        },
+                        {
+                          title: pick('หมูสามชั้น 1.50 กก.', 'ຊີ້ນໝູສາມຊັ້ນ 1.50 ກກ.', 'Pork Belly 1.50 kg'),
+                          code: '2010045015004',
+                        },
+                        {
+                          title: pick('หมูสามชั้น ฿225', 'ຊີ້ນໝູສາມຊັ້ນ ฿225', 'Pork Belly ฿225'),
+                          code: '2510045225009',
+                        },
+                      ]
               ).map((preset) => (
                 <button
                   key={preset.code}

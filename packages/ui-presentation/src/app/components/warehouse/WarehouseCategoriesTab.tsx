@@ -5,7 +5,14 @@
 
 import { FolderPlus, Trash2 } from 'lucide-react';
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
-import { type ShopCategoryDepartment, getCategoryDepartment, getDepartmentThaiLabel } from '../../utils/profile-domain.ts';
+import {
+  type ShopCategoryDepartment,
+  getCategoryDepartment,
+  getDepartmentLabel,
+  getProfileMeta,
+  getWarehouseProfileCopy,
+  isVariantInProfileDomain,
+} from '../../utils/profile-domain.ts';
 import { type BootstrapPayload, type CategoryDto } from '../../types.ts';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
@@ -44,6 +51,10 @@ export const WarehouseCategoriesTab: React.FC<WarehouseCategoriesTabProps> = ({
   uid,
 }) => {
   const { locale, pick, t } = useI18n();
+  const profileCopy = getWarehouseProfileCopy(bootstrap.profile, locale);
+  const profileMeta = getProfileMeta(bootstrap.profile, locale);
+  const showDepartmentSelector =
+    bootstrap.profile === 'HOSPITALITY' || bootstrap.profile === 'HYBRID';
   return (
 <>
       {subTab === 'CATEGORIES' && (
@@ -56,64 +67,64 @@ export const WarehouseCategoriesTab: React.FC<WarehouseCategoriesTabProps> = ({
               <div>
                 <h3 className="font-google-display text-[18px] font-normal text-ink">
                   {catEditingId
-                    ? pick('แก้ไขหมวดหมู่สินค้า', 'ແກ້ໄຂໝວດໝູ່ສິນຄ້າ', 'Edit Category')
-                    : pick('เพิ่มหมวดหมู่สินค้า / เมนูใหม่', 'ເພີ່ມໝວດໝູ່ສິນຄ້າ / ເມນູໃໝ່', 'Create Product / Menu Category')}
+                    ? profileCopy.categoryFormEditTitle
+                    : profileCopy.categoryFormCreateTitle}
                 </h3>
-                <p className="text-ink-muted">
-                  {pick(
-                    'แยกแผนกหมวดหมู่ตามโหมดร้านค้าชัดเจน ไม่ปะปนกันระหว่างค้าปลีกและคาเฟ่',
-                    'ແຍກພະແນກໝວດໝູ່ຕາມໂໝດຮ້ານຄ້າຊັດເຈນ ບໍ່ປົນເປກັນລະຫວ່າງຂາຍຍ່ອຍ ແລະ ຄາເຟ່',
-                    'Separates departments cleanly by store profile without mixing retail & café items'
-                  )}
-                </p>
+                <p className="text-ink-muted">{profileCopy.categoryFormSubtitle}</p>
               </div>
             </div>
 
             <div>
               <label htmlFor={`${uid}-cat-name`} className="block text-ink-muted mb-1">
-                {pick(
-                  'ชื่อหมวดหมู่ (เช่น กาแฟสด, เบเกอรี่, เครื่องดื่มแช่เย็น, ของใช้ในบ้าน)',
-                  'ຊື່ໝວດໝູ່ (ເຊັ່ນ ກາເຟສົດ, ເບເກີຣີ, ເຄື່ອງດື່ມແຊ່ເຢັນ)',
-                  'Category Name (e.g. Fresh Coffee, Bakery, Chilled Drinks)'
-                )}
+                {profileCopy.categoryNameLabel}
               </label>
               <input
                 id={`${uid}-cat-name`}
                 type="text"
                 value={catNameInput}
                 onChange={(e) => setCatNameInput(e.target.value)}
-                placeholder={pick('พิมพ์ชื่อหมวดหมู่...', 'ພິມຊື່ໝວດໝູ່...', 'Enter category name...')}
+                placeholder={profileCopy.categoryNamePlaceholder}
                 className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3.5 text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
               />
             </div>
 
-            <div>
-              <label htmlFor={`${uid}-cat-dept`} className="block text-ink-muted mb-1">
-                {pick('ประเภทแผนก / รูปแบบร้านค้า', 'ປະເພດພະແນກ / ຮູບແບບຮ້ານຄ້າ', 'Department / Profile Type')}
-              </label>
-              <select
-                id={`${uid}-cat-dept`}
-                value={catDeptInput}
-                onChange={(e) => setCatDeptInput(e.target.value as ShopCategoryDepartment)}
-                className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink ${UI_INTERACTION.focusSelect}`}
-              >
-                {bootstrap.profile !== 'HOSPITALITY' && (
-                  <option value="RETAIL">
-                    {pick('สินค้าปลีก / ซูเปอร์มาร์เก็ต (สถานี NONE)', 'ສິນຄ້າຂາຍຍ່ອຍ / ຊູເປີມາເກັດ (ສະຖານີ NONE)', 'Retail / Supermarket (Station NONE)')}
+            {showDepartmentSelector && (
+              <div>
+                <label htmlFor={`${uid}-cat-dept`} className="block text-ink-muted mb-1">
+                  {pick('ประเภทหมวดหมู่ในร้าน', 'ປະເພດໝວດໝູ່ໃນຮ້ານ', 'Category Department')}
+                </label>
+                <select
+                  id={`${uid}-cat-dept`}
+                  value={catDeptInput}
+                  onChange={(e) => setCatDeptInput(e.target.value as ShopCategoryDepartment)}
+                  className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-ink ${UI_INTERACTION.focusSelect}`}
+                >
+                  {bootstrap.profile === 'HYBRID' && (
+                    <option value="RETAIL">
+                      {pick(
+                        'สินค้าปลีกหน้าร้าน (ไม่ส่งจอครัว)',
+                        'ສິນຄ້າຂາຍຍ່ອຍໜ້າຮ້ານ (ບໍ່ສົ່ງຈໍຄົວ)',
+                        'Retail Counter Products (No KDS)'
+                      )}
+                    </option>
+                  )}
+                  <option value="HOSPITALITY">
+                    {pick(
+                      'เมนูคาเฟ่ / ร้านอาหาร (ส่งจอครัว BAR/MAIN)',
+                      'ເມນູຄາເຟ່ / ຮ້ານອາຫານ (ສົ່ງຈໍຄົວ BAR/MAIN)',
+                      'Café / Restaurant Menu (Kitchen/Bar KDS)'
+                    )}
                   </option>
-                )}
-                {bootstrap.profile !== 'RETAIL' && (
-                  <>
-                    <option value="HOSPITALITY">
-                      {pick('เมนูคาเฟ่ / ร้านอาหาร (ส่งจอครัว BAR/MAIN)', 'ເມນູຄາເຟ່ / ຮ້ານອາຫານ (ສົ່ງຈໍຄົວ BAR/MAIN)', 'Café / Restaurant Menu (KDS BAR/MAIN)')}
-                    </option>
-                    <option value="RAW_MATERIAL">
-                      {pick('วัตถุดิบหลังร้าน / ต้มเตรียม (ซ่อนจากหน้าขาย POS)', 'ວັດຖຸດິບຫຼັງຮ້ານ / ຕົ້ມກຽມ (ຊ່ອນຈາກໜ້າຂາຍ POS)', 'Back-of-House Raw Material (Hidden on POS)')}
-                    </option>
-                  </>
-                )}
-              </select>
-            </div>
+                  <option value="RAW_MATERIAL">
+                    {pick(
+                      'วัตถุดิบหลังร้าน / ของเตรียม (ซ่อนจากหน้าขาย POS)',
+                      'ວັດຖຸດິບຫຼັງຮ້ານ / ຂອງກຽມ (ຊ່ອນຈາກໜ້າຂາຍ POS)',
+                      'Back-of-House Ingredient / Prep (Hidden on POS)'
+                    )}
+                  </option>
+                </select>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-2">
               <button
@@ -145,7 +156,7 @@ export const WarehouseCategoriesTab: React.FC<WarehouseCategoriesTabProps> = ({
             <div className="border-b border-hairline bg-surface-1 px-5 py-4">
               <h3 className="font-google-display text-[18px] font-normal text-ink">
                 {pick('รายการหมวดหมู่ทั้งหมด', 'ລາຍການໝວດໝູ່ທັງໝົດ', 'All Categories')} ({profileWarehouseCategories.length}{' '}
-                {pick('หมวดหมู่ในโหมด', 'ໝວດໝູ່ໃນໂໝດ', 'categories in')} {bootstrap.profile})
+                {pick('หมวดหมู่', 'ໝວດໝູ່', 'categories')} · {profileMeta.shortBadge})
               </h3>
             </div>
             <div className="divide-y divide-hairline">
@@ -161,7 +172,9 @@ export const WarehouseCategoriesTab: React.FC<WarehouseCategoriesTabProps> = ({
                 profileWarehouseCategories.map((cat) => {
                   const dept = getCategoryDepartment(cat);
                   const countInCat = bootstrap.catalogDetailed.filter(
-                    (v) => v.categoryId === cat.id
+                    (v) =>
+                      v.categoryId === cat.id &&
+                      isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
                   ).length;
                   return (
                     <div
@@ -172,12 +185,18 @@ export const WarehouseCategoriesTab: React.FC<WarehouseCategoriesTabProps> = ({
                         <div className="font-google-display text-sm font-medium text-ink flex items-center gap-2">
                           <span>{cat.name}</span>
                           <span className="rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-primary-dark">
-                            {getDepartmentThaiLabel(dept, locale)}
+                            {getDepartmentLabel(dept, locale, bootstrap.profile)}
                           </span>
                         </div>
                         <div className="text-[11px] text-ink-muted tabular-nums-google">
-                          ID: {cat.id} · {pick('สถานี', 'ສະຖານີ', 'Station')} {cat.kitchenStation} ·{' '}
-                          {pick(`มีสินค้า ${countInCat} รายการ`, `ມີສິນຄ້າ ${countInCat} ລາຍການ`, `${countInCat} items`)}
+                          ID: {cat.id}
+                          {showDepartmentSelector && (
+                            <>
+                              {' '}
+                              · {pick('สถานี', 'ສະຖານີ', 'Station')} {cat.kitchenStation}
+                            </>
+                          )}{' '}
+                          · {pick(`มี ${countInCat} รายการ`, `ມີ ${countInCat} ລາຍການ`, `${countInCat} items`)}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">

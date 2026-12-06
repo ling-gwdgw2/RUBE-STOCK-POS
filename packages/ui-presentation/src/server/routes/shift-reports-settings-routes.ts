@@ -22,7 +22,9 @@ import {
   type TaxMode,
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import type { BusinessProfile } from '../../../../shared-contracts/src/ipc-commands.ts';
+import { resolveProfileFeatureFlags } from '../../profiles/profile-config.ts';
 import { localizeServerMessage } from '../server-error-i18n.ts';
+import { isServerVariantInProfile } from '../server-profile-guard.ts';
 import {
   canViewSensitiveFinancials,
   sanitizeDrawerMovementForRole,
@@ -355,11 +357,29 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
       ctx.reportsController.getAbbSalesTaxReportView(outletId, dateRangeFilter)
     );
     const allowCostReports = canViewSensitiveFinancials(sessionUser);
-    const valuationReport = allowCostReports
-      ? ctx.formatValuationReportForUi(
-          ctx.reportsController.getInventoryValuationReportView(outletId)
-        )
-      : null;
+    let valuationReport = null;
+    if (allowCostReports) {
+      const rawValuation = ctx.reportsController.getInventoryValuationReportView(outletId);
+      const activeProfile = ctx.ipc.getVerifiedBusinessProfileMode();
+      const allowedVariantIds = new Set(
+        ctx.ipc
+          .listCatalogVariantsDetailed(outletId)
+          .filter((v) => isServerVariantInProfile(v, activeProfile, 'WAREHOUSE'))
+          .map((v) => v.id)
+      );
+      const scopedLines = rawValuation.lines.filter((line) =>
+        allowedVariantIds.has(line.variantId)
+      );
+      const scopedTotalSatang = scopedLines.reduce(
+        (acc, line) => acc + line.totalValuationSatang,
+        0
+      );
+      valuationReport = ctx.formatValuationReportForUi({
+        ...rawValuation,
+        totalWarehouseValuationSatang: scopedTotalSatang,
+        lines: scopedLines,
+      });
+    }
     const marginReport = allowCostReports
       ? ctx.formatMarginReportForUi(
           ctx.reportsController.getMenuCogsAndMarginReportView(outletId, dateRangeFilter)
@@ -388,6 +408,9 @@ export async function tryHandleShiftReportsAndSettingsRoutes(
       body.profile,
       sessionUser?.id ?? body.updatedByUserId ?? 'USR-OWNER-01'
     );
+    if (!resolveProfileFeatureFlags(body.profile).enableGuestQrOrdering) {
+      await ctx.guestQrServer.stop().catch(() => {});
+    }
     ctx.sendJson(res, 200, switchRes);
     return true;
   }

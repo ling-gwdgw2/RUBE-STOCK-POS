@@ -10,6 +10,7 @@ import { formatMilliUnitsToQtyString } from '../../../../../shared-contracts/src
 import { useI18n } from '../../i18n/index.tsx';
 import type { BootstrapPayload, SalesOrderHistoryDto } from '../../types.ts';
 import { openConstructionA4PrintWindow } from '../../utils/a4-construction-docs-printer.ts';
+import { formatOrderTypeLabel } from '../../utils/profile-domain.ts';
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import type { VoidTargetOrderSummary } from '../VoidOrderAuthModal.tsx';
 
@@ -85,11 +86,23 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
                   )}
                 </h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  {pick(
-                    'ค้นหาเลขใบเสร็จ / เลข ABB / ป้ายโต๊ะ / ชื่อเมนู พร้อมพิมพ์ซ้ำหรือยกเลิกบิลคืนสต็อกต้นทุนเดิม',
-                    'ຄົ້ນຫາເລກໃບບິນ / ປ້າຍໂຕະ / ຊື່ເມນູ ພ້ອມພິມຊ້ຳ ຫຼື ຍົກເລີກບິນຄືນສະຕັອກຕົ້ນທຶນເດີມ',
-                    'Search by receipt no., invoice no., table, or item — reprint or void with stock reversal'
-                  )}
+                  {bootstrap.profile === 'CONSTRUCTION'
+                    ? pick(
+                        'ค้นหาเลขใบเสร็จ / เลข ABB / ทะเบียนรถ / หน้างาน / ชื่อวัสดุ พร้อมพิมพ์ซ้ำหรือยกเลิกบิลคืนสต็อกต้นทุนเดิม',
+                        'ຄົ້ນຫາເລກໃບບິນ / ທະບຽນລົດ / ໜ້າງານ / ຊື່ວັດສະດຸ ພ້ອມພິມຊ້ຳ ຫຼື ຍົກເລີກບິນຄືນສະຕັອກຕົ້ນທຶນເດີມ',
+                        'Search by receipt no., invoice no., plate/site, or material — reprint or void with stock reversal'
+                      )
+                    : bootstrap.profile === 'RETAIL'
+                      ? pick(
+                          'ค้นหาเลขใบเสร็จ / เลข ABB / รหัสลูกค้า / ชื่อสินค้า พร้อมพิมพ์ซ้ำหรือยกเลิกบิลคืนสต็อกต้นทุนเดิม',
+                          'ຄົ້ນຫາເລກໃບບິນ / ລະຫັດລູກຄ້າ / ຊື່ສິນຄ້າ ພ້ອມພິມຊ້ຳ ຫຼື ຍົກເລີກບິນຄືນສະຕັອກຕົ້ນທຶນເດີມ',
+                          'Search by receipt no., invoice no., customer ref, or product — reprint or void with stock reversal'
+                        )
+                      : pick(
+                          'ค้นหาเลขใบเสร็จ / เลข ABB / ป้ายโต๊ะ / ชื่อเมนู พร้อมพิมพ์ซ้ำหรือยกเลิกบิลคืนสต็อกต้นทุนเดิม',
+                          'ຄົ້ນຫາເລກໃບບິນ / ປ້າຍໂຕະ / ຊື່ເມນູ ພ້ອມພິມຊ້ຳ ຫຼື ຍົກເລີກບິນຄືນສະຕັອກຕົ້ນທຶນເດີມ',
+                          'Search by receipt no., invoice no., table, or item — reprint or void with stock reversal'
+                        )}
                 </p>
               </div>
             </div>
@@ -105,11 +118,25 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
                   aria-label={pick('ค้นหาใบเสร็จย้อนหลัง', 'ຄົ້ນຫາໃບບິນຍ້ອນຫຼັງ', 'Search past receipts')}
                   value={orderHistoryQuery}
                   onChange={(e) => setOrderHistoryQuery(e.target.value)}
-                  placeholder={pick(
-                    'ค้นหาเลขใบเสร็จ, เลข ABB, ป้ายโต๊ะ/คิว, ชื่อเมนู หรือ Ref สลิป...',
-                    'ຄົ້ນຫາເລກໃບບິນ, ປ້າຍໂຕະ/ຄິວ, ຊື່ເມນູ ຫຼື Ref ສະລິບ...',
-                    'Search receipt, invoice, table/queue, item or slip ref...'
-                  )}
+                  placeholder={
+                    bootstrap.profile === 'CONSTRUCTION'
+                      ? pick(
+                          'ค้นหาเลขใบเสร็จ, เลข ABB, ทะเบียนรถ/หน้างาน, ชื่อวัสดุ หรือ Ref สลิป...',
+                          'ຄົ້ນຫາເລກໃບບິນ, ທະບຽນລົດ/ໜ້າງານ, ຊື່ວັດສະດຸ ຫຼື Ref ສະລິບ...',
+                          'Search receipt, invoice, plate/site, material or slip ref...'
+                        )
+                      : bootstrap.profile === 'RETAIL'
+                        ? pick(
+                            'ค้นหาเลขใบเสร็จ, เลข ABB, ชื่อสินค้า หรือ Ref สลิป...',
+                            'ຄົ້ນຫາເລກໃບບິນ, ຊື່ສິນຄ້າ ຫຼື Ref ສະລິບ...',
+                            'Search receipt, invoice, product or slip ref...'
+                          )
+                        : pick(
+                            'ค้นหาเลขใบเสร็จ, เลข ABB, ป้ายโต๊ะ/คิว, ชื่อเมนู หรือ Ref สลิป...',
+                            'ຄົ້ນຫາເລກໃບບິນ, ປ້າຍໂຕະ/ຄິວ, ຊື່ເມນູ ຫຼື Ref ສະລິບ...',
+                            'Search receipt, invoice, table/queue, item or slip ref...'
+                          )
+                  }
                   className={`h-9 w-full rounded-full border border-hairline bg-canvas pl-9 pr-9 text-xs text-ink placeholder:text-ink-muted ${UI_INTERACTION.focusControl}`}
                 />
                 {orderHistoryQuery && (
@@ -257,7 +284,8 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
                             {itemsText}
                           </div>
                           <div className="mt-0.5 text-[11px] text-ink-muted tabular-nums-google">
-                            {ord.cashierName} · {dateTime(ord.createdAt)} · {ord.orderType}
+                            {ord.cashierName} · {dateTime(ord.createdAt)} ·{' '}
+                            {formatOrderTypeLabel(ord.orderType, bootstrap.profile, locale)}
                             {ord.slipTransRefLast4 ? ` · Ref *${ord.slipTransRefLast4}` : ''}
                           </div>
                           {isVoided && ord.voidReason && (

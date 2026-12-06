@@ -59,7 +59,7 @@ import type {
 } from '../types.ts';
 import { sanitizePinInput } from '../utils/keyboard-digits.ts';
 import { getProfileMeta } from '../utils/profile-domain.ts';
-import { canManageCriticalStoreSettings } from '../utils/rbac.ts';
+import { canManageCriticalStoreSettings, getLocalizedRoleLabel } from '../utils/rbac.ts';
 import {
   AutoUpdateSettingsCard,
   CloudCompanionSettingsCard,
@@ -734,6 +734,20 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
     }
   };
 
+  const visibleCategories = useMemo(
+    () =>
+      SETTINGS_CATEGORIES.filter(
+        (cat) => cat.id !== 'qr_nfc' || bootstrap.featureFlags.enableGuestQrOrdering
+      ),
+    [bootstrap.featureFlags.enableGuestQrOrdering]
+  );
+
+  useEffect(() => {
+    if (!bootstrap.featureFlags.enableGuestQrOrdering && activeCategory === 'qr_nfc') {
+      setActiveCategory('store_profile');
+    }
+  }, [activeCategory, bootstrap.featureFlags.enableGuestQrOrdering]);
+
   // Search filtering across all Google Settings cards
   const trimmedSearch = settingsSearch.trim().toLowerCase();
   const isSearching = trimmedSearch.length > 0;
@@ -744,7 +758,9 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
       'hil_simulation',
     ]);
     const available = SETTINGS_SEARCH_INDEX.filter(
-      (entry) => isOwner || !ownerOnlyKeys.has(entry.key)
+      (entry) =>
+        (isOwner || !ownerOnlyKeys.has(entry.key)) &&
+        (entry.key !== 'qr_ordering' || bootstrap.featureFlags.enableGuestQrOrdering)
     );
     if (!isSearching) {
       return available
@@ -754,13 +770,24 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
     const tokens = trimmedSearch.split(/\s+/).filter(Boolean);
     return available
       .filter((entry) => {
-        const catDef = SETTINGS_CATEGORIES.find((c) => c.id === entry.category);
+        const catDef = visibleCategories.find((c) => c.id === entry.category);
         const catLabel = catDef ? t(catDef.labelKey).toLowerCase() : '';
-        const haystack = `${getSettingsSearchHaystack(entry.key)} ${catLabel}`;
+        const haystack = `${getSettingsSearchHaystack(entry.key, {
+          enableScaleBarcodeParser: bootstrap.featureFlags.enableScaleBarcodeParser,
+        })} ${catLabel}`;
         return tokens.every((tok) => haystack.includes(tok));
       })
       .map((entry) => entry.key);
-  }, [activeCategory, isOwner, isSearching, t, trimmedSearch]);
+  }, [
+    activeCategory,
+    bootstrap.featureFlags.enableGuestQrOrdering,
+    bootstrap.featureFlags.enableScaleBarcodeParser,
+    isOwner,
+    isSearching,
+    t,
+    trimmedSearch,
+    visibleCategories,
+  ]);
 
   const ownerLockBadge = !isOwner ? (
     <span className="inline-flex items-center gap-1 rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
@@ -827,12 +854,12 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   title: pick(
                     'ร้านผสมครบวงจร',
                     'ຮ້ານປະສົມຄົບວົງຈອນ',
-                    'All-in-One Complete'
+                    'All-in-One (Retail + Café)'
                   ),
                   desc: pick(
-                    'เปิดใช้งานครบทุกฟีเจอร์ สลับหน้าขายได้ทั้งแบบยิงบาร์โค้ดและแบบปุ่มภาพเมนูในคลิกเดียว',
-                    'ເປີດໃຊ້ງານຄົບທຸກຟີເຈີ ສະຫຼັບໜ້າຂາຍໄດ້ທັງແບບຍິງບາໂຄດ ແລະ ປຸ່ມພາບເມນູໃນຄລິກດຽວ',
-                    'Every feature enabled — toggle between barcode scan and visual menu in one click'
+                    'รวมค้าปลีก + คาเฟ่/ร้านอาหาร สลับหน้าขายได้ทั้งแบบยิงบาร์โค้ดและแบบปุ่มภาพเมนูในคลิกเดียว',
+                    'ລວມຂາຍຍ່ອຍ + ຄາເຟ່/ຮ້ານອາຫານ ສະຫຼັບໜ້າຂາຍໄດ້ທັງແບບຍິງບາໂຄດ ແລະ ປຸ່ມພາບເມນູໃນຄລິກດຽວ',
+                    'Combines Retail & Café/Restaurant — toggle between barcode scan and visual menu in one click'
                   ),
                 },
                 {
@@ -1113,11 +1140,19 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
           <SettingsCard
             key={key}
             categoryBreadcrumb={getCategoryBreadcrumb('region_tax')}
-            title={pick(
-              'ภาษี VAT, การปัดเศษเงินสด และตราชั่ง',
-              'ອາກອນ ອມພ (VAT), ການປັດເສດເງິນສົດ ແລະ ຊິງຊັ່ງ',
-              'VAT, Cash Rounding & Scale Barcode'
-            )}
+            title={
+              bootstrap.featureFlags.enableScaleBarcodeParser
+                ? pick(
+                    'ภาษี VAT, การปัดเศษเงินสด และตราชั่ง',
+                    'ອາກອນ ອມພ (VAT), ການປັດເສດເງິນສົດ ແລະ ຊິງຊັ່ງ',
+                    'VAT, Cash Rounding & Scale Barcode'
+                  )
+                : pick(
+                    'ภาษี VAT และการปัดเศษเงินสด',
+                    'ອາກອນ ອມພ (VAT) ແລະ ການປັດເສດເງິນສົດ',
+                    'VAT & Cash Rounding'
+                  )
+            }
             headerBadge={ownerLockBadge}
             footer={
               <button
@@ -1190,41 +1225,43 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     </select>
                   }
                 />
-                <SettingsRow
-                  labelFor={`${uid}-scale-mult`}
-                  label={t('set.scaleMultLabel')}
-                  control={
-                    <select
-                      id={`${uid}-scale-mult`}
-                      disabled={!isOwner}
-                      value={scalePriceEmbeddedMultiplier}
-                      onChange={(e) => setScalePriceEmbeddedMultiplier(Number(e.target.value))}
-                      className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
-                    >
-                      <option value={10_000}>
-                        {pick(
-                          '×100 ₭ (01500 = 150,000 ₭ — แนะนำ)',
-                          '×100 ₭ (01500 = 150,000 ₭ — ແນະນຳ)',
-                          '×100 ₭ (01500 = 150,000 ₭ — Recommended)'
-                        )}
-                      </option>
-                      <option value={100_000}>
-                        {pick(
-                          '×1,000 ₭ (00150 = 150,000 ₭)',
-                          '×1,000 ₭ (00150 = 150,000 ₭)',
-                          '×1,000 ₭ (00150 = 150,000 ₭)'
-                        )}
-                      </option>
-                      <option value={100}>
-                        {pick(
-                          '×1 ₭ (สูงสุด 99,999 ₭)',
-                          '×1 ₭ (ສູງສຸດ 99,999 ₭)',
-                          '×1 ₭ (Max 99,999 ₭)'
-                        )}
-                      </option>
-                    </select>
-                  }
-                />
+                {bootstrap.featureFlags.enableScaleBarcodeParser && (
+                  <SettingsRow
+                    labelFor={`${uid}-scale-mult`}
+                    label={t('set.scaleMultLabel')}
+                    control={
+                      <select
+                        id={`${uid}-scale-mult`}
+                        disabled={!isOwner}
+                        value={scalePriceEmbeddedMultiplier}
+                        onChange={(e) => setScalePriceEmbeddedMultiplier(Number(e.target.value))}
+                        className={`h-10 w-full sm:w-[280px] rounded-xl border border-hairline bg-canvas px-3 text-xs text-ink disabled:bg-surface-1 ${UI_INTERACTION.focusSelect}`}
+                      >
+                        <option value={10_000}>
+                          {pick(
+                            '×100 ₭ (01500 = 150,000 ₭ — แนะนำ)',
+                            '×100 ₭ (01500 = 150,000 ₭ — ແນະນຳ)',
+                            '×100 ₭ (01500 = 150,000 ₭ — Recommended)'
+                          )}
+                        </option>
+                        <option value={100_000}>
+                          {pick(
+                            '×1,000 ₭ (00150 = 150,000 ₭)',
+                            '×1,000 ₭ (00150 = 150,000 ₭)',
+                            '×1,000 ₭ (00150 = 150,000 ₭)'
+                          )}
+                        </option>
+                        <option value={100}>
+                          {pick(
+                            '×1 ₭ (สูงสุด 99,999 ₭)',
+                            '×1 ₭ (ສູງສຸດ 99,999 ₭)',
+                            '×1 ₭ (Max 99,999 ₭)'
+                          )}
+                        </option>
+                      </select>
+                    }
+                  />
+                )}
               </>
             )}
           </SettingsCard>
@@ -1815,11 +1852,25 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               'ພະນັກງານ ແລະ ລະຫັດເຂົ້າໃຊ້ງານ',
               'Staff & Login PINs'
             )}
-            description={pick(
-              'เพิ่มรายชื่อพนักงาน กำหนดหน้าที่ หรือตั้งรหัส PIN สำหรับแคชเชียร์ ผู้จัดการ สต็อก และห้องครัว',
-              'ເພີ່ມລາຍຊື່ພະນັກງານ, ກຳນົດໜ້າທີ່ ຫຼື ຕັ້ງລະຫັດ PIN ສຳລັບພະນັກງານຂາຍ, ຜູ້ຈັດການ, ສາງ ແລະ ຄົວ',
-              'Add team members, assign roles, or update PINs for cashiers, managers, stock, and kitchen staff'
-            )}
+            description={
+              bootstrap.profile === 'RETAIL'
+                ? pick(
+                    'เพิ่มรายชื่อพนักงาน กำหนดหน้าที่ หรือตั้งรหัส PIN สำหรับแคชเชียร์ ผู้จัดการ และสต็อก',
+                    'ເພີ່ມລາຍຊື່ພະນັກງານ, ກຳນົດໜ້າທີ່ ຫຼື ຕັ້ງລະຫັດ PIN ສຳລັບພະນັກງານຂາຍ, ຜູ້ຈັດການ ແລະ ສາງ',
+                    'Add team members, assign roles, or update PINs for cashiers, managers, and stock staff'
+                  )
+                : bootstrap.profile === 'CONSTRUCTION'
+                  ? pick(
+                      'เพิ่มรายชื่อพนักงาน กำหนดหน้าที่ หรือตั้งรหัส PIN สำหรับแคชเชียร์ ผู้จัดการ คลังสินค้า และฝ่ายลานจัดวัสดุ',
+                      'ເພີ່ມລາຍຊື່ພະນັກງານ, ກຳນົດໜ້າທີ່ ຫຼື ຕັ້ງລະຫັດ PIN ສຳລັບພະນັກງານຂາຍ, ຜູ້ຈັດການ, ສາງ ແລະ ຝ່າຍລານຈັດວັດສະດຸ',
+                      'Add team members, assign roles, or update PINs for cashiers, managers, warehouse, and yard picking staff'
+                    )
+                  : pick(
+                      'เพิ่มรายชื่อพนักงาน กำหนดหน้าที่ หรือตั้งรหัส PIN สำหรับแคชเชียร์ ผู้จัดการ สต็อก และห้องครัว',
+                      'ເພີ່ມລາຍຊື່ພະນັກງານ, ກຳນົດໜ້າທີ່ ຫຼື ຕັ້ງລະຫັດ PIN ສຳລັບພະນັກງານຂາຍ, ຜູ້ຈັດການ, ສາງ ແລະ ຄົວ',
+                      'Add team members, assign roles, or update PINs for cashiers, managers, stock, and kitchen staff'
+                    )
+            }
           >
             <div className="p-5 space-y-3 bg-surface-1/50">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
@@ -1848,11 +1899,17 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   onChange={(e) => setNewRole(e.target.value as UserRole)}
                   className={`h-10 rounded-xl border border-hairline bg-canvas px-2.5 text-ink ${UI_INTERACTION.focusSelect}`}
                 >
-                  <option value="CASHIER">{t('role.CASHIER')}</option>
-                  <option value="MANAGER">{t('role.MANAGER')}</option>
-                  <option value="WAREHOUSE">{t('role.WAREHOUSE')}</option>
-                  <option value="KITCHEN">{t('role.KITCHEN')}</option>
-                  {isOwner && <option value="OWNER">{t('role.OWNER')}</option>}
+                  <option value="CASHIER">{getLocalizedRoleLabel('CASHIER', locale, bootstrap.profile)}</option>
+                  <option value="MANAGER">{getLocalizedRoleLabel('MANAGER', locale, bootstrap.profile)}</option>
+                  <option value="WAREHOUSE">{getLocalizedRoleLabel('WAREHOUSE', locale, bootstrap.profile)}</option>
+                  {(bootstrap.featureFlags.enableKitchenDisplaySystem || newRole === 'KITCHEN') && (
+                    <option value="KITCHEN">
+                      {getLocalizedRoleLabel('KITCHEN', locale, bootstrap.profile)}
+                    </option>
+                  )}
+                  {isOwner && (
+                    <option value="OWNER">{getLocalizedRoleLabel('OWNER', locale, bootstrap.profile)}</option>
+                  )}
                 </select>
                 <input
                   type="password"
@@ -1918,7 +1975,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="rounded-full border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-primary-dark">
-                      {t(`role.${u.role}` as UiStringKey)}
+                      {getLocalizedRoleLabel(u.role, locale, bootstrap.profile)}
                     </span>
                     {(isOwner || u.role !== 'OWNER') && (
                       <button
@@ -2204,6 +2261,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
           <CloudCompanionSettingsCard
             key={key}
             outletId={outletId}
+            profile={bootstrap.profile}
             initialStatus={bootstrap.cloudCompanionStatus}
             isOwner={isOwner}
             categoryBreadcrumb={getCategoryBreadcrumb('network_backup')}
@@ -2223,11 +2281,25 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               'ເຊື່ອມຕໍ່ຫຼາຍເຄື່ອງໃນຮ້ານ (Wi-Fi / LAN)',
               'Connect Multiple Devices in Store'
             )}
-            description={pick(
-              'เชื่อมเครื่องแคชเชียร์เสริมหรือจอครัวในวง Wi-Fi เดียวกันให้ข้อมูลตรงกันแบบเรียลไทม์',
-              'ເຊື່ອມເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍຄົວໃນວົງ Wi-Fi ດຽວກັນໃຫ້ຂໍ້ມູນຕົງກັນແບບທັນທີ',
-              'Sync additional registers or kitchen displays over your local store Wi-Fi / LAN'
-            )}
+            description={
+              bootstrap.profile === 'RETAIL'
+                ? pick(
+                    'เชื่อมเครื่องแคชเชียร์เสริมในวง Wi-Fi เดียวกันให้ข้อมูลตรงกันแบบเรียลไทม์',
+                    'ເຊື່ອມເຄື່ອງແຄັດເຊຍເສີມໃນວົງ Wi-Fi ດຽວກັນໃຫ້ຂໍ້ມູນຕົງກັນແບບທັນທີ',
+                    'Sync additional checkout registers over your local store Wi-Fi / LAN'
+                  )
+                : bootstrap.profile === 'CONSTRUCTION'
+                  ? pick(
+                      'เชื่อมเครื่องแคชเชียร์เสริมหรือจอลานจัดวัสดุในวง Wi-Fi เดียวกันให้ข้อมูลตรงกันแบบเรียลไทม์',
+                      'ເຊື່ອມເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍລານຈັດວັດສະດຸໃນວົງ Wi-Fi ດຽວກັນໃຫ້ຂໍ້ມູນຕົງກັນແບບທັນທີ',
+                      'Sync additional registers or yard picking displays over your local store Wi-Fi / LAN'
+                    )
+                  : pick(
+                      'เชื่อมเครื่องแคชเชียร์เสริมหรือจอครัวในวง Wi-Fi เดียวกันให้ข้อมูลตรงกันแบบเรียลไทม์',
+                      'ເຊື່ອມເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍຄົວໃນວົງ Wi-Fi ດຽວກັນໃຫ້ຂໍ້ມູນຕົງກັນແບບທັນທີ',
+                      'Sync additional registers or kitchen displays over your local store Wi-Fi / LAN'
+                    )
+            }
             footer={
               <button
                 type="button"
@@ -2260,11 +2332,23 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               <div className="p-5">
                 <div className="rounded-xl bg-primary-soft p-5 text-center space-y-1.5">
                   <div className="text-xs text-ink-soft">
-                    {pick(
-                      'กรอกรหัส 6 หลักนี้บนเครื่องแคชเชียร์เสริมหรือจอครัว (ใช้ได้ครั้งเดียว)',
-                      'ປ້ອນລະຫັດ 6 ຫຼັກນີ້ເທິງເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍຄົວ (ໃຊ້ໄດ້ຄັ້ງດຽວ)',
-                      'Enter this 6-digit code on your secondary terminal or kitchen display'
-                    )}
+                    {bootstrap.profile === 'RETAIL'
+                      ? pick(
+                          'กรอกรหัส 6 หลักนี้บนเครื่องแคชเชียร์เสริม (ใช้ได้ครั้งเดียว)',
+                          'ປ້ອນລະຫັດ 6 ຫຼັກນີ້ເທິງເຄື່ອງແຄັດເຊຍເສີມ (ໃຊ້ໄດ້ຄັ້ງດຽວ)',
+                          'Enter this 6-digit code on your secondary register'
+                        )
+                      : bootstrap.profile === 'CONSTRUCTION'
+                        ? pick(
+                            'กรอกรหัส 6 หลักนี้บนเครื่องแคชเชียร์เสริมหรือจอลานจัดวัสดุ (ใช้ได้ครั้งเดียว)',
+                            'ປ້ອນລະຫັດ 6 ຫຼັກນີ້ເທິງເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍລານຈັດວັດສະດຸ (ໃຊ້ໄດ້ຄັ້ງດຽວ)',
+                            'Enter this 6-digit code on your secondary register or yard display'
+                          )
+                        : pick(
+                            'กรอกรหัส 6 หลักนี้บนเครื่องแคชเชียร์เสริมหรือจอครัว (ใช้ได้ครั้งเดียว)',
+                            'ປ້ອນລະຫັດ 6 ຫຼັກນີ້ເທິງເຄື່ອງແຄັດເຊຍເສີມ ຫຼື ຈໍຄົວ (ໃຊ້ໄດ້ຄັ້ງດຽວ)',
+                            'Enter this 6-digit code on your secondary terminal or kitchen display'
+                          )}
                   </div>
                   <div className="font-google-display text-[36px] font-semibold tracking-widest text-ink tabular-nums-google">
                     {pairingPinInfo.pairingPin}
@@ -2370,11 +2454,19 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                 'ເປີດປຸ່ມຈຳລອງອຸປະກອນໜ້າຮ້ານ (ສຳລັບທົດສອບເທົ່ານັ້ນ)',
                 'Enable hardware testing & demo buttons'
               )}
-              description={pick(
-                'แนะนำให้ปิดไว้ขณะเปิดขายจริง เพื่อซ่อนปุ่มจำลองสลิปโอนเงิน ปุ่มจำลองเครื่องชั่ง และรหัสทดสอบ',
-                'ແນະນຳໃຫ້ປິດໄວ້ຂະນະເປີດຂາຍຈິງ ເພື່ອເຊື່ອງປຸ່ມຈຳລອງສະລິບໂອນເງິນ, ປຸ່ມຊິງຊັ່ງ ແລະ ລະຫັດທົດສອບ',
-                'Keep off during live sales to hide test slips, simulated scale triggers, and demo PINs'
-              )}
+              description={
+                bootstrap.featureFlags.enableScaleBarcodeParser
+                  ? pick(
+                      'แนะนำให้ปิดไว้ขณะเปิดขายจริง เพื่อซ่อนปุ่มจำลองสลิปโอนเงิน ปุ่มจำลองเครื่องชั่ง และรหัสทดสอบ',
+                      'ແນະນຳໃຫ້ປິດໄວ້ຂະນະເປີດຂາຍຈິງ ເພື່ອເຊື່ອງປຸ່ມຈຳລອງສະລິບໂອນເງິນ, ປຸ່ມຊິງຊັ່ງ ແລະ ລະຫັດທົດສອບ',
+                      'Keep off during live sales to hide test slips, simulated scale triggers, and demo PINs'
+                    )
+                  : pick(
+                      'แนะนำให้ปิดไว้ขณะเปิดขายจริง เพื่อซ่อนปุ่มจำลองสลิปโอนเงิน และรหัสทดสอบ',
+                      'ແນະນຳໃຫ້ປິດໄວ້ຂະນະເປີດຂາຍຈິງ ເພື່ອເຊື່ອງປຸ່ມຈຳລອງສະລິບໂອນເງິນ ແລະ ລະຫັດທົດສອບ',
+                      'Keep off during live sales to hide test slips and demo PINs'
+                    )
+              }
               control={
                 <GoogleSwitch
                   checked={simulationModeEnabled}
@@ -2449,7 +2541,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
   };
 
   const activeCategoryDef =
-    SETTINGS_CATEGORIES.find((c) => c.id === activeCategory) ?? SETTINGS_CATEGORIES[0]!;
+    visibleCategories.find((c) => c.id === activeCategory) ?? visibleCategories[0]!;
 
   return (
     <div className="flex-1 flex flex-col bg-surface-1/60 min-h-full">
@@ -2502,7 +2594,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
         aria-label={t('set.navAria')}
         className="lg:hidden sticky top-16 z-10 border-b border-hairline bg-canvas px-4 py-2.5 flex items-center gap-1.5 overflow-x-auto"
       >
-        {SETTINGS_CATEGORIES.map((cat) => {
+        {visibleCategories.map((cat) => {
           const Icon = cat.icon;
           const active = !isSearching && activeCategory === cat.id;
           return (
@@ -2534,8 +2626,8 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
         {/* Left Category Navigation Rail (Desktop lg+) */}
         <aside className="hidden lg:block w-[264px] shrink-0 border-r border-hairline/80 bg-canvas py-4 px-3">
           <nav aria-label={t('set.navAria')} className="sticky top-[80px] space-y-1">
-            {SETTINGS_CATEGORIES.map((cat, index) => {
-              const prevGroup = index > 0 ? SETTINGS_CATEGORIES[index - 1]!.group : cat.group;
+            {visibleCategories.map((cat, index) => {
+              const prevGroup = index > 0 ? visibleCategories[index - 1]!.group : cat.group;
               const showDivider = index > 0 && cat.group !== prevGroup;
               const Icon = cat.icon;
               const active = !isSearching && activeCategory === cat.id;

@@ -124,6 +124,36 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'HTTP 403 Forbidden: Only an OWNER PIN can authorize software update installation',
   ],
   [
+    'HTTP 403 Forbidden: ระบบสั่งอาหารจากโต๊ะ (Guest QR) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น',
+    'HTTP 403 Forbidden: ລະບົບສັ່ງອາຫານຈາກໂຕະ (Guest QR) ໃຊ້ໄດ້ສະເພາະໂໝດຄາເຟ່/ຮ້ານອາຫານ ຫຼື ໂໝດປະສົມເທົ່ານັ້ນ',
+    'HTTP 403 Forbidden: Guest QR table ordering is only available in Hospitality or Hybrid store mode',
+  ],
+  [
+    'HTTP 403 Forbidden: ฟีเจอร์วัสดุก่อสร้างใช้ได้เฉพาะเมื่อเปิดโหมดร้านวัสดุก่อสร้าง (CONSTRUCTION) เท่านั้น',
+    'HTTP 403 Forbidden: ຟີເຈີວັດສະດຸກໍ່ສ້າງໃຊ້ໄດ້ສະເພາະເມື່ອເປີດໂໝດຮ້ານວັດສະດຸກໍ່ສ້າງ (CONSTRUCTION) ເທົ່ານັ້ນ',
+    'HTTP 403 Forbidden: Construction materials features are only available in Construction store mode',
+  ],
+  [
+    'HTTP 403 Forbidden: ระบบจอครัว/จอลานจัดวัสดุไม่ได้เปิดใช้งานในโหมดร้านค้าปัจจุบัน',
+    'HTTP 403 Forbidden: ລະບົບຈໍຄົວ/ຈໍລານຈັດວັດສະດຸບໍ່ໄດ້ເປີດໃຊ້ງານໃນໂໝດຮ້ານຄ້າປັດຈຸບັນ',
+    'HTTP 403 Forbidden: Kitchen/Yard display system is not enabled for the current store mode',
+  ],
+  [
+    'HTTP 403 Forbidden: ระบบตัวเลือกเสริม (Modifiers) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น',
+    'HTTP 403 Forbidden: ລະບົບຕົວເລືອກເສີມ (Modifiers) ໃຊ້ໄດ້ສະເພາະໂໝດຄາເຟ່/ຮ້ານອາຫານ ຫຼື ໂໝດປະສົມເທົ່ານັ້ນ',
+    'HTTP 403 Forbidden: Modifiers are only available in Hospitality or Hybrid store mode',
+  ],
+  [
+    'HTTP 403 Forbidden: ระบบผลิตเตรียมขายล่วงหน้า (Prep Batch) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น',
+    'HTTP 403 Forbidden: ລະບົບຜະລິດກະກຽມຂາຍລ່ວງໜ້າ (Prep Batch) ໃຊ້ໄດ້ສະເພາະໂໝດຄາເຟ່/ຮ້ານອາຫານ ຫຼື ໂໝດປະສົມເທົ່ານັ້ນ',
+    'HTTP 403 Forbidden: Prep batch production is only available in Hospitality or Hybrid store mode',
+  ],
+  [
+    'HTTP 403 Forbidden: ระบบสูตร/ชุดประกอบ (BOM) ไม่ได้เปิดใช้งานในโหมดร้านค้าปัจจุบัน',
+    'HTTP 403 Forbidden: ລະບົບສູດ/ຊຸດປະກອບ (BOM) ບໍ່ໄດ້ເປີດໃຊ້ງານໃນໂໝດຮ້ານຄ້າປັດຈຸບັນ',
+    'HTTP 403 Forbidden: Multi-level BOM / Kit assembly is not enabled for the current store mode',
+  ],
+  [
     'HTTP 409 Conflict: กรุณาชำระเงินหรือพักบิลที่ค้างในตะกร้าก่อนเริ่มอัปเดตโปรแกรม',
     'HTTP 409 Conflict: ກະລຸນາຊຳລະເງິນ ຫຼື ພັກບິນທີ່ຄ້າງໃນກະຕ່າກ່ອນເລີ່ມອັບເດດໂປຣແກຣມ',
     'HTTP 409 Conflict: Please settle or hold active cart items before starting the software update',
@@ -179,6 +209,11 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'HTTP 409 This held bill has already been settled or voided',
   ],
   [
+    'HTTP 409 บิลพักมีการอัปเดตรายการใหม่จากภายนอก กรุณากดอัปเดตยอดล่าสุดก่อนรับชำระ',
+    'HTTP 409 ບິນພັກມີການອັບເດດລາຍການໃໝ່ຈາກພາຍນອກ ກະລຸນາກົດອັບເດດຍອດຫຼ້າສຸດກ່ອນຮັບຊຳລະ',
+    'HTTP 409 Held bill was updated externally. Sync the latest bill before checkout',
+  ],
+  [
     'HTTP 409 บิลพักมีการอัปเดตรายการใหม่ (เช่น ออเดอร์ QR สั่งเพิ่ม) กรุณากดอัปเดตยอดล่าสุดก่อนรับชำระ',
     'HTTP 409 ບິນພັກມີການອັບເດດລາຍການໃໝ່ (ເຊັ່ນ ອໍເດີ QR ສັ່ງເພີ່ມ) ກະລຸນາກົດອັບເດດຍອດຫຼ້າສຸດກ່ອນຮັບຊຳລະ',
     'HTTP 409 Held bill was updated externally (e.g. a new QR order). Sync the latest bill before checkout',
@@ -187,6 +222,11 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'HTTP 409 บิลพักมีการอัปเดตรายการใหม่ กรุณารีเฟรชบิลก่อนแก้ไข',
     'HTTP 409 ບິນພັກມີການອັບເດດລາຍການໃໝ່ ກະລຸນາໂຫຼດບິນຄືນໃໝ່ກ່ອນແກ້ໄຂ',
     'HTTP 409 Held bill was updated elsewhere. Refresh the bill before editing',
+  ],
+  [
+    'HTTP 409 ใบสั่งจัดเตรียมนี้ถูกยกเลิกบิลแล้ว',
+    'HTTP 409 ໃບສັ່ງຈັດກຽມນີ້ຖືກຍົກເລີກບິນແລ້ວ',
+    'HTTP 409 This preparation ticket belongs to a voided bill',
   ],
   [
     'HTTP 409 ออเดอร์ครัวนี้ถูกยกเลิกบิลแล้ว',

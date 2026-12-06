@@ -8,6 +8,7 @@ import { type ComponentRole, type BootstrapPayload } from '../../types.ts';
 import { Trash2 } from 'lucide-react';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
+import { isVariantInProfileDomain } from '../../utils/profile-domain.ts';
 
 import type { WmsSubTab } from './warehouse-types.ts';
 import type { CurrencyCode } from '../../../../../shared-contracts/src/currency.ts';
@@ -236,11 +237,15 @@ export const WarehouseModifiersTab: React.FC<WarehouseModifiersTabProps> = ({
                           <option value="">
                             {pick('ไม่ตัดสต็อกวัตถุดิบ (ปรับราคาอย่างเดียว)', 'ບໍ່ຕັດສະຕັອກວັດຖຸດິບ (ປັບລາຄາຢ່າງດຽວ)', 'No stock deduction (price adjustment only)')}
                           </option>
-                          {bootstrap.catalogDetailed.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.itemName} ({v.unitName})
-                            </option>
-                          ))}
+                          {bootstrap.catalogDetailed
+                            .filter((v) =>
+                              isVariantInProfileDomain(v, bootstrap.profile, 'WAREHOUSE')
+                            )
+                            .map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.itemName} ({v.unitName})
+                              </option>
+                            ))}
                         </select>
                       </div>
                       <div>

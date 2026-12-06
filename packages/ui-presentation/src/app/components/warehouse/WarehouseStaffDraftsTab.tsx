@@ -39,6 +39,10 @@ import type {
   StaffUserDto,
 } from '../../types.ts';
 import {
+  getCategoriesForProfile,
+  getDefaultCategoryForProfile,
+} from '../../utils/profile-domain.ts';
+import {
   ConfirmDialog,
   handleTabListKeyDown,
   ModalDialog,
@@ -119,18 +123,27 @@ export const WarehouseStaffDraftsTab: React.FC<WarehouseStaffDraftsTabProps> = (
   busyActionRef.current = busyAction;
   const networkFieldsDirtyRef = useRef<boolean>(false);
 
+  const profileCategories = useMemo(
+    () => getCategoriesForProfile(bootstrap.categories, bootstrap.profile, 'WAREHOUSE'),
+    [bootstrap.categories, bootstrap.profile]
+  );
+
   const buildDefaultEditBuffer = useCallback(
     (draft: StaffProductDraftDto): DraftEditBuffer => ({
       itemName: draft.itemName,
       sku: draft.sku,
-      categoryId: draft.categoryId ?? bootstrap.categories[0]?.id ?? '',
+      categoryId:
+        draft.categoryId ??
+        getDefaultCategoryForProfile(bootstrap.categories, bootstrap.profile)?.id ??
+        bootstrap.categories[0]?.id ??
+        '',
       unitName: draft.unitName,
       priceInput: moneyInput(draft.priceSatang),
       costInput: formatMicroUnitCostForInput(draft.costMicroBaht, currencyCode),
       qtyInput: formatMilliUnitsToQtyString(draft.receiveQtyMilli),
       notes: draft.notes,
     }),
-    [bootstrap.categories, currencyCode, moneyInput]
+    [bootstrap.categories, bootstrap.profile, currencyCode, moneyInput]
   );
 
   const applyLatestState = useCallback(
@@ -873,7 +886,19 @@ export const WarehouseStaffDraftsTab: React.FC<WarehouseStaffDraftsTabProps> = (
             <div className="space-y-0.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
                 <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>{pick('Auto-Fill ออนไลน์ (Open Food Facts)', 'Auto-Fill ອອນໄລນ໌ (Open Food Facts)', 'Online Auto-Fill (Open Food Facts)')}</span>
+                <span>
+                  {bootstrap.profile === 'CONSTRUCTION'
+                    ? pick(
+                        'Auto-Fill ข้อมูลบาร์โค้ดออนไลน์ (Opt-In)',
+                        'Auto-Fill ຂໍ້ມູນບາໂຄດອອນໄລນ໌ (Opt-In)',
+                        'Online Barcode Auto-Fill (Opt-In)'
+                      )
+                    : pick(
+                        'Auto-Fill ออนไลน์ (Open Food Facts)',
+                        'Auto-Fill ອອນໄລນ໌ (Open Food Facts)',
+                        'Online Auto-Fill (Open Food Facts)'
+                      )}
+                </span>
               </div>
               <p className="text-[11px] text-ink-muted leading-snug">
                 {pick(
@@ -1443,11 +1468,20 @@ export const WarehouseStaffDraftsTab: React.FC<WarehouseStaffDraftsTabProps> = (
                                 onChange={(e) => patchEditBuffer(draft, { categoryId: e.target.value })}
                                 className={`h-9 w-full rounded-lg border border-hairline bg-canvas px-2 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
                               >
-                                {bootstrap.categories.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name}
-                                  </option>
-                                ))}
+                                {(() => {
+                                  const cats = [...profileCategories];
+                                  if (edit.categoryId && !cats.some((c) => c.id === edit.categoryId)) {
+                                    const found = bootstrap.categories.find(
+                                      (c) => c.id === edit.categoryId
+                                    );
+                                    if (found) cats.unshift(found);
+                                  }
+                                  return cats.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name}
+                                    </option>
+                                  ));
+                                })()}
                               </select>
                             </label>
                             <label className="space-y-1">

@@ -6,12 +6,17 @@
  */
 
 import React, { useId } from 'react';
+import type { BusinessProfile } from '../../../../../shared-contracts/src/ipc-commands.ts';
 import { resolveBackendAssetUrl } from '../../api/pos-transport.ts';
 import type { CatalogVariantDetailDto } from '../../types.ts';
 
 function detectIllustrationKind(
-  item: CatalogVariantDetailDto
-): 'MATCHA_TEA' | 'BOBA_LATTE' | 'FRESH_PLATE' | 'BOTTLE_RETAIL' {
+  item: CatalogVariantDetailDto,
+  profile?: BusinessProfile
+): 'CONSTRUCTION_MATERIAL' | 'MATCHA_TEA' | 'BOBA_LATTE' | 'FRESH_PLATE' | 'BOTTLE_RETAIL' {
+  if (profile === 'CONSTRUCTION' || item.categoryId?.startsWith('CAT-CONST-')) {
+    return 'CONSTRUCTION_MATERIAL';
+  }
   if (item.isWeightedScale) return 'FRESH_PLATE';
   const nameAndSku = `${item.itemName} ${item.sku}`.toLowerCase();
   const isCafe =
@@ -51,22 +56,25 @@ function isTransparentCutoutPhotoUrl(url: string): boolean {
 export const ProductEditorialArtwork: React.FC<{
   item: CatalogVariantDetailDto;
   inCartQtyMilli: number;
+  profile?: BusinessProfile | undefined;
   priority?: boolean | undefined;
-}> = React.memo(({ item, priority = false }) => {
+}> = React.memo(({ item, profile, priority = false }) => {
   const uid = useId().replace(/:/g, '');
   const outOfStock = !item.isComposite && item.inStockMilli <= 0;
   const photoUrl = resolveBackendAssetUrl(item.imageUrl);
   const isTransparentPhoto = photoUrl ? isTransparentCutoutPhotoUrl(photoUrl) : false;
-  const kind = detectIllustrationKind(item);
+  const kind = detectIllustrationKind(item, profile);
 
   const auraGradient =
-    kind === 'MATCHA_TEA'
-      ? 'radial-gradient(circle at 50% 56%, rgba(134, 197, 132, 0.24) 0%, rgba(134, 197, 132, 0.06) 46%, rgba(255,255,255,0) 74%)'
-      : kind === 'BOBA_LATTE'
-        ? 'radial-gradient(circle at 50% 56%, rgba(186, 134, 86, 0.24) 0%, rgba(186, 134, 86, 0.06) 46%, rgba(255,255,255,0) 74%)'
-        : kind === 'FRESH_PLATE'
-          ? 'radial-gradient(circle at 50% 58%, rgba(196, 108, 118, 0.20) 0%, rgba(196, 108, 118, 0.05) 48%, rgba(255,255,255,0) 74%)'
-          : 'radial-gradient(circle at 50% 56%, rgba(56, 146, 224, 0.20) 0%, rgba(56, 146, 224, 0.05) 48%, rgba(255,255,255,0) 74%)';
+    kind === 'CONSTRUCTION_MATERIAL'
+      ? 'radial-gradient(circle at 50% 58%, rgba(217, 119, 6, 0.18) 0%, rgba(100, 116, 139, 0.08) 48%, rgba(255,255,255,0) 76%)'
+      : kind === 'MATCHA_TEA'
+        ? 'radial-gradient(circle at 50% 56%, rgba(134, 197, 132, 0.24) 0%, rgba(134, 197, 132, 0.06) 46%, rgba(255,255,255,0) 74%)'
+        : kind === 'BOBA_LATTE'
+          ? 'radial-gradient(circle at 50% 56%, rgba(186, 134, 86, 0.24) 0%, rgba(186, 134, 86, 0.06) 46%, rgba(255,255,255,0) 74%)'
+          : kind === 'FRESH_PLATE'
+            ? 'radial-gradient(circle at 50% 58%, rgba(196, 108, 118, 0.20) 0%, rgba(196, 108, 118, 0.05) 48%, rgba(255,255,255,0) 74%)'
+            : 'radial-gradient(circle at 50% 56%, rgba(56, 146, 224, 0.20) 0%, rgba(56, 146, 224, 0.05) 48%, rgba(255,255,255,0) 74%)';
 
   if (photoUrl && !isTransparentPhoto) {
     /* Opaque full-background photo (e.g. restaurant JPG): wide rounded inset studio frame */
@@ -109,6 +117,49 @@ export const ProductEditorialArtwork: React.FC<{
             outOfStock ? 'opacity-45 grayscale' : ''
           }`}
         />
+      ) : kind === 'CONSTRUCTION_MATERIAL' ? (
+        /* Floating Construction Materials Cutout (Cement Sack + Steel Bar Stack) */
+        <svg
+          viewBox="0 0 180 132"
+          className={`relative z-0 h-[126px] w-[160px] transition-transform duration-200 group-hover:scale-[1.04] ${
+            outOfStock ? 'opacity-45 grayscale' : ''
+          }`}
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={`cm-bag-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#f3e8d8" />
+              <stop offset="55%" stopColor="#d6c2a8" />
+              <stop offset="100%" stopColor="#a89176" />
+            </linearGradient>
+            <linearGradient id={`cm-steel-${uid}`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#64748b" />
+              <stop offset="50%" stopColor="#94a3b8" />
+              <stop offset="100%" stopColor="#475569" />
+            </linearGradient>
+            <radialGradient id={`cm-shd-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#334155" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#334155" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <ellipse cx="90" cy="117" rx="54" ry="10" fill={`url(#cm-shd-${uid})`} />
+          {/* Steel beams / PVC pipes behind sack */}
+          <rect x="96" y="34" width="44" height="10" rx="4" transform="rotate(-12 118 39)" fill={`url(#cm-steel-${uid})`} />
+          <rect x="98" y="48" width="44" height="10" rx="4" transform="rotate(-12 120 53)" fill={`url(#cm-steel-${uid})`} />
+          {/* Heavy kraft cement/material bag */}
+          <path
+            d="M46 32 C46 27 52 24 62 24 L110 24 C120 24 126 27 126 32 L130 105 C130 112 122 116 112 116 L60 116 C50 116 42 112 42 105 Z"
+            fill={`url(#cm-bag-${uid})`}
+            stroke="#b59d82"
+            strokeWidth="1.2"
+          />
+          {/* Safety amber & slate industrial band */}
+          <rect x="44" y="54" width="84" height="26" fill="#d97706" fillOpacity="0.88" />
+          <rect x="54" y="61" width="48" height="4.5" rx="2" fill="#ffffff" fillOpacity="0.92" />
+          <rect x="54" y="69" width="32" height="3" rx="1.5" fill="#fef3c7" fillOpacity="0.85" />
+          {/* Fold crease highlight */}
+          <path d="M52 29 L120 29" stroke="#ffffff" strokeOpacity="0.55" strokeWidth="2" strokeLinecap="round" />
+        </svg>
       ) : kind === 'BOBA_LATTE' ? (
         /* Floating Iced Boba / Milk Tea Cup Cutout Illustration */
         <svg

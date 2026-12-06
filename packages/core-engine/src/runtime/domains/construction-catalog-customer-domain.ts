@@ -755,8 +755,13 @@ export class ConstructionCatalogCustomerDomain {
                   i.name AS itemName
            FROM item_variants v
            JOIN items i ON i.id = v.item_id
+           LEFT JOIN categories c ON c.id = i.category_id
            LEFT JOIN variant_construction_specs cs ON cs.variant_id = v.id
            WHERE v.active = 1 AND i.active = 1
+             AND COALESCE(i.category_id, '') NOT IN ('CAT-CAFE', 'CAT-RAW')
+             AND UPPER(COALESCE(c.kitchen_station, 'NONE')) NOT IN ('BAR', 'MAIN', 'PREP')
+             AND v.id NOT LIKE 'VAR-RET-%'
+             AND v.id NOT IN ('VAR-LA-WATER', 'VAR-LA-BEER', 'VAR-LA-PORK')
              AND (? IS NULL OR i.category_id = ?)
              AND (? IS NULL OR LOWER(COALESCE(cs.brand, '')) = LOWER(?))
            ORDER BY i.name ASC, v.sku ASC`

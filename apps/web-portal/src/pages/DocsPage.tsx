@@ -152,7 +152,7 @@ export const DocsPage: React.FC<{ onNavigate: (route: PortalRoute, hash?: string
         <div className="space-y-4 border-b border-hairline pb-8">
           <div className="inline-flex items-center gap-2 text-xs font-semibold text-primary-dark">
             <BookOpen className="h-4 w-4" aria-hidden="true" />
-            <span>RUBE POS v3.3.0 · {pick('ຄູ່ມືເລີ່ມຕົ້ນ', 'คู่มือเริ่มต้นใช้งาน', 'Getting Started')}</span>
+            <span>RUBE POS v3.3.1 · {pick('ຄູ່ມືເລີ່ມຕົ້ນ', 'คู่มือเริ่มต้นใช้งาน', 'Getting Started')}</span>
           </div>
           <h1 className="heading-page text-ink">
             {pick('ຄູ່ມືການຕິດຕັ້ງ & ຄວາມປອດໄພ', 'คู่มือการติดตั้งและความปลอดภัย', 'Setup & Security Guide')}

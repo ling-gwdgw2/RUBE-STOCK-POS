@@ -18,6 +18,7 @@ export const UI_STRINGS = {
   'nav.yardPicking': { th: 'จอลานจัดวัสดุ', lo: 'ຈໍລານຈັດວັດສະດຸ', en: 'Yard Picking' },
   'nav.warehouse': { th: 'คลังสินค้า & สั่งซื้อ', lo: 'ສາງສິນຄ້າ & ສັ່ງຊື້', en: 'Inventory' },
   'nav.bom': { th: 'สูตรวัตถุดิบ', lo: 'ສູດວັດຖຸດິບ', en: 'Recipes' },
+  'nav.constructionAssemblies': { th: 'ชุดประกอบ / ผสมสี', lo: 'ຊຸດປະກອບ / ປະສົມສີ', en: 'Kits & Assemblies' },
   'nav.constructionDocs': { th: 'เสนอราคา / ส่งของ / คืน', lo: 'ສະເໜີລາຄາ / ສົ່ງເຄື່ອງ / ຄືນ', en: 'Quotes & Delivery' },
   'nav.constructionAr': { th: 'ลูกหนี้ผู้รับเหมา (AR)', lo: 'ລູກໜີ້ຜູ້ຮັບເໝົາ (AR)', en: 'Contractor AR' },
   'nav.shifts': { th: 'ปิดกะ & รายงาน', lo: 'ປິດກະ & ລາຍງານ', en: 'Shifts & Reports' },
@@ -88,7 +89,6 @@ export const UI_STRINGS = {
   'pos.confirmPayQr': { th: 'ยืนยันรับเงินโอน QR & พิมพ์ใบเสร็จ', lo: 'ຢືນຢັນຮັບເງິນໂອນ QR & ພິມໃບບິນ', en: 'Confirm QR Payment & Print' },
   'pos.confirmPayCard': { th: 'ยืนยันชำระด้วยบัตร & พิมพ์ใบเสร็จ', lo: 'ຢືນຢັນຊຳລະດ້ວຍບັດ & ພິມໃບບິນ', en: 'Confirm Card & Print' },
   'pos.halfBill': { th: 'ครึ่งบิล', lo: 'ເຄິ່ງບິນ', en: 'Half Bill' },
-  'pos.tableQueuePlaceholder': { th: 'ป้ายคิว / โต๊ะ (เช่น A-04)', lo: 'ເລກຄິວ / ໂຕະ (ເຊັ່ນ A-04)', en: 'Queue / Table (e.g. A-04)' },
   'pos.orderType.RETAIL': { th: 'ขายปลีกหน้าร้าน (Retail)', lo: 'ຂາຍຍ່ອຍໜ້າຮ້ານ (Retail)', en: 'Retail Counter' },
   'pos.orderType.TAKEAWAY': { th: 'สั่งกลับบ้าน (Takeaway)', lo: 'ສັ່ງກັບບ້ານ (Takeaway)', en: 'Takeaway' },
   'pos.orderType.DINE_IN': { th: 'ทานที่ร้าน (Dine-In)', lo: 'ທານທີ່ຮ້ານ (Dine-In)', en: 'Dine-In' },
@@ -302,6 +302,7 @@ export const UI_STRINGS = {
   'role.CASHIER': { th: 'แคชเชียร์ (Cashier)', lo: 'ພະນັກງານຂາຍ (Cashier)', en: 'Cashier' },
   'role.WAREHOUSE': { th: 'คลังสินค้า (Warehouse)', lo: 'ສາງສິນຄ້າ (Warehouse)', en: 'Warehouse' },
   'role.KITCHEN': { th: 'ฝ่ายครัว/บาร์ (Kitchen)', lo: 'ຝ່າຍຄົວ/ບາ (Kitchen)', en: 'Kitchen' },
+  'role.YARD': { th: 'ฝ่ายลานจัดวัสดุ (Yard)', lo: 'ຝ່າຍລານຈັດວັດສະດຸ (Yard)', en: 'Yard Picking' },
   'pin.title': { th: 'ปลดล็อกเครื่อง / สลับพนักงาน', lo: 'ປົດລັອກເຄື່ອງ / ປ່ຽນພະນັກງານ', en: 'Unlock Terminal / Switch Staff' },
   'pin.enterPin': { th: 'กรอกรหัส PIN 4–8 หลัก', lo: 'ປ້ອນລະຫັດ PIN 4–8 ຫຼັກ', en: 'Enter 4–8 digit PIN' },
   'pin.unlockBtn': { th: 'ยืนยันเข้าใช้งาน', lo: 'ຢືນຢັນເຂົ້າໃຊ້ງານ', en: 'Unlock & Sign In' },
@@ -329,9 +330,9 @@ export function pickLocaleText(
 
 export const SETTINGS_SEARCH_KEYWORDS = {
   business_profile: {
-    th: 'โหมดธุรกิจ ค้าปลีก คาเฟ่ ร้านอาหาร ซูเปอร์มาร์เก็ต ผสม',
-    lo: 'ໂໝດທຸລະກິດ ຂາຍຍ່ອຍ ຄາເຟ່ ຮ້ານອາຫານ ຊູເປີມາເກັດ ປະສົມ',
-    en: 'business profile mode retail hospitality hybrid cafe supermarket restaurant kds bom',
+    th: 'โหมดธุรกิจ ค้าปลีก คาเฟ่ ร้านอาหาร ซูเปอร์มาร์เก็ต ผสม วัสดุก่อสร้าง ฮาร์ดแวร์ ลานวัสดุ ลูกหนี้',
+    lo: 'ໂໝດທຸລະກິດ ຂາຍຍ່ອຍ ຄາເຟ່ ຮ້ານອາຫານ ຊູເປີມາເກັດ ປະສົມ ວັດສະດຸກໍ່ສ້າງ ຮາດແວ ລານວັດສະດຸ ລູກໜີ້',
+    en: 'business profile mode retail hospitality hybrid construction hardware yard ar cafe supermarket restaurant kds bom',
   },
   store_identity: {
     th: 'ชื่อร้าน ที่อยู่ เลขผู้เสียภาษี สาขา ใบเสร็จ ทะเบียนเครื่อง',
@@ -422,7 +423,13 @@ export const SETTINGS_SEARCH_KEYWORDS = {
 
 export type SettingsSearchSectionKey = keyof typeof SETTINGS_SEARCH_KEYWORDS;
 
-export function getSettingsSearchHaystack(key: SettingsSearchSectionKey): string {
+export function getSettingsSearchHaystack(
+  key: SettingsSearchSectionKey,
+  options?: { enableScaleBarcodeParser?: boolean | undefined }
+): string {
+  if (key === 'vat_cash_scale' && options?.enableScaleBarcodeParser === false) {
+    return 'vat tax inclusive exclusive exempt cash rounding 500 1000 lak ອາກອນ ອມພ ປັດເສດ ເງິນສົດ ภาษี มูลค่าเพิ่ม ปัดเศษ เงินสด';
+  }
   const entry = SETTINGS_SEARCH_KEYWORDS[key];
   return `${entry.en} ${entry.lo} ${entry.th}`.toLowerCase();
 }

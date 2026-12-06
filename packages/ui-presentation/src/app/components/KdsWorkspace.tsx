@@ -17,6 +17,7 @@ import { formatMilliUnitsToQtyString } from '../../../../shared-contracts/src/fi
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type { BusinessProfile, KdsTicketDto } from '../types.ts';
+import { isKdsTicketInProfileDomain } from '../utils/profile-domain.ts';
 import { UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 interface KdsWorkspaceProps {
@@ -76,7 +77,12 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
 }) => {
   const { dateTime, pick } = useI18n();
   const isConstructionYard = profile === 'CONSTRUCTION';
-  const [tickets, setTickets] = useState<KdsTicketDto[]>(initialTickets);
+  const filterByActiveProfile = useCallback(
+    (list: KdsTicketDto[]) =>
+      profile ? list.filter((t) => isKdsTicketInProfileDomain(t, profile)) : list,
+    [profile]
+  );
+  const [tickets, setTickets] = useState<KdsTicketDto[]>(() => filterByActiveProfile(initialTickets));
   const [stationFilter, setStationFilter] = useState<string>('ALL');
   const [includeServed, setIncludeServed] = useState(false);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
@@ -115,14 +121,15 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
     ) {
       return;
     }
-    setTickets(initialTickets);
+    const scopedInitial = filterByActiveProfile(initialTickets);
+    setTickets(scopedInitial);
     if (maxSeenSeqRef.current >= 0) {
-      const highestInitial = initialTickets.reduce((m, t) => Math.max(m, t.sequenceId), 0);
+      const highestInitial = scopedInitial.reduce((m, t) => Math.max(m, t.sequenceId), 0);
       if (highestInitial > maxSeenSeqRef.current) {
         maxSeenSeqRef.current = highestInitial;
       }
     }
-  }, [includeServed, initialTickets, outletId]);
+  }, [filterByActiveProfile, includeServed, initialTickets, outletId]);
 
   const toggleSound = () => {
     setSoundEnabled((prev) => {
@@ -147,7 +154,7 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
         const res = await posTransport.getKdsTickets(outletId, showServed);
         if (reqSeq !== pollSeqRef.current) return;
 
-        const incoming = res.tickets;
+        const incoming = filterByActiveProfile(res.tickets);
         setTickets(incoming);
         setLastSyncedAt(new Date());
 
@@ -202,7 +209,7 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
         if (!silent && reqSeq === pollSeqRef.current) setLoading(false);
       }
     },
-    [includeServed, onToast, outletId, pick, soundEnabled, stationFilter]
+    [filterByActiveProfile, includeServed, isConstructionYard, onToast, outletId, pick, soundEnabled, stationFilter]
   );
 
   const reloadTicketsRef = useRef(reloadTickets);
@@ -287,13 +294,28 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
     }
   };
 
-  const filteredTickets = tickets.filter((t) =>
+  const profileTickets = filterByActiveProfile(tickets);
+  const filteredTickets = profileTickets.filter((t) =>
     stationFilter === 'ALL' ? true : t.station === stationFilter
   );
 
-  const queuedCount = tickets.filter((t) => t.status === 'QUEUED').length;
-  const preparingCount = tickets.filter((t) => t.status === 'PREPARING').length;
-  const readyCount = tickets.filter((t) => t.status === 'READY').length;
+  const queuedCount = profileTickets.filter((t) => t.status === 'QUEUED').length;
+  const preparingCount = profileTickets.filter((t) => t.status === 'PREPARING').length;
+  const readyCount = profileTickets.filter((t) => t.status === 'READY').length;
+
+  const formatStationLabel = (st: string): string => {
+    if (st === 'ALL') {
+      return isConstructionYard
+        ? pick('ทุกลานวัสดุ (All)', 'ທຸກລານວັດສະດຸ (All)', 'All Yard Zones')
+        : pick('ทุกสถานี (All)', 'ທຸກສະຖານີ (All)', 'All Stations');
+    }
+    if (st === 'YARD_CEMENT_SAND') return pick('ลานปูน/ทราย', 'ລານປູນ/ຊາຍ', 'Cement / Sand');
+    if (st === 'YARD_STEEL_PIPE') return pick('ลานเหล็ก/ท่อ', 'ລານເຫຼັກ/ທໍ່', 'Steel / Pipes');
+    if (st === 'YARD_PAINT_HARDWARE') return pick('คลังสี/ฮาร์ดแวร์', 'ສາງສີ/ຮາດແວ', 'Paint / Hardware');
+    if (st === 'YARD_TIMBER_ROOF') return pick('ไม้/หลังคา', 'ໄມ້/ຫຼັງຄາ', 'Timber / Roof');
+    if (st === 'YARD_MAIN') return pick('ลานกลาง', 'ລານກາງ', 'Main Yard');
+    return pick(`สถานี ${st}`, `ສະຖານີ ${st}`, `Station ${st}`);
+  };
 
   const formatElapsed = (iso: string) => {
     const elapsedSec = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 1000));
@@ -406,20 +428,7 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
               : ['ALL', 'BAR', 'MAIN', 'PREP']
             ).map((st) => {
               const active = stationFilter === st;
-              const stationLabel =
-                st === 'ALL'
-                  ? pick('ทุกสถานี (All)', 'ທຸກສະຖານີ (All)', 'All Stations')
-                  : st === 'YARD_CEMENT_SAND'
-                    ? pick('ลานปูน/ทราย', 'ລານປູນ/ຊາຍ', 'Cement / Sand')
-                    : st === 'YARD_STEEL_PIPE'
-                      ? pick('ลานเหล็ก/ท่อ', 'ລານເຫຼັກ/ທໍ່', 'Steel / Pipes')
-                      : st === 'YARD_PAINT_HARDWARE'
-                        ? pick('คลังสี/ฮาร์ดแวร์', 'ສາງສີ/ຮາດແວ', 'Paint / Hardware')
-                        : st === 'YARD_TIMBER_ROOF'
-                          ? pick('ไม้/หลังคา', 'ໄມ້/ຫຼັງຄາ', 'Timber / Roof')
-                          : st === 'YARD_MAIN'
-                            ? pick('ลานกลาง', 'ລານກາງ', 'Main Yard')
-                            : pick(`สถานี ${st}`, `ສະຖານີ ${st}`, `Station ${st}`);
+              const stationLabel = formatStationLabel(st);
               return (
                 <button
                   key={st}
@@ -458,9 +467,13 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                 <BellOff className="h-3.5 w-3.5 shrink-0" />
               )}
               <span>
-                {soundEnabled
-                  ? pick('เสียงกระดิ่ง: เปิด', 'ສຽງກະດິ່ງ: ເປີດ', 'Bell Sound: On')
-                  : pick('เสียงกระดิ่ง: ปิด', 'ສຽງກະດິ່ງ: ປິດ', 'Bell Sound: Muted')}
+                {isConstructionYard
+                  ? soundEnabled
+                    ? pick('เสียงแจ้งเตือน: เปิด', 'ສຽງແຈ້ງເຕືອນ: ເປີດ', 'Alert Sound: On')
+                    : pick('เสียงแจ้งเตือน: ปิด', 'ສຽງແຈ້ງເຕືອນ: ປິດ', 'Alert Sound: Muted')
+                  : soundEnabled
+                    ? pick('เสียงกระดิ่ง: เปิด', 'ສຽງກະດິ່ງ: ເປີດ', 'Bell Sound: On')
+                    : pick('เสียงกระดิ่ง: ปิด', 'ສຽງກະດິ່ງ: ປິດ', 'Bell Sound: Muted')}
               </span>
             </button>
 
@@ -524,9 +537,9 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
           <p className="text-sm text-ink-muted mt-1">
             {isConstructionYard
               ? pick(
-                  'หน้าจอกำลังรอใบเบิกวัสดุใหม่อัตโนมัติ — เมื่อหน้าร้านเปิดบิลส่งของจะมีเสียงกระดิ่งแจ้งเตือนทันที',
+                  'หน้าจอกำลังรอใบเบิกวัสดุใหม่อัตโนมัติ — เมื่อหน้าร้านเปิดบิลส่งของจะมีเสียงแจ้งเตือนทันที',
                   'ໜ້າຈໍກຳລັງລໍໃບເບີກວັດສະດຸໃໝ່ອັດຕະໂນມັດ — ເມື່ອໜ້າຮ້ານເປີດບິນສົ່ງເຄື່ອງຈະມີສຽງແຈ້ງເຕືອນທັນທີ',
-                  'Listening for new yard picking tickets automatically — bell will chime when orders dispatch'
+                  'Listening for new yard picking tickets automatically — alert will chime when orders dispatch'
                 )
               : pick(
                   'หน้าจอกำลังรอรับออเดอร์ใหม่อัตโนมัติ — เมื่อแคชเชียร์ปิดบิลจะมีเสียงกระดิ่งแจ้งเตือนทันที',
@@ -592,8 +605,12 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                           isActivePreparing ? 'text-white/75' : 'text-ink-muted'
                         }`}
                       >
-                        {pick('สถานี:', 'ສະຖານີ:', 'Station:')}{' '}
-                        <span className="font-medium">{ticket.station}</span>
+                        {isConstructionYard
+                          ? pick('โซนลาน:', 'ໂຊນລານ:', 'Yard Zone:')
+                          : pick('สถานี:', 'ສະຖານີ:', 'Station:')}{' '}
+                        <span className="font-medium">
+                          {isConstructionYard ? formatStationLabel(ticket.station) : ticket.station}
+                        </span>
                       </div>
                     </div>
 

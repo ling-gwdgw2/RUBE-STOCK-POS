@@ -420,7 +420,7 @@ export class BomKdsDomain {
 
       const curStatus = String(existing.status);
       if (curStatus === 'CANCELLED') {
-        throw new Error('HTTP 409 ออเดอร์ครัวนี้ถูกยกเลิกบิลแล้ว');
+        throw new Error('HTTP 409 ใบสั่งจัดเตรียมนี้ถูกยกเลิกบิลแล้ว');
       }
 
       const statusRank: Record<string, number> = {

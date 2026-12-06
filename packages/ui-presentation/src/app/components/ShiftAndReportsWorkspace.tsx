@@ -30,6 +30,10 @@ import { posTransport, type ReportsBundleDto } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type { BootstrapPayload, StaffUserDto } from '../types.ts';
 import { downloadUtf8BomCsv } from '../utils/csv-exporter.ts';
+import {
+  formatOrderTypeLabel,
+  isVariantInProfileDomain,
+} from '../utils/profile-domain.ts';
 import { canViewCostAndMarginReports, canViewExpectedDrawerCash } from '../utils/rbac.ts';
 import { renderThaiZReportTo203DpiCanvasRaster } from '../utils/thai-canvas-rasterizer.ts';
 import { ConfirmDialog, handleTabListKeyDown, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
@@ -53,6 +57,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     fiscal,
     countryCode,
     currencyCode,
+    locale,
     receiptLocale,
     vatRatePercentLabel,
     t,
@@ -62,6 +67,12 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     parseMoney,
     dateTime,
   } = useI18n();
+  const isHospitalityOrHybrid =
+    bootstrap.profile === 'HOSPITALITY' || bootstrap.profile === 'HYBRID';
+  const catalogVariantById = useMemo(
+    () => new Map(bootstrap.catalogDetailed.map((v) => [v.id, v])),
+    [bootstrap.catalogDetailed]
+  );
   const isLaos = countryCode === 'LA';
   const currencyUnitLabel = isLaos ? t('currency.unit.LAK') : t('currency.unit.THB');
   const activeDenominations = useMemo(
@@ -81,6 +92,14 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     'SHIFT_DRAWER' | 'Z_REPORT' | 'ABB_TAX' | 'VALUATION' | 'MARGIN'
   >('SHIFT_DRAWER');
   const [reports, setReports] = useState<ReportsBundleDto | null>(null);
+  const scopedValuationLines = useMemo(() => {
+    const lines = reports?.valuationReport?.lines ?? [];
+    return lines.filter((line) => {
+      const variant = catalogVariantById.get(line.variantId);
+      if (!variant) return true;
+      return isVariantInProfileDomain(variant, bootstrap.profile, 'WAREHOUSE');
+    });
+  }, [bootstrap.profile, catalogVariantById, reports?.valuationReport?.lines]);
   const [selectedShiftIdForZ, setSelectedShiftIdForZ] = useState<string>(
     bootstrap.activeShift?.id ?? ''
   );
@@ -676,7 +695,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     downloadUtf8BomCsv(
       `Stock_Valuation_MAC_${outletId}_${dateTag}.csv`,
       ['SKU', 'Item', 'In Stock', `MAC (${currencyCode})`, `Valuation (${currencyCode})`],
-      reports.valuationReport.lines.map((l) => [
+      scopedValuationLines.map((l) => [
         l.sku,
         l.itemName,
         l.stockFormatted,
@@ -693,8 +712,9 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       reportStartDate || reportEndDate
         ? `${reportStartDate || 'start'}_to_${reportEndDate || 'now'}`
         : new Date().toISOString().slice(0, 10);
+    const csvPrefix = isHospitalityOrHybrid ? 'Menu_COGS_Margin' : 'Product_COGS_Margin';
     downloadUtf8BomCsv(
-      `Menu_COGS_Margin_${outletId}_${rangeTag}.csv`,
+      `${csvPrefix}_${outletId}_${rangeTag}.csv`,
       ['Item', 'Qty Sold', `Revenue (${currencyCode})`, `COGS (${currencyCode})`, `Gross Profit (${currencyCode})`, '% GP Margin'],
       reports.marginReport.lines.map((l) => [
         l.itemName,
@@ -1696,7 +1716,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
                       </td>
                       <td className="py-3 px-4 space-x-1.5">
                         <span className="rounded-[4px] border border-hairline bg-surface-1 px-2 py-0.5 text-[11px] text-ink-muted">
-                          {inv.orderType}
+                          {formatOrderTypeLabel(inv.orderType, bootstrap.profile, locale)}
                         </span>
                         <span
                           className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${
@@ -1731,11 +1751,23 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
           <div className="p-5 border-b border-hairline bg-surface-1 flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-google-display text-[20px] font-normal text-ink">
-              {pick(
-                'รายงานมูลค่าสินค้าและวัตถุดิบคงคลัง (Warehouse Stock Valuation)',
-                'ລາຍງານມູນຄ່າສິນຄ້າ ແລະ ວັດຖຸດິບຄົງຄັງ (Warehouse Stock Valuation)',
-                'Warehouse Stock Valuation Report'
-              )}
+              {bootstrap.profile === 'CONSTRUCTION'
+                ? pick(
+                    'รายงานมูลค่าวัสดุก่อสร้างคงคลัง (Warehouse Stock Valuation)',
+                    'ລາຍງານມູນຄ່າວັດສະດຸກໍ່ສ້າງຄົງຄັງ (Warehouse Stock Valuation)',
+                    'Construction Stock Valuation Report'
+                  )
+                : bootstrap.profile === 'RETAIL'
+                  ? pick(
+                      'รายงานมูลค่าสินค้าคงคลัง (Warehouse Stock Valuation)',
+                      'ລາຍງານມູນຄ່າສິນຄ້າຄົງຄັງ (Warehouse Stock Valuation)',
+                      'Warehouse Stock Valuation Report'
+                    )
+                  : pick(
+                      'รายงานมูลค่าสินค้าและวัตถุดิบคงคลัง (Warehouse Stock Valuation)',
+                      'ລາຍງານມູນຄ່າສິນຄ້າ ແລະ ວັດຖຸດິບຄົງຄັງ (Warehouse Stock Valuation)',
+                      'Warehouse Stock Valuation Report'
+                    )}
             </h3>
             <div className="flex flex-wrap items-center gap-3">
               <div className="font-google-display text-lg font-normal text-primary-hover tabular-nums-google">
@@ -1774,18 +1806,24 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline bg-canvas">
-                {reports.valuationReport.lines.length === 0 ? (
+                {scopedValuationLines.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-12 text-center text-ink-muted">
-                      {pick(
-                        'ยังไม่มีสินค้าหรือวัตถุดิบคงคลังในระบบ',
-                        'ຍັງບໍ່ມີສິນຄ້າ ຫຼື ວັດຖຸດິບຄົງຄັງ',
-                        'No inventory items in warehouse'
-                      )}
+                      {isHospitalityOrHybrid
+                        ? pick(
+                            'ยังไม่มีสินค้าหรือวัตถุดิบคงคลังในระบบ',
+                            'ຍັງບໍ່ມີສິນຄ້າ ຫຼື ວັດຖຸດິບຄົງຄັງ',
+                            'No inventory items in warehouse'
+                          )
+                        : pick(
+                            'ยังไม่มีสินค้าคงคลังในโหมดร้านค้านี้',
+                            'ຍັງບໍ່ມີສິນຄ້າຄົງຄັງໃນໂໝດຮ້ານຄ້ານີ້',
+                            'No inventory items in this store profile'
+                          )}
                     </td>
                   </tr>
                 ) : (
-                  reports.valuationReport.lines.map((l) => (
+                  scopedValuationLines.map((l) => (
                     <tr
                       key={l.variantId}
                       className="hover:bg-surface-1 transition-colors duration-150"
@@ -1815,11 +1853,17 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
           <div className="p-5 border-b border-hairline bg-surface-1 flex flex-wrap items-center justify-between gap-4">
             <h3 className="font-google-display text-[20px] font-normal text-ink">
-              {pick(
-                'รายงานต้นทุนขายจริง (COGS) และกำไรขั้นต้นรายเมนู (Gross Margin Analysis)',
-                'ລາຍງານຕົ້ນທຶນຂາຍຈິງ (COGS) ແລະ ກຳໄລຂັ້ນຕົ້ນລາຍເມນູ (Gross Margin Analysis)',
-                'Cost of Goods Sold (COGS) & Gross Margin Analysis'
-              )}
+              {isHospitalityOrHybrid
+                ? pick(
+                    'รายงานต้นทุนขายจริง (COGS) และกำไรขั้นต้นรายเมนู (Gross Margin Analysis)',
+                    'ລາຍງານຕົ້ນທຶນຂາຍຈິງ (COGS) ແລະ ກຳໄລຂັ້ນຕົ້ນລາຍເມນູ (Gross Margin Analysis)',
+                    'Cost of Goods Sold (COGS) & Gross Margin Analysis'
+                  )
+                : pick(
+                    'รายงานต้นทุนขายจริง (COGS) และกำไรขั้นต้นรายสินค้า (Gross Margin Analysis)',
+                    'ລາຍງານຕົ້ນທຶນຂາຍຈິງ (COGS) ແລະ ກຳໄລຂັ້ນຕົ້ນລາຍສິນຄ້າ (Gross Margin Analysis)',
+                    'Product COGS & Gross Margin Analysis'
+                  )}
             </h3>
             <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums-google">
               <span className="text-ink-muted">
@@ -1865,7 +1909,9 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
                     {pick('ยอดขายรวม', 'ຍອດຂາຍລວມ', 'Gross Revenue')}
                   </th>
                   <th scope="col" className="py-3 px-4 text-right">
-                    {pick('ต้นทุนวัตถุดิบจริง (COGS)', 'ຕົ້ນທຶນວັດຖຸດິບຈິງ (COGS)', 'Actual COGS')}
+                    {isHospitalityOrHybrid
+                      ? pick('ต้นทุนวัตถุดิบจริง (COGS)', 'ຕົ້ນທຶນວັດຖຸດິບຈິງ (COGS)', 'Actual COGS')
+                      : pick('ต้นทุนขายจริง (COGS)', 'ຕົ້ນທຶນຂາຍຈິງ (COGS)', 'Actual COGS')}
                   </th>
                   <th scope="col" className="py-3 px-4 text-right">
                     {pick('กำไรขั้นต้น', 'ກຳໄລຂັ້ນຕົ້ນ', 'Gross Profit')}

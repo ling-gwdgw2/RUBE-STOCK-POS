@@ -13,6 +13,8 @@ import {
   type QrOrderingConfigDto,
 } from '../../../../shared-contracts/src/qr-ordering.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
+import { resolveProfileFeatureFlags } from '../../profiles/profile-config.ts';
+import { assertServerProfileFeature } from '../server-profile-guard.ts';
 
 export async function tryHandleQrCloudAndUpdateRoutes(
   ctx: ServerRouteContext,
@@ -23,6 +25,34 @@ export async function tryHandleQrCloudAndUpdateRoutes(
   // ----------------------------------------------------------------------
   // 10. Local QR Table Ordering & Captive Portal Management (POS Port 4173)
   // ----------------------------------------------------------------------
+  if (url.pathname.startsWith('/api/qr-ordering/')) {
+    await ctx.ensureSeededIfAppropriate();
+    const activeProfile = ctx.ipc.getVerifiedBusinessProfileMode();
+    const qrAllowed = resolveProfileFeatureFlags(activeProfile).enableGuestQrOrdering;
+    if (!qrAllowed) {
+      if (method === 'GET' && url.pathname === '/api/qr-ordering/config') {
+        ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
+        const config = ctx.ipc.getQrOrderingConfig();
+        const status = ctx.guestQrServer.getRuntimeStatus({ ...config, enabled: false });
+        ctx.sendJson(res, 200, {
+          config: { ...config, enabled: false },
+          status: { ...status, running: false },
+          tableSessions: [],
+        });
+        return true;
+      }
+      if (method === 'GET' && url.pathname === '/api/qr-ordering/orders') {
+        ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
+        ctx.sendJson(res, 200, { orders: [], serviceCalls: [], pendingCount: 0 });
+        return true;
+      }
+      assertServerProfileFeature(
+        activeProfile,
+        'enableGuestQrOrdering',
+        'ระบบสั่งอาหารจากโต๊ะ (Guest QR) ใช้ได้เฉพาะโหมดคาเฟ่/ร้านอาหาร หรือโหมดผสมเท่านั้น'
+      );
+    }
+  }
   if (method === 'GET' && url.pathname === '/api/qr-ordering/config') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);

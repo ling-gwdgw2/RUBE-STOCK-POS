@@ -17,6 +17,7 @@ import { computeProratedReturnRefund } from '../../../../shared-contracts/src/co
 import { formatMilliUnitsToQtyString, SCALE_MILLI } from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { isVariantInProfileDomain } from '../utils/profile-domain.ts';
 import type {
   BootstrapPayload,
   CustomerDto,
@@ -306,8 +307,16 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
     return Array.from(map.values());
   }, [remainingLines]);
 
+  const constructionSellableVariants = useMemo(
+    () =>
+      bootstrap.catalogDetailed.filter(
+        (v) => v.active && isVariantInProfileDomain(v, 'CONSTRUCTION', 'POS')
+      ),
+    [bootstrap.catalogDetailed]
+  );
+
   const openNewQuotationModal = () => {
-    const firstVariant = bootstrap.catalogDetailed[0];
+    const firstVariant = constructionSellableVariants[0];
     setQtCustomerId('');
     setQtProjectId('');
     setQtCustomerOverride('');
@@ -1534,7 +1543,7 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
               <button
                 type="button"
                 onClick={() => {
-                  const v = bootstrap.catalogDetailed[0];
+                  const v = constructionSellableVariants[0];
                   if (!v) return;
                   setQtLines((prev) => [
                     ...prev,
@@ -1566,7 +1575,7 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
                           }
                           className={`w-full h-8 rounded border border-hairline bg-canvas px-2 ${UI_INTERACTION.focusSelect}`}
                         >
-                          {bootstrap.catalogDetailed.map((v) => (
+                          {constructionSellableVariants.map((v) => (
                             <option key={v.id} value={v.id}>
                               {v.itemName} ({v.unitName})
                             </option>

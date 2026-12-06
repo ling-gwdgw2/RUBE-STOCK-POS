@@ -60,7 +60,9 @@ export const PosSupermarketScanLedger: React.FC<PosSupermarketScanLedgerProps> =
                 </span>
               </div>
 
-              {simulationModeEnabled && bootstrap.featureFlags.enableScaleBarcodeParser && (
+              {simulationModeEnabled &&
+                bootstrap.featureFlags.enableScaleBarcodeParser &&
+                bootstrap.profile !== 'CONSTRUCTION' && (
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -155,7 +157,17 @@ export const PosSupermarketScanLedger: React.FC<PosSupermarketScanLedgerProps> =
                                 {item.isWeightedScale && (
                                   <div className="text-xs text-ink-muted flex items-center gap-1 mt-0.5">
                                     <Scale className="h-3 w-3 text-primary" />{' '}
-                                    {pick('รองรับบาร์โค้ดชั่งน้ำหนักสด EAN-13', 'ຮອງຮັບບາໂຄດຊັ່ງນ້ຳໜັກ EAN-13', 'Weighted EAN-13 scale barcode')}
+                                    {bootstrap.profile === 'CONSTRUCTION'
+                                      ? pick(
+                                          'ขายแบบชั่งน้ำหนัก (รองรับบาร์โค้ดตราชั่ง EAN-13)',
+                                          'ຂາຍແບບຊັ່ງນ້ຳໜັກ (ຮອງຮັບບາໂຄດຊິງຊັ່ງ EAN-13)',
+                                          'Sold by weight (EAN-13 scale barcode)'
+                                        )
+                                      : pick(
+                                          'รองรับบาร์โค้ดชั่งน้ำหนักสด EAN-13',
+                                          'ຮອງຮັບບາໂຄດຊັ່ງນ້ຳໜັກ EAN-13',
+                                          'Weighted EAN-13 scale barcode'
+                                        )}
                                   </div>
                                 )}
                               </div>
@@ -164,7 +176,9 @@ export const PosSupermarketScanLedger: React.FC<PosSupermarketScanLedgerProps> =
                           <td className="py-3.5 px-5 text-xs text-ink-muted">{item.categoryName}</td>
                           <td className="py-3.5 px-5 text-right text-sm text-ink-soft tabular-nums-google">
                             {item.isComposite && !item.useProduction
-                              ? pick('ตัดตามสูตร', 'ຕັດຕາມສູດ', 'BOM Auto')
+                              ? bootstrap.profile === 'CONSTRUCTION'
+                                ? pick('ตัดตามชุดประกอบ', 'ຕັດຕາມຊຸດປະກອບ', 'Kit Auto')
+                                : pick('ตัดตามสูตร', 'ຕັດຕາມສູດ', 'BOM Auto')
                               : formatMilliUnitsToQtyString(item.inStockMilli, item.unitName)}
                           </td>
                           <td className="py-3.5 px-5 text-right font-google-display text-[18px] font-normal text-ink tabular-nums-google">

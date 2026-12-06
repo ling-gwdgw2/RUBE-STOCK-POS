@@ -82,6 +82,10 @@ import type {
   WorkspaceTabId,
 } from './types.ts';
 import {
+  isKdsTicketInProfileDomain,
+  isVariantInProfileDomain,
+} from './utils/profile-domain.ts';
+import {
   ACTIVE_SESSION_USER_STORAGE_KEY,
   canViewExpectedDrawerCash,
   getAllowedTabsForRole,
@@ -316,7 +320,7 @@ export const App: React.FC = () => {
       POS: 'nav.pos',
       KDS: bootstrap?.profile === 'CONSTRUCTION' ? 'nav.yardPicking' : 'nav.kds',
       WAREHOUSE: 'nav.warehouse',
-      BOM: 'nav.bom',
+      BOM: bootstrap?.profile === 'CONSTRUCTION' ? 'nav.constructionAssemblies' : 'nav.bom',
       CONSTRUCTION_DOCS: 'nav.constructionDocs',
       CONSTRUCTION_AR: 'nav.constructionAr',
       SHIFTS_REPORTS: 'nav.shifts',
@@ -764,22 +768,25 @@ export const App: React.FC = () => {
       if (!trimmed) return;
       const mult = Math.max(1, multiplierCount);
 
-      // 1. Supermarket Scale Barcode (Prefix 20-29)
+      // 1. Supermarket Scale Barcode (Prefix 20-29) — strictly profile-scoped POS domain
       const activeFiscal = bootstrap.fiscalConfig ?? DEFAULT_TH_FISCAL_CONFIG;
+      const posDomainCatalog = bootstrap.catalogDetailed.filter((v) =>
+        isVariantInProfileDomain(v, bootstrap.profile, 'POS')
+      );
       if (bootstrap.featureFlags.enableScaleBarcodeParser && /^\d{13}$/.test(trimmed)) {
         const prefixCheck = parseScaleBarcodeEan13(trimmed, undefined, {
           priceEmbeddedMultiplier: activeFiscal.scalePriceEmbeddedMultiplier,
         });
         if (prefixCheck.isScaleBarcode && prefixCheck.sku) {
           const matchedScaleItem =
-            bootstrap.catalogDetailed.find(
+            posDomainCatalog.find(
               (v) =>
                 v.isWeightedScale &&
                 (v.sku === prefixCheck.sku! ||
                   v.sku.endsWith(prefixCheck.sku!) ||
                   (v.barcode ?? '').includes(prefixCheck.sku!))
             ) ??
-            bootstrap.catalogDetailed.find(
+            posDomainCatalog.find(
               (v) => v.isWeightedScale && matchesScaleBarcodePlu(v, prefixCheck.sku!)
             );
           if (matchedScaleItem) {
@@ -844,8 +851,8 @@ export const App: React.FC = () => {
         }
       }
 
-      // 2. Standard EAN/UPC/SKU Lookup
-      const matched = bootstrap.catalogDetailed.find(
+      // 2. Standard EAN/UPC/SKU Lookup — strictly profile-scoped POS domain (blocks cross-mode & CAT-RAW items)
+      const matched = posDomainCatalog.find(
         (v) => v.barcode === trimmed || v.sku.toLowerCase() === trimmed.toLowerCase()
       );
       if (!matched) {
@@ -876,7 +883,7 @@ export const App: React.FC = () => {
                 );
                 return;
               }
-              const baseVar = bootstrap.catalogDetailed.find((v) => v.id === pack.variantId);
+              const baseVar = posDomainCatalog.find((v) => v.id === pack.variantId);
               if (!baseVar || !baseVar.active) {
                 pushToast(
                   pickApp(
@@ -1240,10 +1247,13 @@ export const App: React.FC = () => {
     {
       id: 'KDS',
       label: bootstrap.profile === 'CONSTRUCTION' ? tNav('nav.yardPicking') : tNav('nav.kds'),
-      badge:
-        !isTerminalLocked && bootstrap.kdsTickets.length > 0
-          ? bootstrap.kdsTickets.length
-          : undefined,
+      badge: (() => {
+        if (isTerminalLocked) return undefined;
+        const scopedCount = bootstrap.kdsTickets.filter((tk) =>
+          isKdsTicketInProfileDomain(tk, bootstrap.profile)
+        ).length;
+        return scopedCount > 0 ? scopedCount : undefined;
+      })(),
       hidden: !allowedTabs.includes('KDS'),
     },
     {
@@ -1267,7 +1277,10 @@ export const App: React.FC = () => {
     },
     {
       id: 'BOM',
-      label: tNav('nav.bom'),
+      label:
+        bootstrap.profile === 'CONSTRUCTION'
+          ? tNav('nav.constructionAssemblies')
+          : tNav('nav.bom'),
       hidden: !allowedTabs.includes('BOM'),
     },
     {
