@@ -176,6 +176,51 @@ export class ReportsDomain {
       )
       .get(shiftId) as Record<string, unknown>;
 
+    // Construction AR & Credit Note Shift Reconciliation
+    const arBilledRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(
+           MAX(0, so.total_satang - COALESCE((SELECT SUM(pt.amount_satang) FROM payment_transactions pt WHERE pt.sales_order_id = so.id), 0))
+         ), 0) AS arBilledSatang
+         FROM ar_invoices ai
+         JOIN sales_orders so ON so.id = ai.sales_order_id
+         WHERE so.shift_id = ?
+           AND (
+             so.status = 'COMPLETED'
+             OR (so.status = 'VOIDED' AND ? IS NOT NULL AND so.voided_at IS NOT NULL AND so.voided_at > ?)
+           )`
+      )
+      .get(shiftId, closedAt, closedAt) as { arBilledSatang?: number } | undefined;
+
+    const arLegsRow = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN apl.payment_method = 'CASH' THEN (CASE WHEN ap.entry_kind = 'REVERSAL' THEN -apl.amount_satang ELSE apl.amount_satang END) ELSE 0 END), 0) AS arCashSatang,
+           COALESCE(SUM(CASE WHEN apl.payment_method != 'CASH' THEN (CASE WHEN ap.entry_kind = 'REVERSAL' THEN -apl.amount_satang ELSE apl.amount_satang END) ELSE 0 END), 0) AS arNonCashSatang
+         FROM ar_payment_legs apl
+         JOIN ar_payments ap ON ap.id = apl.ar_payment_id
+         WHERE ap.shift_id = ?`
+      )
+      .get(shiftId) as { arCashSatang?: number; arNonCashSatang?: number } | undefined;
+
+    const arWhtRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN entry_kind = 'REVERSAL' THEN -wht_deducted_satang ELSE wht_deducted_satang END), 0) AS arWhtSatang
+         FROM ar_payments
+         WHERE shift_id = ?`
+      )
+      .get(shiftId) as { arWhtSatang?: number } | undefined;
+
+    const cnShiftRow = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN refund_method = 'CASH' THEN (CASE WHEN entry_kind = 'REVERSAL' THEN -total_refund_satang ELSE total_refund_satang END) ELSE 0 END), 0) AS cnCashSatang,
+           COALESCE(SUM(CASE WHEN refund_method != 'CASH' THEN (CASE WHEN entry_kind = 'REVERSAL' THEN -total_refund_satang ELSE total_refund_satang END) ELSE 0 END), 0) AS cnNonCashSatang
+         FROM sales_returns
+         WHERE shift_id = ?`
+      )
+      .get(shiftId) as { cnCashSatang?: number; cnNonCashSatang?: number } | undefined;
+
     const netSalesTotalSatang = Number(orderSummary.netSalesTotalSatang ?? 0);
     const vatTotalSatang = Number(orderSummary.vatTotalSatang ?? 0);
     const expectedCashSatang = Number(shiftRow.expected_cash_satang);
@@ -258,6 +303,12 @@ export class ReportsDomain {
         shiftRow.counted_cash_satang === null ? null : Number(shiftRow.counted_cash_satang),
       cashVarianceSatang:
         shiftRow.cash_variance_satang === null ? null : Number(shiftRow.cash_variance_satang),
+      arBilledInShiftSatang: Number(arBilledRow?.arBilledSatang ?? 0),
+      arCollectedCashSatang: Number(arLegsRow?.arCashSatang ?? 0),
+      arCollectedNonCashSatang: Number(arLegsRow?.arNonCashSatang ?? 0),
+      arWhtDeductedSatang: Number(arWhtRow?.arWhtSatang ?? 0),
+      creditNoteCashRefundSatang: Number(cnShiftRow?.cnCashSatang ?? 0),
+      creditNoteNonCashRefundSatang: Number(cnShiftRow?.cnNonCashSatang ?? 0),
       fxCashSummary,
     };
   }
@@ -301,6 +352,8 @@ export class ReportsDomain {
              so.total_satang AS totalSatang,
              so.created_at AS createdAt,
              COALESCE(cm.document_type, 'ABB_RECEIPT') AS documentType,
+             COALESCE(cm.delivery_fee_satang, 0) AS deliveryFeeSatang,
+             COALESCE(cm.delivery_fee_taxable, 0) AS deliveryFeeTaxable,
              COALESCE(cm.customer_name_snapshot, '') AS customerName,
              COALESCE(cm.customer_tax_id_snapshot, '') AS customerTaxId,
              COALESCE(cm.customer_branch_code_snapshot, '00000') AS customerBranchCode
@@ -318,6 +371,7 @@ export class ReportsDomain {
       let activeInvoiceCount = 0;
       let voidedInvoiceCount = 0;
       let totalNetBeforeTaxSatang = 0;
+      let totalExemptDeliverySatang = 0;
       let totalVatSatang = 0;
       let totalGrossAmountSatang = 0;
 
@@ -327,11 +381,18 @@ export class ReportsDomain {
         const discountSatang = Number(r.discountSatang);
         const taxSatang = Number(r.taxSatang);
         const totalSatang = Number(r.totalSatang);
-        const netBeforeTaxSatang = totalSatang - taxSatang;
+        const deliveryFeeSatang = Number(r.deliveryFeeSatang ?? 0);
+        const deliveryFeeTaxable = Number(r.deliveryFeeTaxable ?? 0) === 1;
+        const exemptDeliverySatang =
+          deliveryFeeSatang > 0 && !deliveryFeeTaxable
+            ? Math.min(deliveryFeeSatang, Math.max(0, totalSatang - taxSatang))
+            : 0;
+        const netBeforeTaxSatang = Math.max(0, totalSatang - taxSatang - exemptDeliverySatang);
 
         if (status === 'COMPLETED') {
           activeInvoiceCount++;
           totalNetBeforeTaxSatang += netBeforeTaxSatang;
+          totalExemptDeliverySatang += exemptDeliverySatang;
           totalVatSatang += taxSatang;
           totalGrossAmountSatang += totalSatang;
         } else if (status === 'VOIDED') {
@@ -350,6 +411,7 @@ export class ReportsDomain {
           subtotalSatang,
           discountSatang,
           netBeforeTaxSatang,
+          ...(exemptDeliverySatang > 0 ? { exemptDeliverySatang } : {}),
           taxSatang,
           totalSatang,
           createdAt: String(r.createdAt),
@@ -360,12 +422,14 @@ export class ReportsDomain {
         };
       });
 
-      // Subtract active (non-reversed) Credit Notes (`CN-`) from monthly VAT liability (`ABB + INV - CN`)
+      // Apply Credit Notes (`ORIGINAL` = negative) and Credit Note Reversals (`REVERSAL` = positive)
+      // in their respective creation periods so closed monthly VAT periods remain immutable!
       const cnRows = db
         .prepare(
           `SELECT
              sr.id AS returnId,
              sr.credit_note_number AS creditNoteNumber,
+             sr.entry_kind AS entryKind,
              sr.sales_order_id AS salesOrderId,
              so.receipt_number AS receiptNumber,
              so.order_type AS orderType,
@@ -383,8 +447,6 @@ export class ReportsDomain {
            LEFT JOIN sales_order_construction_meta cm ON cm.sales_order_id = so.id
            LEFT JOIN customers c ON c.id = sr.customer_id
            WHERE sr.outlet_id = ?
-             AND sr.entry_kind = 'ORIGINAL'
-             AND NOT EXISTS (SELECT 1 FROM sales_returns rev WHERE rev.reversal_of_return_id = sr.id)
              AND (? IS NULL OR sr.created_at >= ?)
              AND (? IS NULL OR sr.created_at <= ?)
            ORDER BY sr.created_at ASC, sr.id ASC`
@@ -392,9 +454,11 @@ export class ReportsDomain {
         .all(outletId, startUtcIso, startUtcIso, endUtcIso, endUtcIso) as Array<Record<string, unknown>>;
 
       for (const cn of cnRows) {
-        const netBefore = -Number(cn.subtotalRefundSatang ?? 0);
-        const tax = -Number(cn.taxRefundSatang ?? 0);
-        const total = -Number(cn.totalRefundSatang ?? 0);
+        const isReversal = String(cn.entryKind) === 'REVERSAL';
+        const sign = isReversal ? 1 : -1;
+        const netBefore = sign * Number(cn.subtotalRefundSatang ?? 0);
+        const tax = sign * Number(cn.taxRefundSatang ?? 0);
+        const total = sign * Number(cn.totalRefundSatang ?? 0);
         totalNetBeforeTaxSatang += netBefore;
         totalVatSatang += tax;
         totalGrossAmountSatang += total;
@@ -405,14 +469,14 @@ export class ReportsDomain {
           receiptNumber: String(cn.receiptNumber),
           orderType: String(cn.orderType),
           taxMode: String(cn.taxMode),
-          status: 'CREDIT_NOTE',
+          status: isReversal ? 'CREDIT_NOTE_REVERSAL' : 'CREDIT_NOTE',
           subtotalSatang: netBefore,
           discountSatang: Number(cn.proratedDiscountSatang ?? 0),
           netBeforeTaxSatang: netBefore,
           taxSatang: tax,
           totalSatang: total,
           createdAt: String(cn.createdAt),
-          docKind: 'CREDIT_NOTE',
+          docKind: isReversal ? 'CREDIT_NOTE_REVERSAL' : 'CREDIT_NOTE',
           ...(cn.customerName ? { customerName: String(cn.customerName) } : {}),
           ...(cn.customerTaxId ? { customerTaxId: String(cn.customerTaxId) } : {}),
           ...(cn.customerTaxId ? { customerBranchCode: String(cn.customerBranchCode) } : {}),
@@ -426,6 +490,7 @@ export class ReportsDomain {
         activeInvoiceCount,
         voidedInvoiceCount,
         totalNetBeforeTaxSatang,
+        totalExemptDeliverySatang,
         totalVatSatang,
         totalGrossAmountSatang,
         invoices,
@@ -634,6 +699,8 @@ export class ReportsDomain {
              so.id AS salesOrderId,
              so.subtotal_satang AS orderSubtotalSatang,
              so.discount_satang AS orderDiscountSatang,
+             COALESCE(cm.delivery_fee_satang, 0) AS deliveryFeeSatang,
+             COALESCE(cm.delivery_fee_taxable, 0) AS deliveryFeeTaxable,
              v.id AS variantId,
              i.name AS itemName,
              v.variant_name AS variantName,
@@ -642,6 +709,7 @@ export class ReportsDomain {
              soi.line_cogs_micro_baht AS lineCogsMicroBaht
            FROM sales_order_items soi
            JOIN sales_orders so ON so.id = soi.sales_order_id
+           LEFT JOIN sales_order_construction_meta cm ON cm.sales_order_id = so.id
            JOIN item_variants v ON v.id = soi.variant_id
            JOIN items i ON i.id = v.item_id
            WHERE so.outlet_id = ? AND so.status = 'COMPLETED'
@@ -659,6 +727,7 @@ export class ReportsDomain {
         {
           orderSubtotalSatang: number;
           orderDiscountSatang: number;
+          taxableDeliveryFeeSatang: number;
           items: Array<{
             variantId: string;
             itemName: string;
@@ -674,9 +743,12 @@ export class ReportsDomain {
         const orderId = String(r.salesOrderId);
         let group = itemsByOrder.get(orderId);
         if (!group) {
+          const deliveryFeeSatang = Number(r.deliveryFeeSatang ?? 0);
+          const deliveryFeeTaxable = Number(r.deliveryFeeTaxable ?? 0) === 1;
           group = {
             orderSubtotalSatang: Number(r.orderSubtotalSatang),
             orderDiscountSatang: Number(r.orderDiscountSatang),
+            taxableDeliveryFeeSatang: deliveryFeeTaxable && deliveryFeeSatang > 0 ? deliveryFeeSatang : 0,
             items: [],
           };
           itemsByOrder.set(orderId, group);
@@ -704,12 +776,14 @@ export class ReportsDomain {
       >();
 
       for (const orderGroup of itemsByOrder.values()) {
+        const baseTotals = orderGroup.items.map((it) => it.lineTotalSatang);
+        const prorateInput =
+          orderGroup.taxableDeliveryFeeSatang > 0
+            ? [...baseTotals, orderGroup.taxableDeliveryFeeSatang]
+            : baseTotals;
         const discounts =
           orderGroup.orderDiscountSatang > 0 && orderGroup.orderSubtotalSatang > 0
-            ? this.prorateOrderDiscountSatang(
-              orderGroup.orderDiscountSatang,
-              orderGroup.items.map((it) => it.lineTotalSatang)
-            )
+            ? this.prorateOrderDiscountSatang(orderGroup.orderDiscountSatang, prorateInput)
             : orderGroup.items.map(() => 0);
 
         for (let i = 0; i < orderGroup.items.length; i++) {
@@ -730,6 +804,58 @@ export class ReportsDomain {
               totalCogsMicroBaht: it.lineCogsMicroBaht,
             });
           }
+        }
+      }
+
+      // Subtract Credit Notes (`ORIGINAL` = negative, `REVERSAL` = positive) in the reporting window.
+      // Only `RESELLABLE` returns recover COGS; `DAMAGED` returns are scrapped so COGS remains expensed.
+      const returnRows = db
+        .prepare(
+          `SELECT
+             sr.entry_kind AS entryKind,
+             sri.variant_id AS variantId,
+             i.name AS itemName,
+             v.variant_name AS variantName,
+             sri.return_condition AS returnCondition,
+             sri.returned_base_qty_milli AS returnedBaseQtyMilli,
+             sri.net_refund_line_satang AS netRefundLineSatang,
+             sri.restored_cogs_micro_baht AS restoredCogsMicroBaht
+           FROM sales_return_items sri
+           JOIN sales_returns sr ON sr.id = sri.sales_return_id
+           JOIN item_variants v ON v.id = sri.variant_id
+           JOIN items i ON i.id = v.item_id
+           WHERE sr.outlet_id = ?
+             AND (? IS NULL OR sr.created_at >= ?)
+             AND (? IS NULL OR sr.created_at <= ?)
+           ORDER BY sr.created_at ASC, sri.rowid ASC`
+        )
+        .all(outletId, startUtcIso, startUtcIso, endUtcIso, endUtcIso) as Array<
+          Record<string, unknown>
+        >;
+
+      for (const rr of returnRows) {
+        const sign = String(rr.entryKind) === 'REVERSAL' ? 1 : -1;
+        const variantId = String(rr.variantId);
+        const qtyDelta = sign * Number(rr.returnedBaseQtyMilli ?? 0);
+        const revDelta = sign * Number(rr.netRefundLineSatang ?? 0);
+        const cogsDelta =
+          String(rr.returnCondition) === 'RESELLABLE'
+            ? sign * Number(rr.restoredCogsMicroBaht ?? 0)
+            : 0;
+        const existing = aggByVariant.get(variantId);
+        if (existing) {
+          existing.soldQtyMilli += qtyDelta;
+          existing.grossRevenueSatang += revDelta;
+          existing.totalCogsMicroBaht += cogsDelta;
+        } else {
+          aggByVariant.set(variantId, {
+            variantId,
+            itemName: String(rr.itemName),
+            variantName: String(rr.variantName),
+            soldQtyMilli: qtyDelta,
+            grossRevenueSatang: revDelta,
+            totalCogsMicroBaht: cogsDelta,
+          });
         }
       }
 

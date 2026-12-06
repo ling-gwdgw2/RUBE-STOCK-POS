@@ -40,6 +40,11 @@ import {
   type TaxMode,
 } from '../../../shared-contracts/src/fixed-point.ts';
 import {
+  computeConstructionFinancialTotals,
+  type CheckoutConstructionMetaInput,
+  type CustomerPriceTier,
+} from '../../../shared-contracts/src/construction.ts';
+import {
   computeOrderFinancialTotals,
   formatMoney,
   getDefaultOpeningCashSatangForCountry,
@@ -279,6 +284,7 @@ export class RubePosInteractiveAppServer {
       productImagesDir: this.productImagesDir,
       tlsCertFilePath: path.join(path.dirname(options.dbPath), 'staff-scanner-tls.json'),
       getProductImagesMap: () => this.getProductImagesMap(),
+      isWriteLockedByLowBattery: () => this.upsMonitor.isWriteLockedByLowBattery(),
     });
     this.posController = new PosTerminalViewController(this.ipc, 'OUTLET-HQ', defaultTerminalId);
     this.reportsController = new FinancialAndBackupReportViewController(this.ipc);
@@ -376,11 +382,22 @@ export class RubePosInteractiveAppServer {
       );
 
       const slipRows = this.engine.executeRead((db) => {
-        return db
+        const payRows = db
           .prepare(
             `SELECT slip_trans_ref_hash AS h FROM payment_transactions WHERE slip_trans_ref_hash IS NOT NULL`
           )
           .all() as Array<{ h: string }>;
+        let arRows: Array<{ h: string }> = [];
+        try {
+          arRows = db
+            .prepare(
+              `SELECT slip_trans_ref_hash AS h FROM ar_payment_legs WHERE slip_trans_ref_hash IS NOT NULL`
+            )
+            .all() as Array<{ h: string }>;
+        } catch {
+          arRows = [];
+        }
+        return [...payRows, ...arRows];
       });
       for (const r of slipRows) {
         if (r.h) this.usedSlipHashes.add(r.h);
@@ -817,9 +834,18 @@ export class RubePosInteractiveAppServer {
       );
     }
     const guestPort = this.guestQrServer.getRuntimeStatus().port;
-    if (port === 4173 || port === 4174 || (guestPort > 0 && port === guestPort)) {
+    const staffPort = this.staffScannerServer.getRuntimeStatus().port;
+    const staffCfgPort = this.staffScannerStore.getConfig().port;
+    if (
+      port === 4173 ||
+      port === 4174 ||
+      port === 4175 ||
+      (guestPort > 0 && port === guestPort) ||
+      (staffPort > 0 && port === staffPort) ||
+      (staffCfgPort > 0 && port === staffCfgPort)
+    ) {
       throw new Error(
-        `HTTP 400 Invalid printer TCP target port ${port}: reserved internal POS/Guest port`
+        `HTTP 400 Invalid printer TCP target port ${port}: reserved internal POS/Guest/Staff port`
       );
     }
   }
@@ -879,6 +905,20 @@ export class RubePosInteractiveAppServer {
       return {};
     }
     return {};
+  }
+
+  private signStaffDraftImageToken(draftId: string): string {
+    return createHmac('sha256', this.getOrCreateSessionHmacSecret())
+      .update(`staff-draft-img:${draftId}`, 'utf8')
+      .digest('hex')
+      .slice(0, 32);
+  }
+
+  private verifyStaffDraftImageToken(draftId: string, sig: string): boolean {
+    const cleanSig = String(sig ?? '').trim().toLowerCase();
+    if (!draftId || !/^[0-9a-f]{32}$/.test(cleanSig)) return false;
+    const expected = this.signStaffDraftImageToken(draftId);
+    return timingSafeEqual(Buffer.from(cleanSig, 'utf8'), Buffer.from(expected, 'utf8'));
   }
 
   private getProductImagesMap(): Record<string, string> {
@@ -1047,6 +1087,10 @@ export class RubePosInteractiveAppServer {
       unitPriceSatang: number;
       overrideLineTotalSatang?: number | undefined;
       selectedModifierIds?: string[] | undefined;
+      uomPackId?: string | null | undefined;
+      soldQtyMilli?: number | undefined;
+      soldUnitPriceSatang?: number | undefined;
+      cuttingFeeSatang?: number | undefined;
     }>,
     discountSatang: number,
     taxMode: TaxMode,
@@ -1054,24 +1098,42 @@ export class RubePosInteractiveAppServer {
       applyCashRounding?: boolean | undefined;
       enforceCatalogPricing?: boolean | undefined;
       outletId?: string | undefined;
+      constructionMeta?: CheckoutConstructionMetaInput | undefined;
     }
   ) {
     assertNonNegativeSafeInt(discountSatang, 'discountSatang');
+    const outletId = options?.outletId ?? 'OUTLET-HQ';
     const fiscal = this.ipc.getFiscalConfig();
     const modifiersMap = new Map(this.ipc.listModifiers().map((m) => [m.id, m]));
-    const catalogById = options?.enforceCatalogPricing
-      ? new Map(
-          this.ipc.getInventoryCatalog(options.outletId ?? 'OUTLET-HQ').map((v) => [v.id, v])
-        )
-      : null;
+    const cMeta = options?.constructionMeta;
+    const hasConstruction =
+      cMeta !== undefined ||
+      lines.some(
+        (l) =>
+          Boolean(l.uomPackId) ||
+          l.soldQtyMilli !== undefined ||
+          l.soldUnitPriceSatang !== undefined ||
+          (l.cuttingFeeSatang ?? 0) > 0
+      );
+    const catalogById =
+      options?.enforceCatalogPricing || hasConstruction
+        ? new Map(this.ipc.getInventoryCatalog(outletId).map((v) => [v.id, v]))
+        : null;
+
+    let effectivePriceTier: CustomerPriceTier = cMeta?.requestedPriceTier ?? 'RETAIL';
+    if (!cMeta?.requestedPriceTier && cMeta?.customerId?.trim()) {
+      const cust = this.engine.executeRead((db) =>
+        this.engine.constructionCatalogDomain.getCustomerByIdOnDb(db, cMeta.customerId!.trim())
+      );
+      if (cust) {
+        effectivePriceTier = cust.priceTier;
+      }
+    }
+
     let subtotalSatang = 0;
 
     const formattedLines = lines.map((line) => {
-      const qtyMilli = assertPositiveSafeInt(line.quantityMilli, 'lines[].quantityMilli');
-      const requestedUnitPrice = assertNonNegativeSafeInt(
-        line.unitPriceSatang,
-        'lines[].unitPriceSatang'
-      );
+      const catalogItem = catalogById?.get(line.variantId);
       let validatedOverride: number | undefined;
       if (line.overrideLineTotalSatang !== undefined) {
         validatedOverride = assertNonNegativeSafeInt(
@@ -1079,11 +1141,6 @@ export class RubePosInteractiveAppServer {
           'lines[].overrideLineTotalSatang'
         );
       }
-      const catalogItem = catalogById?.get(line.variantId);
-      const effectiveUnitPrice =
-        options?.enforceCatalogPricing && catalogItem
-          ? catalogItem.priceSatang
-          : requestedUnitPrice;
       const effectiveOverride =
         options?.enforceCatalogPricing && catalogItem && !catalogItem.isWeightedScale
           ? undefined
@@ -1093,6 +1150,80 @@ export class RubePosInteractiveAppServer {
         .map((id) => modifiersMap.get(id))
         .filter((m): m is NonNullable<typeof m> => m !== undefined);
       const singleUnitModPriceSatang = mods.reduce((sum, m) => sum + m.priceDeltaSatang, 0);
+      const defaultUnit =
+        fiscal.receiptLocale === 'en' ? 'pcs' : fiscal.countryCode === 'LA' ? 'ອັນ' : 'ชิ้น';
+
+      const lineHasConstruction =
+        hasConstruction &&
+        (Boolean(line.uomPackId) ||
+          line.soldQtyMilli !== undefined ||
+          line.soldUnitPriceSatang !== undefined ||
+          (line.cuttingFeeSatang ?? 0) > 0 ||
+          effectivePriceTier !== 'RETAIL');
+
+      if (lineHasConstruction && catalogItem) {
+        const soldQtyMilli =
+          line.soldQtyMilli !== undefined
+            ? assertPositiveSafeInt(line.soldQtyMilli, 'lines[].soldQtyMilli')
+            : assertPositiveSafeInt(line.quantityMilli, 'lines[].quantityMilli');
+        const resolved = this.engine.executeRead((db) =>
+          this.engine.constructionCatalogDomain.resolveAuthoritativeConstructionLineOnDb(db, {
+            outletId,
+            variantId: catalogItem.id,
+            baseVariantUnitName: catalogItem.unitName,
+            baseVariantPriceSatang: catalogItem.priceSatang,
+            uomPackId: line.uomPackId,
+            soldQtyMilli,
+            effectivePriceTier,
+          })
+        );
+        const requestedSoldUnit =
+          line.soldUnitPriceSatang !== undefined
+            ? assertNonNegativeSafeInt(line.soldUnitPriceSatang, 'lines[].soldUnitPriceSatang')
+            : line.uomPackId ||
+                effectivePriceTier !== 'RETAIL' ||
+                resolved.authoritativeSoldUnitPriceSatang !== catalogItem.priceSatang
+              ? resolved.authoritativeSoldUnitPriceSatang
+              : assertNonNegativeSafeInt(line.unitPriceSatang, 'lines[].unitPriceSatang');
+        const effectiveSoldUnit = options?.enforceCatalogPricing
+          ? resolved.authoritativeSoldUnitPriceSatang
+          : requestedSoldUnit;
+        const cuttingFeeSatang = assertNonNegativeSafeInt(
+          line.cuttingFeeSatang ?? 0,
+          'lines[].cuttingFeeSatang'
+        );
+        const baseMerchSatang = Number(
+          roundDivBigInt(BigInt(soldQtyMilli) * BigInt(effectiveSoldUnit), SCALE_MILLI)
+        );
+        const modifiersTotalSatang = Number(
+          roundDivBigInt(BigInt(resolved.baseQtyMilli) * BigInt(singleUnitModPriceSatang), SCALE_MILLI)
+        );
+        const baseOrOverrideSatang =
+          effectiveOverride !== undefined ? effectiveOverride : baseMerchSatang;
+        const lineTotalSatang = Math.max(0, baseOrOverrideSatang + cuttingFeeSatang + modifiersTotalSatang);
+        subtotalSatang += lineTotalSatang;
+        const modsJoined = mods.map((m) => m.name).join(', ');
+        return {
+          itemName: line.itemName ?? catalogItem.itemName,
+          quantityFormatted: formatMilliUnitsToQtyString(soldQtyMilli, resolved.soldUomName || defaultUnit),
+          lineTotalFormatted: formatMoney(lineTotalSatang, fiscal.currencyCode),
+          ...(modsJoined ? { modifiersText: modsJoined } : {}),
+        };
+      }
+
+      const qtyMilli = assertPositiveSafeInt(line.quantityMilli, 'lines[].quantityMilli');
+      const requestedUnitPrice = assertNonNegativeSafeInt(
+        line.unitPriceSatang,
+        'lines[].unitPriceSatang'
+      );
+      const effectiveUnitPrice =
+        options?.enforceCatalogPricing && catalogItem
+          ? catalogItem.priceSatang
+          : requestedUnitPrice;
+      const cuttingFeeSatang = assertNonNegativeSafeInt(
+        line.cuttingFeeSatang ?? 0,
+        'lines[].cuttingFeeSatang'
+      );
       const baseLinePriceSatang = Number(
         roundDivBigInt(BigInt(qtyMilli) * BigInt(effectiveUnitPrice), SCALE_MILLI)
       );
@@ -1105,11 +1236,9 @@ export class RubePosInteractiveAppServer {
       // BUG-04: Always add modifiersTotalSatang onto overrideLineTotalSatang (matches Engine & UI!)
       const baseOrOverrideSatang =
         effectiveOverride !== undefined ? effectiveOverride : baseLinePriceSatang;
-      const lineTotalSatang = Math.max(0, baseOrOverrideSatang + modifiersTotalSatang);
+      const lineTotalSatang = Math.max(0, baseOrOverrideSatang + cuttingFeeSatang + modifiersTotalSatang);
       subtotalSatang += lineTotalSatang;
       const modsJoined = mods.map((m) => m.name).join(', ');
-      const defaultUnit =
-        fiscal.receiptLocale === 'en' ? 'pcs' : fiscal.countryCode === 'LA' ? 'ອັນ' : 'ชิ้น';
       return {
         itemName: line.itemName ?? catalogItem?.itemName ?? line.variantId,
         quantityFormatted: formatMilliUnitsToQtyString(
@@ -1121,23 +1250,75 @@ export class RubePosInteractiveAppServer {
       };
     });
 
-    const financials = computeOrderFinancialTotals({
-      subtotalSatang,
-      discountSatang,
-      vatRateBps: fiscal.vatRateBps,
-      taxMode,
-      currencyCode: fiscal.currencyCode,
-      applyCashRounding: Boolean(options?.applyCashRounding),
-      cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
-    });
+    const deliveryFeeSatang = assertNonNegativeSafeInt(
+      cMeta?.deliveryFeeSatang ?? 0,
+      'constructionMeta.deliveryFeeSatang'
+    );
+    const deliveryFeeTaxable = Boolean(cMeta?.deliveryFeeTaxable);
+
+    let finSubtotal: number;
+    let finDiscount: number;
+    let finCashRounding: number;
+    let finTax: number;
+    let finNetBeforeTax: number;
+    let finTotal: number;
+
+    if (deliveryFeeSatang > 0) {
+      const cFin = computeConstructionFinancialTotals({
+        merchandiseAndCutSubtotalSatang: subtotalSatang,
+        discountSatang,
+        deliveryFeeSatang,
+        deliveryFeeTaxable,
+        vatRateBps: fiscal.vatRateBps,
+        taxMode,
+        currencyCode: fiscal.currencyCode,
+        applyCashRounding: Boolean(options?.applyCashRounding),
+        cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
+      });
+      finSubtotal = cFin.subtotalSatang;
+      finDiscount = cFin.effectiveDiscountSatang;
+      finCashRounding = cFin.cashRoundingDiscountSatang;
+      finTax = cFin.taxSatang;
+      finNetBeforeTax = cFin.netBeforeTaxSatang;
+      finTotal = cFin.totalSatang;
+    } else {
+      const financials = computeOrderFinancialTotals({
+        subtotalSatang,
+        discountSatang,
+        vatRateBps: fiscal.vatRateBps,
+        taxMode,
+        currencyCode: fiscal.currencyCode,
+        applyCashRounding: Boolean(options?.applyCashRounding),
+        cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
+      });
+      finSubtotal = financials.subtotalSatang;
+      finDiscount = financials.effectiveDiscountSatang;
+      finCashRounding = financials.cashRoundingDiscountSatang;
+      finTax = financials.taxSatang;
+      finNetBeforeTax = financials.netBeforeTaxSatang;
+      finTotal = financials.totalSatang;
+    }
+
+    const termsMode = cMeta?.paymentTermsMode ?? 'IMMEDIATE';
+    const payableNowSatang =
+      termsMode === 'CREDIT_AR' || termsMode === 'DEPOSIT'
+        ? Math.min(
+            finTotal,
+            assertNonNegativeSafeInt(
+              cMeta?.immediatePaidSatang ?? 0,
+              'constructionMeta.immediatePaidSatang'
+            )
+          )
+        : finTotal;
 
     return {
-      subtotalSatang: financials.subtotalSatang,
-      discountSatang: financials.effectiveDiscountSatang,
-      cashRoundingDiscountSatang: financials.cashRoundingDiscountSatang,
-      taxSatang: financials.taxSatang,
-      netBeforeTaxSatang: financials.netBeforeTaxSatang,
-      totalSatang: financials.totalSatang,
+      subtotalSatang: finSubtotal,
+      discountSatang: finDiscount,
+      cashRoundingDiscountSatang: finCashRounding,
+      taxSatang: finTax,
+      netBeforeTaxSatang: finNetBeforeTax,
+      totalSatang: finTotal,
+      payableNowSatang,
       formattedLines,
       fiscal,
     };
@@ -1229,6 +1410,8 @@ export class RubePosInteractiveAppServer {
         self.resolveTerminalId(req, explicitTerminalId),
       requireRole: (sessionUser, allowedRoles) => self.requireRole(sessionUser, allowedRoles),
       issueAuthToken: (userId, purpose) => self.issueAuthToken(userId, purpose),
+      signStaffDraftImageToken: (draftId) => self.signStaffDraftImageToken(draftId),
+      verifyStaffDraftImageToken: (draftId, sig) => self.verifyStaffDraftImageToken(draftId, sig),
       revokeAuthTokenFromRequest: (req) => self.revokeAuthTokenFromRequest(req),
       ensureSessionHmacSecretPersisted: () => self.ensureSessionHmacSecretPersisted(),
       resolveManagerOverrideApprover: (req, sessionUser, deniedMessage) =>
@@ -1249,6 +1432,7 @@ export class RubePosInteractiveAppServer {
       saveBarcodeLabelConfig: (cfg, actorUserId) => self.saveBarcodeLabelConfig(cfg, actorUserId),
       validatePrinterTcpTarget: (host, port) => self.validatePrinterTcpTarget(host, port),
       getHeldBillsForOutlet: (outletId) => self.getHeldBillsForOutlet(outletId),
+      getProductImagesMap: () => self.getProductImagesMap(),
       hydrateCatalogVariantImages: (variants) => self.hydrateCatalogVariantImages(variants),
       saveOrRemoveProductImage: (variantId, dataUrl, actorUserId) =>
         self.saveOrRemoveProductImage(variantId, dataUrl, actorUserId),
@@ -1456,10 +1640,15 @@ export class RubePosInteractiveAppServer {
         }
       }
 
+      const isSignedDraftImageRead =
+        method === 'GET' &&
+        url.pathname.startsWith('/api/staff-scanner/draft-image/') &&
+        url.searchParams.has('sig');
       const sessionUser =
         url.pathname === '/api/auth/pin-login' ||
         url.pathname === '/api/auth/logout' ||
-        url.pathname.startsWith('/api/catalog/image/')
+        url.pathname.startsWith('/api/catalog/image/') ||
+        isSignedDraftImageRead
           ? null
           : this.resolveRequestSessionUser(req);
 

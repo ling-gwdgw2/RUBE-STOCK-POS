@@ -1,20 +1,27 @@
 /**
- * RUBE-STOCK-POS v3.1.1 Modular HTTP Routes: staff-scanner-routes.ts
+ * RUBE-STOCK-POS v3.3 Modular HTTP Routes: staff-scanner-routes.ts
  * Desktop-only (loopback 127.0.0.1:4173) management & approval routes for
  * the Staff Mobile Barcode Scanner & Draft Product Intake workflow.
  */
 
 import {
+  convertPackCostToBaseUnitMicro,
+  convertSoldPackToBaseMilli,
+} from '../../../../shared-contracts/src/construction.ts';
+import {
   assertNonNegativeSafeInt,
   assertPositiveSafeInt,
 } from '../../../../shared-contracts/src/fixed-point.ts';
-import type {
-  StaffProductDraftDto,
-  StaffScannerConfigDto,
+import {
+  normalizeBarcodeKey,
+  type StaffProductDraftDto,
+  type StaffScannerConfigDto,
 } from '../../../../shared-contracts/src/staff-scanner.ts';
+import { localizeServerMessage } from '../server-error-i18n.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 interface ApproveDraftOverrides {
+  targetOutletId?: string | undefined;
   itemName?: string | undefined;
   sku?: string | undefined;
   categoryId?: string | null | undefined;
@@ -27,52 +34,93 @@ interface ApproveDraftOverrides {
 }
 
 /**
- * In-flight approval guard: approval spans several awaited writes (catalog upsert, stock
- * adjustment, image save) before the draft is marked APPROVED. Without this lock a double-click
- * or a concurrent "approve all" could pass the PENDING check twice and receive stock twice.
+ * In-flight approval guard: tracks BOTH `draftId` and normalized barcode key so double-clicks,
+ * concurrent "approve all", or simultaneous approvals of two drafts sharing the same barcode
+ * can never race or receive stock twice, and reject/delete are blocked mid-approval.
  */
-const approvalsInFlight = new Set<string>();
+const approvalsInFlightByDraftId = new Set<string>();
+const approvalsInFlightByBarcode = new Set<string>();
 
 function normalizeKey(raw: string | null | undefined): string {
-  return String(raw ?? '').trim().toUpperCase();
+  return normalizeBarcodeKey(raw ?? '').toUpperCase();
+}
+
+function assertValidOutletId(ctx: ServerRouteContext, outletId: string): string {
+  const clean = outletId.trim();
+  const outlets = ctx.ipc.listOutlets();
+  if (!clean || !outlets.some((o) => o.id === clean)) {
+    throw new Error(`HTTP 400 Bad Request: ไม่พบสาขา/คลังสินค้า '${clean}' ในระบบ`);
+  }
+  return clean;
 }
 
 async function approveSingleDraft(
   ctx: ServerRouteContext,
   draft: StaffProductDraftDto,
   actorUserId: string,
+  reqLocale: 'th' | 'lo' | 'en',
   overrides?: ApproveDraftOverrides
 ) {
-  if (approvalsInFlight.has(draft.draftId)) {
+  const barcodeLockKey = normalizeKey(draft.barcode);
+  if (
+    approvalsInFlightByDraftId.has(draft.draftId) ||
+    (barcodeLockKey && approvalsInFlightByBarcode.has(barcodeLockKey))
+  ) {
     throw new Error('HTTP 409 Conflict: รายการร่างนี้กำลังถูกอนุมัติอยู่');
   }
-  approvalsInFlight.add(draft.draftId);
+  approvalsInFlightByDraftId.add(draft.draftId);
+  if (barcodeLockKey) approvalsInFlightByBarcode.add(barcodeLockKey);
   try {
     // Re-read the latest persisted state after acquiring the lock.
     const fresh = ctx.staffScannerStore.getDraftById(draft.draftId) ?? draft;
-    return await approveSingleDraftLocked(ctx, fresh, actorUserId, overrides);
+    return await approveSingleDraftLocked(ctx, fresh, actorUserId, reqLocale, overrides);
   } finally {
-    approvalsInFlight.delete(draft.draftId);
+    approvalsInFlightByDraftId.delete(draft.draftId);
+    if (barcodeLockKey) approvalsInFlightByBarcode.delete(barcodeLockKey);
   }
+}
+
+function disambiguateAutoSku(baseSku: string, existingSkusUpper: ReadonlySet<string>): string {
+  const trimmed = baseSku.trim().slice(0, 56) || `SKU-${Date.now().toString(36).toUpperCase()}`;
+  if (!existingSkusUpper.has(trimmed.toUpperCase())) return trimmed;
+  for (let suffix = 2; suffix <= 99; suffix += 1) {
+    const candidate = `${trimmed}-${suffix}`;
+    if (!existingSkusUpper.has(candidate.toUpperCase())) return candidate;
+  }
+  return `${trimmed}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
 }
 
 async function approveSingleDraftLocked(
   ctx: ServerRouteContext,
   draft: StaffProductDraftDto,
   actorUserId: string,
+  reqLocale: 'th' | 'lo' | 'en',
   overrides?: ApproveDraftOverrides
 ) {
   if (draft.status !== 'PENDING') {
     throw new Error('HTTP 409 Conflict: รายการร่างนี้ถูกตรวจสอบไปแล้ว');
   }
 
+  const targetOutletId = overrides?.targetOutletId?.trim()
+    ? assertValidOutletId(ctx, overrides.targetOutletId)
+    : draft.outletId || 'OUTLET-HQ';
+
   const itemName = (overrides?.itemName ?? draft.itemName).trim();
   if (!itemName) {
     throw new Error('HTTP 400 Bad Request: กรุณากรอกชื่อสินค้า');
   }
-  const sku = (overrides?.sku ?? draft.sku).trim() || `SKU-${draft.barcode.slice(-10)}`;
+  const explicitOverrideSku = overrides?.sku !== undefined ? overrides.sku.trim() : '';
+  const requestedSku = explicitOverrideSku || draft.sku.trim() || `SKU-${draft.barcode.slice(-10)}`;
+
   const categoryId = overrides?.categoryId !== undefined ? overrides.categoryId : draft.categoryId;
-  const categoryName = (overrides?.categoryName ?? draft.categoryName).trim();
+  const allCategories = ctx.ipc.listCategories();
+  if (categoryId && !allCategories.some((c) => c.id === categoryId)) {
+    throw new Error('HTTP 400 Bad Request: ไม่พบหมวดหมู่สินค้าที่เลือกในระบบ');
+  }
+  const resolvedCategoryName =
+    (overrides?.categoryName ?? draft.categoryName).trim() ||
+    (categoryId ? allCategories.find((c) => c.id === categoryId)?.name ?? '' : '');
+
   const fiscal = ctx.ipc.getFiscalConfig();
   const fallbackUnit =
     fiscal.uiLocale === 'lo' ? 'ອັນ' : fiscal.uiLocale === 'en' ? 'pcs' : 'ชิ้น';
@@ -91,61 +139,132 @@ async function approveSingleDraftLocked(
   );
   const notes = (overrides?.notes ?? draft.notes).trim();
 
-  const existingVariants = ctx.ipc.listCatalogVariantsDetailed(draft.outletId);
-  // Zero-trust: `existingVariantId` comes from the staff phone. Only honour it when that variant's
-  // barcode or SKU actually matches the scanned barcode, so a paired phone cannot target (and
-  // overwrite name/price/barcode of) an arbitrary product.
+  const existingVariants = ctx.ipc.listCatalogVariantsDetailed(targetOutletId);
   const draftKey = normalizeKey(draft.barcode);
+
+  // Cross-mode Construction UOM Pack Barcode check (`variant_uom_packs.barcode`):
+  const matchedUomPackRecord = ctx.ipc.findUomPackByBarcode(draft.barcode);
+  const uomPackParentVariant = matchedUomPackRecord
+    ? existingVariants.find((v) => v.id === matchedUomPackRecord.variantId)
+    : undefined;
+
+  if (matchedUomPackRecord && draft.mode === 'CREATE' && !draft.matchedUomPack) {
+    throw new Error(
+      'HTTP 409 Conflict: บาร์โค้ดนี้ถูกใช้งานเป็นบาร์โค้ดแพ็ก (UOM Pack) ของสินค้าอื่นแล้ว ไม่สามารถสร้างสินค้าใหม่ซ้ำได้'
+    );
+  }
+
+  // Zero-trust: `existingVariantId` comes from the staff phone. Only honour it when that variant's
+  // barcode, SKU, or UOM pack barcode actually matches the scanned barcode.
   const claimedVariant = draft.existingVariantId
     ? existingVariants.find((v) => v.id === draft.existingVariantId)
     : undefined;
   const claimedIsConsistent =
     claimedVariant !== undefined &&
-    (normalizeKey(claimedVariant.barcode) === draftKey || normalizeKey(claimedVariant.sku) === draftKey);
-  const matchedExisting =
-    (claimedIsConsistent ? claimedVariant : undefined) ??
-    existingVariants.find((v) => normalizeKey(v.barcode) === draftKey);
+    (normalizeKey(claimedVariant.barcode) === draftKey ||
+      normalizeKey(claimedVariant.sku) === draftKey ||
+      (uomPackParentVariant !== undefined && uomPackParentVariant.id === claimedVariant.id));
+
+  const isUomPackReceive = Boolean(matchedUomPackRecord && uomPackParentVariant);
+  const matchedExisting = isUomPackReceive
+    ? uomPackParentVariant
+    : (claimedIsConsistent ? claimedVariant : undefined) ??
+      existingVariants.find((v) => normalizeKey(v.barcode) === draftKey) ??
+      existingVariants.find((v) => normalizeKey(v.sku) === draftKey);
 
   const isUpdate = Boolean(matchedExisting);
 
+  // Resolve SKU safely: preserve existing SKU on UPDATE; validate/disambiguate on CREATE.
+  let finalSku: string;
+  if (isUpdate && matchedExisting) {
+    finalSku = matchedExisting.sku;
+  } else {
+    const existingSkusUpper = new Set(existingVariants.map((v) => v.sku.trim().toUpperCase()));
+    if (explicitOverrideSku && existingSkusUpper.has(explicitOverrideSku.toUpperCase())) {
+      throw new Error('HTTP 409 Conflict: รหัส SKU นี้มีอยู่ในระบบแล้ว กรุณาระบุรหัส SKU อื่น');
+    }
+    finalSku = disambiguateAutoSku(requestedSku, existingSkusUpper);
+  }
+
+  // Preserve existing barcode when matched by SKU or UOM Pack so UPDATE never overwrites it.
+  let finalBarcode: string | null = draft.barcode;
+  if (isUpdate && matchedExisting) {
+    if (isUomPackReceive) {
+      finalBarcode = matchedExisting.barcode ?? null;
+    } else if (
+      normalizeKey(matchedExisting.sku) === draftKey &&
+      normalizeKey(matchedExisting.barcode) !== draftKey
+    ) {
+      finalBarcode = matchedExisting.barcode ?? null;
+    }
+  }
+
+  // Convert UOM pack receive quantity & unit cost into base-unit MilliUnit & MicroBaht.
+  let effectiveReceiveBaseQtyMilli = receiveQtyMilli;
+  let effectiveReceiveBaseUnitCostMicroBaht = costMicroBaht;
+  if (isUomPackReceive && matchedUomPackRecord && matchedExisting) {
+    effectiveReceiveBaseQtyMilli =
+      receiveQtyMilli > 0
+        ? convertSoldPackToBaseMilli(receiveQtyMilli, matchedUomPackRecord.conversionFactorMilli)
+        : 0;
+    effectiveReceiveBaseUnitCostMicroBaht =
+      costMicroBaht > 0
+        ? convertPackCostToBaseUnitMicro(
+            costMicroBaht,
+            matchedUomPackRecord.conversionFactorMilli
+          )
+        : matchedExisting.averageCostMicroBaht || matchedExisting.defaultPurchaseCostMicroBaht || 0;
+  }
+
+  // Atomic 1-transaction Catalog Upsert + MAC recalculation + PO_RECEIVE stock receipt (`C-1` + `C-2`).
   const upserted = await ctx.ipc.upsertCatalogVariant({
-    outletId: draft.outletId,
-    ...(isUpdate && matchedExisting ? { variantId: matchedExisting.id, itemId: matchedExisting.itemId } : {}),
-    itemName,
-    categoryId: categoryId ?? null,
-    sku: isUpdate && matchedExisting ? matchedExisting.sku : sku,
-    barcode: draft.barcode,
-    unitName,
-    priceSatang,
-    defaultPurchaseCostMicroBaht: costMicroBaht,
-    // For new products, `upsertCatalogVariant` writes opening stock directly into inventory_transactions.
-    ...(!isUpdate && receiveQtyMilli > 0 ? { initialStockMilli: receiveQtyMilli } : {}),
-    active: true,
+    outletId: targetOutletId,
+    ...(isUpdate && matchedExisting
+      ? {
+          variantId: matchedExisting.id,
+          itemId: matchedExisting.itemId,
+          variantName: matchedExisting.variantName,
+          isComposite: matchedExisting.isComposite,
+          useProduction: matchedExisting.useProduction,
+          isWeightedScale: matchedExisting.isWeightedScale,
+          lowStockThresholdMilli: matchedExisting.lowStockThresholdMilli,
+          optimalStockMilli: matchedExisting.optimalStockMilli,
+          active: matchedExisting.active,
+        }
+      : { active: true }),
+    itemName: isUomPackReceive && matchedExisting ? matchedExisting.itemName : itemName,
+    categoryId:
+      isUomPackReceive && matchedExisting ? (matchedExisting.categoryId ?? null) : (categoryId ?? null),
+    sku: finalSku,
+    barcode: finalBarcode,
+    unitName: isUomPackReceive && matchedExisting ? matchedExisting.unitName : unitName,
+    priceSatang: isUomPackReceive && matchedExisting ? matchedExisting.priceSatang : priceSatang,
+    defaultPurchaseCostMicroBaht:
+      isUomPackReceive && matchedExisting
+        ? matchedExisting.defaultPurchaseCostMicroBaht
+        : costMicroBaht,
+    ...(effectiveReceiveBaseQtyMilli > 0
+      ? {
+          receiveStockDeltaMilli: effectiveReceiveBaseQtyMilli,
+          receiveStockUnitCostMicroBaht: effectiveReceiveBaseUnitCostMicroBaht,
+          receiveStockReferenceType: 'STAFF_MOBILE_DRAFT',
+          receiveStockReferenceId: draft.draftId,
+        }
+      : {}),
     performedByUserId: actorUserId,
   });
 
-  // For existing products with incoming stock qty > 0, append an explicit stock adjustment ledger entry.
-  if (isUpdate && receiveQtyMilli > 0) {
-    await ctx.ipc.adjustInventoryStock({
-      outletId: draft.outletId,
-      variantId: upserted.id,
-      transactionType: 'ADJUSTMENT',
-      quantityDeltaMilli: receiveQtyMilli,
-      referenceType: 'STAFF_MOBILE_DRAFT',
-      referenceId: draft.draftId,
-      performedByUserId: actorUserId,
-    });
-  }
-
-  // Persist captured product photo if provided on the draft.
+  // Persist captured product photo if provided on the draft (stored as binary in `draft-images/`).
   // Non-fatal after catalog + stock commit so a photo-write failure can never leave the draft
   // PENDING and cause stock doubling if the operator retries approval.
   let imageSaveWarning: string | undefined;
-  if (draft.imageDataUrl) {
+  const pendingPhotoDataUrl = ctx.staffScannerStore.readPendingDraftImageDataUrl(draft.draftId);
+  if (pendingPhotoDataUrl) {
     try {
-      await ctx.saveOrRemoveProductImage(upserted.id, draft.imageDataUrl, actorUserId);
+      await ctx.saveOrRemoveProductImage(upserted.id, pendingPhotoDataUrl, actorUserId);
     } catch (err) {
-      imageSaveWarning = err instanceof Error ? err.message : String(err);
+      const rawWarn = err instanceof Error ? err.message : String(err);
+      imageSaveWarning = localizeServerMessage(rawWarn, reqLocale);
     }
   }
 
@@ -155,12 +274,13 @@ async function approveSingleDraftLocked(
     approvedVariantId: upserted.id,
     approvedImageUrl: hydrated?.imageUrl ?? null,
     patch: {
-      itemName,
+      outletId: targetOutletId,
+      itemName: upserted.itemName,
       sku: upserted.sku,
-      categoryId: categoryId ?? null,
-      categoryName,
-      unitName,
-      priceSatang,
+      categoryId: upserted.categoryId ?? null,
+      categoryName: resolvedCategoryName,
+      unitName: upserted.unitName,
+      priceSatang: upserted.priceSatang,
       costMicroBaht,
       receiveQtyMilli,
       notes,
@@ -178,7 +298,28 @@ function buildStateResponse(ctx: ServerRouteContext) {
   const config = ctx.staffScannerStore.getConfig();
   const status = ctx.staffScannerServer.getRuntimeStatus(config);
   const devices = ctx.staffScannerStore.listDevices();
-  const drafts = ctx.staffScannerStore.listDrafts({ status: 'ALL' });
+  const imagesMap = ctx.getProductImagesMap();
+  // Dynamically hydrate `approvedImageUrl` from live catalog images map and sign `draftImageUrl`
+  // with an HMAC token so `<img src="...">` works cleanly under `enforceApiSessionAuth` and Tauri.
+  const drafts = ctx.staffScannerStore
+    .listDrafts({ status: 'ALL', imageUrlPrefix: '/api/staff-scanner/draft-image/' })
+    .map((d) => {
+      if (d.status === 'PENDING' && d.draftImageUrl) {
+        const sig = ctx.signStaffDraftImageToken(d.draftId);
+        return {
+          ...d,
+          draftImageUrl: `${d.draftImageUrl}?sig=${sig}`,
+        };
+      }
+      if (d.status === 'APPROVED' && d.approvedVariantId) {
+        const fname = imagesMap[d.approvedVariantId];
+        return {
+          ...d,
+          approvedImageUrl: fname ? `/api/catalog/image/${encodeURIComponent(fname)}` : null,
+        };
+      }
+      return d;
+    });
   const pendingCount = ctx.staffScannerStore.getPendingDraftsCount();
   const masterDictionaryCount = ctx.staffScannerStore.getMasterDictionaryCount();
   return {
@@ -201,6 +342,36 @@ export async function tryHandleStaffScannerRoutes(
     return false;
   }
 
+  const reqLocale = ctx.getSafeRequestLocale(req);
+
+  if (method === 'GET' && url.pathname.startsWith('/api/staff-scanner/draft-image/')) {
+    await ctx.ensureSeededIfAppropriate();
+    let draftId = '';
+    try {
+      draftId = decodeURIComponent(url.pathname.slice('/api/staff-scanner/draft-image/'.length));
+    } catch {
+      draftId = '';
+    }
+    const sig = url.searchParams.get('sig') ?? '';
+    const hasValidSig = Boolean(draftId && sig && ctx.verifyStaffDraftImageToken(draftId, sig));
+    if (!hasValidSig) {
+      ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
+    }
+    const img = draftId ? ctx.staffScannerStore.readPendingDraftImage(draftId) : null;
+    if (!img) {
+      ctx.sendJson(res, 404, { error: 'Draft image not found' });
+      return true;
+    }
+    ctx.setCorsHeaders(res, req);
+    res.writeHead(200, {
+      'Content-Type': img.mime,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(img.buf);
+    return true;
+  }
+
   if (method === 'GET' && url.pathname === '/api/staff-scanner/state') {
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
@@ -212,6 +383,9 @@ export async function tryHandleStaffScannerRoutes(
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER']);
     const body = await ctx.readJsonBody<Partial<StaffScannerConfigDto>>(req);
+    if (body.defaultOutletId !== undefined && body.defaultOutletId.trim()) {
+      body.defaultOutletId = assertValidOutletId(ctx, body.defaultOutletId);
+    }
     const config = ctx.staffScannerStore.updateConfig(body);
     await ctx.staffScannerServer.syncWithConfig(config);
     ctx.sendJson(res, 200, { ok: true, ...buildStateResponse(ctx) });
@@ -268,7 +442,7 @@ export async function tryHandleStaffScannerRoutes(
       throw new Error('HTTP 404 Not Found: ไม่พบรายการร่างที่ต้องการอนุมัติ');
     }
     const actorId = sessionUser?.id ?? 'USR-OWNER-01';
-    const approved = await approveSingleDraft(ctx, draft, actorId, body.overrides);
+    const approved = await approveSingleDraft(ctx, draft, actorId, reqLocale, body.overrides);
     ctx.sendJson(res, 200, { ok: true, ...approved, ...buildStateResponse(ctx) });
     return true;
   }
@@ -287,12 +461,13 @@ export async function tryHandleStaffScannerRoutes(
     // Process oldest-first so multi-draft sequences preserve chronological order
     for (const draft of [...pending].reverse()) {
       try {
-        await approveSingleDraft(ctx, draft, actorId, overridesMap[draft.draftId]);
+        await approveSingleDraft(ctx, draft, actorId, reqLocale, overridesMap[draft.draftId]);
         approvedCount += 1;
       } catch (err) {
+        const rawErr = err instanceof Error ? err.message : String(err);
         errors.push({
           draftId: draft.draftId,
-          error: err instanceof Error ? err.message : String(err),
+          error: localizeServerMessage(rawErr, reqLocale),
         });
       }
     }
@@ -309,8 +484,12 @@ export async function tryHandleStaffScannerRoutes(
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
     const body = await ctx.readJsonBody<{ draftId?: string; reason?: string }>(req);
+    const draftId = String(body.draftId ?? '');
+    if (approvalsInFlightByDraftId.has(draftId)) {
+      throw new Error('HTTP 409 Conflict: รายการร่างนี้กำลังถูกอนุมัติอยู่');
+    }
     const actorId = sessionUser?.id ?? 'USR-OWNER-01';
-    const draft = ctx.staffScannerStore.markDraftRejected(String(body.draftId ?? ''), {
+    const draft = ctx.staffScannerStore.markDraftRejected(draftId, {
       reviewedByUserId: actorId,
       reason: body.reason,
     });
@@ -322,6 +501,9 @@ export async function tryHandleStaffScannerRoutes(
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'WAREHOUSE']);
     const draftId = decodeURIComponent(url.pathname.slice('/api/staff-scanner/drafts/'.length));
+    if (approvalsInFlightByDraftId.has(draftId)) {
+      throw new Error('HTTP 409 Conflict: รายการร่างนี้กำลังถูกอนุมัติอยู่');
+    }
     const removed = ctx.staffScannerStore.deleteDraft(draftId);
     ctx.sendJson(res, 200, { ok: true, removed, ...buildStateResponse(ctx) });
     return true;

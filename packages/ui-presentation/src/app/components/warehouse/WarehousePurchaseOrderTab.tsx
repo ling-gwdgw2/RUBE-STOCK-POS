@@ -6,7 +6,7 @@
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import { formatMicroUnitCostForInput } from '../../../../../shared-contracts/src/currency.ts';
 import { Plus, X, Printer } from 'lucide-react';
-import { type BootstrapPayload, type CatalogVariantDetailDto } from '../../types.ts';
+import { type BootstrapPayload, type CatalogVariantDetailDto, type VariantUomPackDto } from '../../types.ts';
 import { type BarcodeQueueEntry } from '../BarcodeLabelPrintWorkspace.tsx';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
@@ -17,6 +17,7 @@ import type { CurrencyCode } from '../../../../../shared-contracts/src/currency.
 export interface WarehousePurchaseOrderTabProps {
   bootstrap: BootstrapPayload;
   busy: boolean;
+  constructionUomPacks?: VariantUomPackDto[] | undefined;
   currencyCode: CurrencyCode;
   handlePreviewPo: () => Promise<void>;
   handleReceivePo: () => Promise<void>;
@@ -25,13 +26,13 @@ export interface WarehousePurchaseOrderTabProps {
   onToast: (msg: string, tone?: "success" | "warn" | "error" | undefined) => void;
   poHistory: { id: string; poNumber: string; supplierName: string; status: string; subtotalSatang: number; totalLandedCostSatang: number; grandTotalSatang: number; lineCount: number; receivedAt: string | null; createdAt: string; }[];
   poLandedCosts: { costType: "FREIGHT" | "CUSTOMS_DUTY" | "INSURANCE" | "HANDLING" | "OTHER"; description: string; amountBahtInput: string; }[];
-  poLines: { variantId: string; qtyInput: string; unitCostBahtInput: string; }[];
+  poLines: { variantId: string; uomPackId?: string | undefined; qtyInput: string; unitCostBahtInput: string; }[];
   poPreviewLines: { variantId: string; itemName: string; receivedQtyMilli: number; baseUnitCostMicroBaht: number; allocatedLandedCostMicroBaht: string; effectiveUnitCostMicroBaht: number; stockBeforeMilli: number; stockAfterMilli: number; macBeforeMicroBaht: number; macAfterMicroBaht: number; triggeredNegativeStockGuard: boolean; }[] | null;
   poSupplierId: string;
   purchasableVariants: CatalogVariantDetailDto[];
   setBarcodeQueue: Dispatch<SetStateAction<BarcodeQueueEntry[]>>;
   setPoLandedCosts: Dispatch<SetStateAction<{ costType: "FREIGHT" | "CUSTOMS_DUTY" | "INSURANCE" | "HANDLING" | "OTHER"; description: string; amountBahtInput: string; }[]>>;
-  setPoLines: Dispatch<SetStateAction<{ variantId: string; qtyInput: string; unitCostBahtInput: string; }[]>>;
+  setPoLines: Dispatch<SetStateAction<{ variantId: string; uomPackId?: string | undefined; qtyInput: string; unitCostBahtInput: string; }[]>>;
   setPoSupplierId: Dispatch<SetStateAction<string>>;
   setSubTab: Dispatch<SetStateAction<WmsSubTab>>;
   subTab: WmsSubTab;
@@ -41,6 +42,7 @@ export interface WarehousePurchaseOrderTabProps {
 export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps> = ({
   bootstrap,
   busy,
+  constructionUomPacks = [],
   currencyCode,
   handlePreviewPo,
   handleReceivePo,
@@ -136,19 +138,26 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
                   )}
                 </div>
               ) : (
-                poLines.map((line, idx) => (
+                poLines.map((line, idx) => {
+                  const purchasablePacks =
+                    bootstrap.profile === 'CONSTRUCTION'
+                      ? constructionUomPacks.filter(
+                          (p) => p.variantId === line.variantId && p.active && p.canPurchase
+                        )
+                      : [];
+                  return (
                   <div
                     key={idx}
                     className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-[4px] border border-hairline bg-surface-1 p-2.5"
                   >
-                    <div className="sm:col-span-6">
+                    <div className={purchasablePacks.length > 0 ? 'sm:col-span-4' : 'sm:col-span-6'}>
                       <select
                         aria-label={pick(`สินค้าแถวที่ ${idx + 1}`, `ສິນຄ້າແຖວທີ ${idx + 1}`, `Item line ${idx + 1}`)}
                         value={line.variantId}
                         onChange={(e) => {
                           const val = e.target.value;
                           setPoLines((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, variantId: val } : r))
+                            prev.map((r, i) => (i === idx ? { ...r, variantId: val, uomPackId: undefined } : r))
                           );
                         }}
                         className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2.5 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
@@ -162,6 +171,28 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
                           ))}
                       </select>
                     </div>
+                    {purchasablePacks.length > 0 && (
+                      <div className="sm:col-span-2">
+                        <select
+                          aria-label={pick(`หน่วยรับเข้าแถวที่ ${idx + 1}`, `ໜ່ວຍຮັບເຂົ້າແຖວທີ ${idx + 1}`, `Receive UOM line ${idx + 1}`)}
+                          value={line.uomPackId ?? ''}
+                          onChange={(e) => {
+                            const packId = e.target.value || undefined;
+                            setPoLines((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, uomPackId: packId } : r))
+                            );
+                          }}
+                          className={`h-10 w-full rounded-[4px] border border-hairline bg-canvas px-2 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                        >
+                          <option value="">{pick('หน่วยฐาน', 'ໜ່ວຍຖານ', 'Base')}</option>
+                          {purchasablePacks.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.uomName} (×{p.conversionFactorMilli / 1000})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div className="sm:col-span-3">
                       <input
                         type="text"
@@ -205,7 +236,8 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
                       )}
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 

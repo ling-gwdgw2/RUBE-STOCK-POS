@@ -96,17 +96,39 @@ export class ServerMediaStorageHelper {
   }
 
   public decodeAndWriteImageAsset(prefix: string, dataUrl: string): string {
-    const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
+    const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(
       dataUrl.trim()
     );
     if (!match) {
       throw new Error('รองรับเฉพาะไฟล์รูปภาพ JPEG, PNG หรือ WebP เท่านั้น');
     }
-    const mime = match[1]!;
+    const mime = match[1]!.toLowerCase();
     const b64 = match[2]!;
     const buf = Buffer.from(b64, 'base64');
-    if (buf.byteLength > 2 * 1024 * 1024) {
+    if (buf.byteLength === 0 || buf.byteLength > 2 * 1024 * 1024) {
       throw new Error('ขนาดรูปภาพใหญ่เกิน 2 MB กรุณาเลือกรูปที่เล็กลง');
+    }
+    const isJpeg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    const isPng =
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a;
+    const isWebp =
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP';
+    const matchesDeclaredMime =
+      (mime === 'image/png' && isPng) ||
+      (mime === 'image/webp' && isWebp) ||
+      ((mime === 'image/jpeg' || mime === 'image/jpg') && isJpeg);
+    if (!matchesDeclaredMime) {
+      throw new Error('รองรับเฉพาะไฟล์รูปภาพ JPEG, PNG หรือ WebP เท่านั้น');
     }
     const safePrefix = prefix.replace(/[^A-Za-z0-9_-]/g, '') || 'asset';
     const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';

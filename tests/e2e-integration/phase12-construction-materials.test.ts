@@ -1891,4 +1891,743 @@ describe('Phase 12: Construction Materials Mode (`CONSTRUCTION`) Full E2E Suite 
       assert.ok(!/\bparseFloat\s*\(/.test(src), `${rel} must not use parseFloat`);
     }
   });
+
+  it('C11: Deep Audit Regression — AR WHT 5% Cap, Mandatory Cert Ref, Cashier >3%/Zero-Cash PIN, Largest-Remainder Allocation & Slip Anti-Fraud', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-p12-c11-'));
+    const dbPath = path.join(tmpDir, 'c11.db');
+    const app = new RubePosInteractiveAppServer({
+      dbPath,
+      requireFirstRunWizard: false,
+      enforceApiSessionAuth: true,
+    });
+    const { url } = await app.start(0, '127.0.0.1');
+
+    try {
+      const owner = await loginPin(url, '999999');
+      const cashier = await loginPin(url, '111111');
+      const mgrOverride = await loginPin(url, '999999', true);
+      await switchToConstructionProfile(url, owner.token, owner.user.id);
+
+      const rebar = await createConstructionProduct(url, owner.token, {
+        itemName: 'เหล็กเส้น SD40 12มม.',
+        sku: 'RBR-12',
+        unitName: 'เส้น',
+        priceSatang: 100_000, // 1,000 THB
+        costMicroBaht: 750_000_000,
+        initialStockMilli: 500_000,
+      });
+
+      const custRes = await fetch(`${url}/api/construction/customers`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          customerCode: 'CON-C11',
+          name: 'บจก. ซี11 คอนสตรัคชั่น',
+          priceTier: 'CONTRACTOR',
+          creditEnabled: true,
+          creditLimitSatang: 10_000_000,
+          paymentTermDays: 30,
+        }),
+      });
+      const customer = ((await custRes.json()) as { customer: CustomerDto }).customer;
+
+      // Issue 3 equal CREDIT_AR invoices (each 100,000 satang -> 1,000 THB) for Largest-Remainder allocation check
+      const invIds: string[] = [];
+      for (let i = 1; i <= 3; i += 1) {
+        const res = await fetch(`${url}/api/pos/checkout`, {
+          method: 'POST',
+          headers: authHeaders(owner.token),
+          body: JSON.stringify({
+            idempotencyKey: `IDEM-P12-C11-INV-${i}`,
+            paymentMethod: 'CASH',
+            cashTenderedSatang: 0,
+            taxMode: 'NONE',
+            discountSatang: 0,
+            constructionMeta: {
+              customerId: customer.id,
+              requestedPriceTier: 'RETAIL',
+              paymentTermsMode: 'CREDIT_AR',
+              dueDateIso: '2026-08-01',
+            },
+            lines: [{ variantId: rebar.id, quantityMilli: 1_000, unitPriceSatang: 100_000 }],
+          }),
+        });
+        assert.equal(res.status, 200);
+      }
+
+      const arList = (await (
+        await fetch(`${url}/api/construction/ar/invoices?outletId=OUTLET-HQ&customerId=${customer.id}`, {
+          headers: authHeaders(owner.token),
+        })
+      ).json()) as { invoices: ArInvoiceDto[] };
+      assert.equal(arList.invoices.length, 3);
+      for (const inv of arList.invoices) invIds.push(inv.id);
+
+      // 1. WHT > 0 without whtCertificateRef MUST be blocked (HTTP 400)
+      const noCertRes = await fetch(`${url}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          customerId: customer.id,
+          allocations: [{ arInvoiceId: invIds[0]!, allocatedSatang: 100_000 }],
+          whtDeductedSatang: 3_000,
+          whtCertificateRef: '',
+          legs: [{ paymentMethod: 'CASH', amountSatang: 97_000 }],
+        }),
+      });
+      assert.equal(noCertRes.status, 400, 'WHT without certificate reference must be rejected');
+
+      // 2. WHT > 5% legal cap (e.g. 6% = 6,000 satang on 100,000 net) MUST be blocked (HTTP 400)
+      const overCapRes = await fetch(`${url}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          customerId: customer.id,
+          allocations: [{ arInvoiceId: invIds[0]!, allocatedSatang: 100_000 }],
+          whtDeductedSatang: 6_000,
+          whtCertificateRef: 'WHT-OVER-CAP',
+          legs: [{ paymentMethod: 'CASH', amountSatang: 94_000 }],
+        }),
+      });
+      assert.equal(overCapRes.status, 400, 'WHT exceeding 5% legal cap must be rejected');
+
+      // 3. Cashier applying WHT > 3% (4% = 4,000 satang) without Manager Override -> HTTP 403
+      const cashierHighWhtBlocked = await fetch(`${url}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders(cashier.token),
+        body: JSON.stringify({
+          customerId: customer.id,
+          allocations: [{ arInvoiceId: invIds[0]!, allocatedSatang: 100_000 }],
+          whtDeductedSatang: 4_000,
+          whtCertificateRef: 'WHT-4PCT-001',
+          legs: [{ paymentMethod: 'CASH', amountSatang: 96_000 }],
+        }),
+      });
+      assert.equal(cashierHighWhtBlocked.status, 403, 'Cashier WHT > 3% without Manager PIN must be 403');
+
+      // 4. Cashier zero-cash payment (sumLegs === 0, pure settlement discount) without Manager Override -> HTTP 403
+      const cashierZeroCashBlocked = await fetch(`${url}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders(cashier.token),
+        body: JSON.stringify({
+          customerId: customer.id,
+          allocations: [{ arInvoiceId: invIds[0]!, allocatedSatang: 1_000 }],
+          settlementDiscountSatang: 1_000,
+          legs: [],
+        }),
+      });
+      assert.equal(cashierZeroCashBlocked.status, 403, 'Cashier zero-cash AR adjustment without Manager PIN must be 403');
+
+      // 5. Largest-Remainder allocation across all 3 equal invoices with 10,000 satang (100 THB) WHT
+      //    (10,000 / 3 = 3,333.33 -> 3,334 + 3,333 + 3,333 = exact 10,000) + shared slip anti-fraud hash
+      const payRes = await fetch(`${url}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders(cashier.token, { 'X-Rube-Override-Token': mgrOverride.token }),
+        body: JSON.stringify({
+          customerId: customer.id,
+          allocations: invIds.map((id) => ({ arInvoiceId: id, allocatedSatang: 100_000 })),
+          whtDeductedSatang: 10_000,
+          whtCertificateRef: 'WHT-MULTI-001',
+          settlementDiscountSatang: 100,
+          legs: [
+            {
+              paymentMethod: 'BANK_TRANSFER',
+              amountSatang: 289_900,
+              slipTransRefRaw: 'TXN-SHARED-C11-999888',
+            },
+          ],
+        }),
+      });
+      assert.equal(payRes.status, 200, `Multi-invoice AR payment failed: ${await payRes.clone().text()}`);
+      const payBody = (await payRes.json()) as { payment: ArPaymentDto };
+      const sumWhtShares = payBody.payment.allocations.reduce((s, a) => s + a.whtShareSatang, 0);
+      const sumDiscShares = payBody.payment.allocations.reduce((s, a) => s + a.discountShareSatang, 0);
+      assert.equal(sumWhtShares, 10_000, 'Largest-remainder WHT allocation must sum to exact 10,000 satang');
+      assert.equal(sumDiscShares, 100, 'Largest-remainder discount allocation must sum to exact 100 satang');
+
+      // 6. Replaying the same slipTransRefHash on a subsequent AR payment MUST fail (HTTP 409 anti-fraud)
+      const extraInvRes = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C11-INV-EXTRA',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 0,
+          taxMode: 'NONE',
+          discountSatang: 0,
+          constructionMeta: {
+            customerId: customer.id,
+            requestedPriceTier: 'RETAIL',
+            paymentTermsMode: 'CREDIT_AR',
+            dueDateIso: '2026-08-01',
+          },
+          lines: [{ variantId: rebar.id, quantityMilli: 1_000, unitPriceSatang: 100_000 }],
+        }),
+      });
+      assert.equal(extraInvRes.status, 200);
+      const arAfter = (await (
+        await fetch(`${url}/api/construction/ar/invoices?outletId=OUTLET-HQ&customerId=${customer.id}`, {
+          headers: authHeaders(owner.token),
+        })
+      ).json()) as { invoices: ArInvoiceDto[] };
+      const openInv = arAfter.invoices.find((i) => i.balanceSatang > 0)!;
+
+      const replaySlipRes = await fetch(`${url}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          customerId: customer.id,
+          allocations: [{ arInvoiceId: openInv.id, allocatedSatang: 100_000 }],
+          legs: [
+            {
+              paymentMethod: 'BANK_TRANSFER',
+              amountSatang: 100_000,
+              slipTransRefRaw: 'TXN-SHARED-C11-999888',
+            },
+          ],
+        }),
+      });
+      assert.equal(replaySlipRes.status, 409, 'Reusing slipTransRefHash across AR payments must return HTTP 409');
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('C12: Deep Audit Regression — Duplicate Line Over-Return/Delivery Block, DN State Machine, Multi-Item DAMAGED CN + MAC, Base-Unit Tier Update & DELTA_SATANG Pack Scaling', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-p12-c12-'));
+    const dbPath = path.join(tmpDir, 'c12.db');
+    const app = new RubePosInteractiveAppServer({
+      dbPath,
+      requireFirstRunWizard: false,
+      enforceApiSessionAuth: true,
+    });
+    const { url } = await app.start(0, '127.0.0.1');
+
+    try {
+      const owner = await loginPin(url, '999999');
+      await switchToConstructionProfile(url, owner.token, owner.user.id);
+
+      const tile = await createConstructionProduct(url, owner.token, {
+        itemName: 'กระเบื้องแกรนิตโต้ 60x60',
+        sku: 'TILE-60',
+        unitName: 'แผ่น',
+        priceSatang: 20_000, // 200 THB/tile
+        costMicroBaht: 120_000_000, // 120 THB/tile
+        initialStockMilli: 200_000,
+      });
+
+      // Add UOM Pack (1 Box = 4 Tiles, retail 760 THB)
+      const packRes = await fetch(`${url}/api/construction/uom-packs`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          variantId: tile.id,
+          uomName: 'กล่อง',
+          conversionFactorMilli: 4_000,
+          barcode: '8859990006060',
+          retailPriceSatang: 76_000,
+          contractorPriceSatang: 72_000,
+          wholesalePriceSatang: 70_000,
+          canSell: true,
+          canPurchase: true,
+        }),
+      });
+      assert.equal(packRes.status, 200);
+      const pack = ((await packRes.json()) as { pack: VariantUomPackDto }).pack;
+
+      // 1. NULL-safe base-unit price tier update (upsert twice with uomPackId: null -> must update single row, not duplicate)
+      for (const price of [19_000, 18_500]) {
+        const tierRes = await fetch(`${url}/api/construction/price-tiers`, {
+          method: 'POST',
+          headers: authHeaders(owner.token),
+          body: JSON.stringify({
+            variantId: tile.id,
+            uomPackId: null,
+            priceTier: 'CONTRACTOR',
+            minQtyMilli: 1_000,
+            unitPriceSatang: price,
+          }),
+        });
+        assert.equal(tierRes.status, 200);
+      }
+      const tiersAfter = app.ipc.listVariantPriceTiers(tile.id).filter(
+        (t) => t.uomPackId === null && t.priceTier === 'CONTRACTOR'
+      );
+      assert.equal(tiersAfter.length, 1, 'NULL uomPackId tier upsert must update in place without duplicate rows');
+      assert.equal(tiersAfter[0]!.unitPriceSatang, 18_500);
+
+      // 2. DELTA_SATANG bulk price update scales UOM pack prices by conversionFactorMilli (+1,000 satang/tile -> +4,000 satang/box)
+      const deltaRes = await fetch(`${url}/api/construction/bulk-price-update`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          categoryId: tile.categoryId,
+          mode: 'DELTA_SATANG',
+          deltaValue: 1_000,
+          roundToNearestSatang: 100,
+          dryRun: false,
+        }),
+      });
+      assert.equal(deltaRes.status, 200);
+      const packsAfterDelta = app.ipc.listVariantUomPacks(tile.id);
+      const updatedPack = packsAfterDelta.find((p) => p.id === pack.id)!;
+      assert.equal(updatedPack.retailPriceSatang, 80_000, 'DELTA_SATANG +10 THB/tile must add +40 THB to 4-tile box');
+
+      // 3. Checkout HOLD_FOR_LATER order with 2 lines (5 tiles + 5 tiles = 10 tiles)
+      const checkoutRes = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C12-HOLD',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 300_000,
+          taxMode: 'INCLUSIVE',
+          discountSatang: 0,
+          constructionMeta: { deliveryDispatchMode: 'HOLD_FOR_LATER' },
+          lines: [
+            { variantId: tile.id, quantityMilli: 5_000, unitPriceSatang: 21_000 },
+            { variantId: tile.id, quantityMilli: 5_000, unitPriceSatang: 21_000 },
+          ],
+        }),
+      });
+      assert.equal(checkoutRes.status, 200);
+      const orderBody = (await checkoutRes.json()) as {
+        order: { salesOrderId: string; lines: Array<{ salesOrderItemId: string }> };
+      };
+      const line1Id = orderBody.order.lines[0]!.salesOrderItemId;
+      const line2Id = orderBody.order.lines[1]!.salesOrderItemId;
+
+      // 4. Duplicate salesOrderItemId over-delivery attempt (3 + 3 = 6 > 5 ordered) -> MUST fail HTTP 409
+      const dupDnRes = await fetch(`${url}/api/construction/deliveries`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          salesOrderId: orderBody.order.salesOrderId,
+          items: [
+            { salesOrderItemId: line1Id, deliveredSoldQtyMilli: 3_000 },
+            { salesOrderItemId: line1Id, deliveredSoldQtyMilli: 3_000 },
+          ],
+        }),
+      });
+      assert.equal(dupDnRes.status, 409, 'Duplicate salesOrderItemId exceeding remaining delivery qty must be 409');
+
+      // 5. Valid DN -> transition to DELIVERED -> attempting CANCELLED after DELIVERED must fail HTTP 409
+      const okDnRes = await fetch(`${url}/api/construction/deliveries`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          salesOrderId: orderBody.order.salesOrderId,
+          items: [{ salesOrderItemId: line1Id, deliveredSoldQtyMilli: 5_000 }],
+        }),
+      });
+      assert.equal(okDnRes.status, 200);
+      const dn = ((await okDnRes.json()) as { delivery: DeliveryOrderDto }).delivery;
+
+      const markDelivered = await fetch(`${url}/api/construction/deliveries/status`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({ deliveryOrderId: dn.id, status: 'DELIVERED', receiverName: 'ช่างเอก' }),
+      });
+      assert.equal(markDelivered.status, 200);
+
+      const badCancel = await fetch(`${url}/api/construction/deliveries/status`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({ deliveryOrderId: dn.id, status: 'CANCELLED' }),
+      });
+      assert.equal(badCancel.status, 409, 'Cancelling an already DELIVERED delivery note must be 409');
+
+      // 6. Duplicate salesOrderItemId over-return attempt (3 + 3 = 6 > 5 ordered) -> MUST fail HTTP 409
+      const dupCnRes = await fetch(`${url}/api/construction/returns`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          salesOrderId: orderBody.order.salesOrderId,
+          refundMethod: 'CASH',
+          reason: 'Dup line over-return test',
+          items: [
+            { salesOrderItemId: line1Id, returnedSoldQtyMilli: 3_000, returnCondition: 'RESELLABLE' },
+            { salesOrderItemId: line1Id, returnedSoldQtyMilli: 3_000, returnCondition: 'RESELLABLE' },
+          ],
+        }),
+      });
+      assert.equal(dupCnRes.status, 409, 'Duplicate salesOrderItemId exceeding remaining returnable qty must be 409');
+
+      // 7. Multi-item DAMAGED return (both lines damaged) succeeds without ID collision & preserves MAC
+      const stockBeforeDamaged = app.ipc.getInventoryCatalog('OUTLET-HQ').find((v) => v.id === tile.id)!;
+      const damagedCnRes = await fetch(`${url}/api/construction/returns`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          salesOrderId: orderBody.order.salesOrderId,
+          refundMethod: 'CASH',
+          reason: 'แตกหักระหว่างขนส่ง 2 รายการ',
+          items: [
+            { salesOrderItemId: line1Id, returnedSoldQtyMilli: 1_000, returnCondition: 'DAMAGED' },
+            { salesOrderItemId: line2Id, returnedSoldQtyMilli: 1_000, returnCondition: 'DAMAGED' },
+          ],
+        }),
+      });
+      assert.equal(damagedCnRes.status, 200, `Multi-item DAMAGED CN failed: ${await damagedCnRes.clone().text()}`);
+      const stockAfterDamaged = app.ipc.getInventoryCatalog('OUTLET-HQ').find((v) => v.id === tile.id)!;
+      assert.equal(stockAfterDamaged.inStockMilli, stockBeforeDamaged.inStockMilli, 'DAMAGED return must not increase sellable stock');
+      assert.equal(stockAfterDamaged.averageCostMicroBaht, stockBeforeDamaged.averageCostMicroBaht, 'DAMAGED return must preserve MAC');
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('C13: Deep Audit Regression — Weighted-Scale Floor Guard, DEPOSIT > 0 Guard, Quotation Double-Convert Block, Void Actual Paid Refund & Accounting Reports Net of CN/Exempt Delivery', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-p12-c13-'));
+    const dbPath = path.join(tmpDir, 'c13.db');
+    const app = new RubePosInteractiveAppServer({
+      dbPath,
+      requireFirstRunWizard: false,
+      enforceApiSessionAuth: true,
+    });
+    const { url } = await app.start(0, '127.0.0.1');
+
+    try {
+      const owner = await loginPin(url, '999999');
+      const cashier = await loginPin(url, '111111');
+      await switchToConstructionProfile(url, owner.token, owner.user.id);
+
+      // Weighted-scale copper wire with min floor price 80 THB/kg (8,000 satang)
+      const wireRes = await fetch(`${url}/api/catalog/variant`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          itemName: 'สายไฟทองแดงชั่งกิโล',
+          sku: 'WIRE-KG',
+          unitName: 'กก.',
+          priceSatang: 10_000,
+          defaultPurchaseCostMicroBaht: 60_000_000,
+          initialStockMilli: 100_000,
+          isWeightedScale: true,
+        }),
+      });
+      const wire = ((await wireRes.json()) as { variant: { id: string } }).variant;
+
+      await fetch(`${url}/api/construction/specs`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          variantId: wire.id,
+          minSellPriceSatang: 8_000,
+          minMarginBps: 0,
+        }),
+      });
+
+      // 1. Weighted-scale `overrideLineTotalSatang` below floor (2 kg sold at 10,000 satang = 50 THB/kg < 80 THB floor) -> HTTP 403
+      const scaleBelowFloor = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(cashier.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C13-SCALE-BLK',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 10_000,
+          taxMode: 'INCLUSIVE',
+          discountSatang: 0,
+          lines: [
+            {
+              variantId: wire.id,
+              quantityMilli: 2_000,
+              unitPriceSatang: 10_000,
+              overrideLineTotalSatang: 10_000,
+            },
+          ],
+        }),
+      });
+      assert.equal(scaleBelowFloor.status, 403, 'Weighted-scale override below floor must require Manager override (403)');
+
+      const custRes = await fetch(`${url}/api/construction/customers`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          customerCode: 'CON-C13',
+          name: 'ช่างชัย ก่อสร้าง',
+          priceTier: 'RETAIL',
+          creditLimitSatang: 5_000_000,
+          creditTermDays: 30,
+        }),
+      });
+      const customer = ((await custRes.json()) as { customer: CustomerDto }).customer;
+
+      // 2. DEPOSIT with immediatePaidSatang = 0 MUST be blocked (HTTP 400)
+      const zeroDeposit = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C13-DEP0',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 0,
+          taxMode: 'NONE',
+          discountSatang: 0,
+          constructionMeta: {
+            customerId: customer.id,
+            paymentTermsMode: 'DEPOSIT',
+            immediatePaidSatang: 0,
+          },
+          lines: [{ variantId: wire.id, quantityMilli: 10_000, unitPriceSatang: 10_000 }],
+        }),
+      });
+      assert.equal(zeroDeposit.status, 400, 'DEPOSIT with immediatePaidSatang=0 must be rejected with HTTP 400');
+
+      // 3. Quotation convert twice MUST block second convert with HTTP 409
+      const qtRes = await fetch(`${url}/api/construction/quotations`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          customerId: customer.id,
+          taxMode: 'NONE',
+          items: [{ variantId: wire.id, soldQtyMilli: 5_000 }],
+        }),
+      });
+      const qt = ((await qtRes.json()) as { quotation: QuotationDto }).quotation;
+
+      const conv1 = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C13-QT1',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 50_000,
+          taxMode: 'NONE',
+          discountSatang: 0,
+          constructionMeta: { customerId: customer.id, quotationId: qt.id },
+          lines: [{ variantId: wire.id, quantityMilli: 5_000, unitPriceSatang: 10_000 }],
+        }),
+      });
+      assert.equal(conv1.status, 200);
+
+      const conv2 = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C13-QT2',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 50_000,
+          taxMode: 'NONE',
+          discountSatang: 0,
+          constructionMeta: { customerId: customer.id, quotationId: qt.id },
+          lines: [{ variantId: wire.id, quantityMilli: 5_000, unitPriceSatang: 10_000 }],
+        }),
+      });
+      assert.equal(conv2.status, 409, 'Converting an already CONVERTED quotation again must fail with HTTP 409');
+
+      // 4. DEPOSIT checkout (total 100,000 satang, immediatePaid 30,000 satang, HOLD_FOR_LATER) -> Void MUST refund actual paid (30,000), NOT 100,000!
+      const depSale = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C13-DEP-VOID',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 30_000,
+          taxMode: 'NONE',
+          discountSatang: 0,
+          constructionMeta: {
+            customerId: customer.id,
+            paymentTermsMode: 'DEPOSIT',
+            immediatePaidSatang: 30_000,
+            deliveryDispatchMode: 'HOLD_FOR_LATER',
+            dueDateIso: '2026-09-01',
+          },
+          lines: [{ variantId: wire.id, quantityMilli: 10_000, unitPriceSatang: 10_000 }],
+        }),
+      });
+      assert.equal(depSale.status, 200);
+      const depOrderId = ((await depSale.json()) as { order: { salesOrderId: string } }).order.salesOrderId;
+
+      const shiftBeforeVoid = app.ipc.getActiveShift('OUTLET-HQ')!;
+      const voidRes = await fetch(`${url}/api/pos/void`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({ salesOrderId: depOrderId, reason: 'Customer cancelled deposit order' }),
+      });
+      assert.equal(voidRes.status, 200);
+      const shiftAfterVoid = app.ipc.getActiveShift('OUTLET-HQ')!;
+      assert.equal(
+        (shiftBeforeVoid.expectedCashSatang ?? 0) - (shiftAfterVoid.expectedCashSatang ?? 0),
+        30_000,
+        'Voiding DEPOSIT order must refund only actual cash collected (30,000 satang), never full order total (100,000)'
+      );
+
+      // 5. Exempt Delivery Fee & Credit Note deduction in ABB Tax, Gross Margin, and Shift Z-Report
+      const exemptSale = await fetch(`${url}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          idempotencyKey: 'IDEM-P12-C13-RPT-SALE',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 200_000,
+          taxMode: 'EXCLUSIVE',
+          discountSatang: 0,
+          constructionMeta: { deliveryFeeSatang: 50_000, deliveryFeeTaxable: false },
+          lines: [{ variantId: wire.id, quantityMilli: 10_000, unitPriceSatang: 10_000 }], // 100,000 + 7,000 VAT + 50,000 exempt delivery = 157,000
+        }),
+      });
+      assert.equal(exemptSale.status, 200);
+      const exemptOrder = ((await exemptSale.json()) as {
+        order: { salesOrderId: string; lines: Array<{ salesOrderItemId: string }> };
+      }).order;
+
+      const todayStr = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+      const marginBeforeCn = app.ipc.generateMenuGrossMarginAndCogsReport('OUTLET-HQ', {
+        startDate: todayStr,
+        endDate: todayStr,
+      });
+
+      // Return 2 kg (RESELLABLE) via CASH CN -> reduces net margin & shows in Shift Z-Report
+      const cnRes = await fetch(`${url}/api/construction/returns`, {
+        method: 'POST',
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({
+          salesOrderId: exemptOrder.salesOrderId,
+          refundMethod: 'CASH',
+          reason: 'คืนสินค้าส่วนเกิน 2 กก.',
+          items: [
+            {
+              salesOrderItemId: exemptOrder.lines[0]!.salesOrderItemId,
+              returnedSoldQtyMilli: 2_000,
+              returnCondition: 'RESELLABLE',
+            },
+          ],
+        }),
+      });
+      assert.equal(cnRes.status, 200);
+
+      const abb = app.ipc.generateAbbSalesTaxReport('OUTLET-HQ', {
+        startDate: todayStr,
+        endDate: todayStr,
+      });
+      assert.ok(
+        (abb.totalExemptDeliverySatang ?? 0) >= 50_000,
+        'ABB Sales Tax Report must expose exempt delivery fee subtotal'
+      );
+      const marginAfterCn = app.ipc.generateMenuGrossMarginAndCogsReport('OUTLET-HQ', {
+        startDate: todayStr,
+        endDate: todayStr,
+      });
+      assert.ok(
+        marginAfterCn.totalRevenueSatang < marginBeforeCn.totalRevenueSatang,
+        'Gross margin report revenue must decrease net of Credit Note refunds'
+      );
+      assert.ok(
+        marginAfterCn.totalCogsSatang < marginBeforeCn.totalCogsSatang,
+        'Gross margin report COGS must decrease net of RESELLABLE Credit Note returns'
+      );
+      const activeShift = app.ipc.getActiveShift('OUTLET-HQ')!;
+      const zRpt = app.ipc.generateShiftZReport(activeShift.id);
+      assert.ok((zRpt.creditNoteCashRefundSatang ?? 0) > 0, 'Shift Z-Report must include cash CN refunds');
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('C14: Deep Audit Regression — A4 Printer (constructionMeta, Zero Double-Counting, print-color-adjust, taxMode=NONE) & WAREHOUSE Role Guard', async () => {
+    const store: ConstructionA4StoreInfo = {
+      storeName: 'RUBE Builders Supply',
+      storeAddress: '88 Highway',
+      taxId: '0105566009999',
+      branchCode: '00000',
+      rdPosRegNo: 'POS-0001',
+      countryCode: 'TH',
+      currencyCode: 'THB',
+      vatRateBps: 700,
+      locale: 'en',
+    };
+
+    const invHtml = await renderConstructionA4DocumentHtml({
+      formKind: 'INV',
+      store,
+      order: {
+        salesOrderId: 'SO-C14',
+        receiptNumber: 'RCP-C14',
+        abbTaxInvoiceNo: 'INV-C14',
+        shiftId: 'SHF-1',
+        cashierId: 'USR-OWNER-01',
+        cashierName: 'Owner',
+        orderType: 'RETAIL',
+        tableOrQueueNo: null,
+        status: 'COMPLETED',
+        taxMode: 'NONE',
+        subtotalSatang: 110_000,
+        discountSatang: 0,
+        netBeforeTaxSatang: 110_000,
+        taxSatang: 0,
+        totalSatang: 160_000,
+        totalCogsMicroBaht: 700_000_000,
+        paymentMethod: 'CASH',
+        cashTenderedSatang: 60_000,
+        changeGivenSatang: 0,
+        senderBankCode: null,
+        slipTransRefLast4: null,
+        voidReason: null,
+        createdAt: '2026-05-01T08:30:00Z',
+        lines: [
+          {
+            salesOrderItemId: 'SOI-C14',
+            variantId: 'V-1',
+            itemName: 'Steel Pipe 6m',
+            unitName: 'Bar',
+            quantityMilli: 10_000,
+            unitPriceSatang: 10_000,
+            modifiersTotalSatang: 0,
+            cuttingFeeSatang: 10_000,
+            lineTotalSatang: 100_000,
+            modifiers: [],
+          },
+        ],
+        // Live server sends `constructionMeta` (not only `constructionSummary`)
+        constructionMeta: {
+          salesOrderId: 'SO-C14',
+          customerId: 'C-1',
+          projectId: null,
+          customerNameSnapshot: 'Contractor Beta',
+          customerTaxIdSnapshot: '0105566001234',
+          customerBranchCodeSnapshot: '00000',
+          customerAddressSnapshot: '123 Site Rd',
+          projectNameSnapshot: 'Tower B',
+          priceTierApplied: 'CONTRACTOR',
+          merchandiseSubtotalSatang: 100_000,
+          cuttingFeeTotalSatang: 10_000,
+          deliveryFeeSatang: 50_000,
+          deliveryFeeTaxable: false,
+          totalWeightGrams: 120_000,
+          siteAddress: '123 Site Rd',
+          truckDriverNote: 'TRK-1',
+          documentType: 'FULL_TAX_INVOICE',
+          fullTaxInvoiceNo: 'INV-C14',
+          paymentTermsMode: 'DEPOSIT',
+          immediatePaidSatang: 60_000,
+          arBalanceSatang: 100_000,
+          dueDateIso: '2026-06-01',
+          quotationId: null,
+          creditWarningBypassed: false,
+        },
+      },
+    });
+
+    assert.ok(invHtml.includes('Contractor Beta'), 'A4 INV must read live server constructionMeta snapshot');
+    assert.ok(invHtml.includes('print-color-adjust: exact'), 'A4 print CSS must include print-color-adjust: exact');
+    assert.ok(invHtml.includes('฿600.00'), 'A4 DEPOSIT INV must display Paid Today (฿600.00)');
+    assert.ok(invHtml.includes('฿1,000.00'), 'A4 DEPOSIT INV must display AR Balance (฿1,000.00)');
+    assert.ok(!invHtml.includes('VAT 7%'), 'taxMode=NONE A4 INV must not print VAT 7% label');
+
+    // Static guard: WAREHOUSE role guard in ConstructionDocsWorkspace prevents HTTP 403 crashes
+    const docsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'packages/ui-presentation/src/app/components/ConstructionDocsWorkspace.tsx'),
+      'utf8'
+    );
+    assert.ok(docsSrc.includes('isWarehouseRole'), 'ConstructionDocsWorkspace must guard WAREHOUSE role');
+    assert.ok(
+      docsSrc.includes("activeUser.role === 'WAREHOUSE' ? 'DELIVERIES' : 'QUOTATIONS'"),
+      'ConstructionDocsWorkspace must default WAREHOUSE role to DELIVERIES tab'
+    );
+  });
 });

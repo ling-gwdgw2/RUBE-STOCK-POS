@@ -10,6 +10,7 @@ import {
   type CashRoundingStepMajor,
   type CurrencyCode,
   computeOrderFinancialTotals,
+  roundMinorToCurrencyUnit,
 } from './currency.ts';
 import {
   type BasisPoints,
@@ -369,6 +370,11 @@ export interface ArInvoiceDto {
   discountSettledSatang: Satang;
   creditNoteSatang: Satang;
   balanceSatang: Satang;
+  /** Tax breakdown joined from the source sales order for exact pre-VAT WHT computation. */
+  taxMode?: TaxMode | undefined;
+  orderTotalSatang?: Satang | undefined;
+  orderTaxSatang?: Satang | undefined;
+  orderNetBeforeTaxSatang?: Satang | undefined;
   dueDateIso: string;
   isOverdue: boolean;
   daysPastDue: number;
@@ -736,7 +742,10 @@ export function computeConstructionFinancialTotals(params: {
     'merchandiseAndCutSubtotalSatang'
   );
   const discount = assertNonNegativeSafeInt(params.discountSatang, 'discountSatang');
-  const deliveryFee = assertNonNegativeSafeInt(params.deliveryFeeSatang, 'deliveryFeeSatang');
+  const deliveryFee = roundMinorToCurrencyUnit(
+    assertNonNegativeSafeInt(params.deliveryFeeSatang, 'deliveryFeeSatang'),
+    params.currencyCode
+  );
 
   if (params.deliveryFeeTaxable || deliveryFee === 0) {
     const combinedSub = merchandiseSub + deliveryFee;
@@ -780,15 +789,22 @@ export function computeConstructionFinancialTotals(params: {
     unroundedGrandTotal > 0
   ) {
     const stepMinor = params.cashRoundingStepMajor * 100;
-    cashRoundingDiscountSatang = unroundedGrandTotal % stepMinor;
+    // Guard against rounding tiny totals below 1 step down to 0 (prevents free orders & negative netBeforeTax)
+    if (unroundedGrandTotal >= stepMinor) {
+      cashRoundingDiscountSatang = unroundedGrandTotal % stepMinor;
+    }
   }
 
   const totalSatang = Math.max(0, unroundedGrandTotal - cashRoundingDiscountSatang);
+  const netBeforeTaxSatang = Math.max(
+    0,
+    merchFin.netBeforeTaxSatang + deliveryFee - cashRoundingDiscountSatang
+  );
   return {
     subtotalSatang: merchandiseSub + deliveryFee,
     effectiveDiscountSatang: merchFin.effectiveDiscountSatang + cashRoundingDiscountSatang,
     cashRoundingDiscountSatang,
-    netBeforeTaxSatang: merchFin.netBeforeTaxSatang + deliveryFee - cashRoundingDiscountSatang,
+    netBeforeTaxSatang,
     taxSatang: merchFin.taxSatang,
     nonTaxableDeliveryFeeSatang: deliveryFee,
     totalSatang,
@@ -806,6 +822,7 @@ export function computeProratedReturnRefund(params: {
   restockingFeeSatang: Satang;
   vatRateBps: BasisPoints;
   taxMode: TaxMode;
+  currencyCode?: CurrencyCode | undefined;
 }): {
   grossItemsReturnSatang: Satang;
   proratedBillDiscountSatang: Satang;
@@ -814,7 +831,11 @@ export function computeProratedReturnRefund(params: {
   taxRefundSatang: Satang;
   totalRefundSatang: Satang;
 } {
-  const gross = assertNonNegativeSafeInt(params.grossItemsReturnSatang, 'grossItemsReturnSatang');
+  const currency: CurrencyCode = params.currencyCode ?? 'THB';
+  const gross = roundMinorToCurrencyUnit(
+    assertNonNegativeSafeInt(params.grossItemsReturnSatang, 'grossItemsReturnSatang'),
+    currency
+  );
   const orderSub = assertNonNegativeSafeInt(
     params.orderMerchandiseSubtotalSatang,
     'orderMerchandiseSubtotalSatang'
@@ -823,15 +844,19 @@ export function computeProratedReturnRefund(params: {
     params.orderManualDiscountSatang,
     'orderManualDiscountSatang'
   );
-  const restock = assertNonNegativeSafeInt(params.restockingFeeSatang, 'restockingFeeSatang');
+  const restock = roundMinorToCurrencyUnit(
+    assertNonNegativeSafeInt(params.restockingFeeSatang, 'restockingFeeSatang'),
+    currency
+  );
 
-  const proratedBillDiscountSatang =
+  const rawProrated =
     orderSub > 0 && orderDisc > 0
-      ? Math.min(
-          gross,
-          toSafeFixedPointNumber(roundDivBigInt(BigInt(gross) * BigInt(orderDisc), BigInt(orderSub)))
-        )
+      ? toSafeFixedPointNumber(roundDivBigInt(BigInt(gross) * BigInt(orderDisc), BigInt(orderSub)))
       : 0;
+  const proratedBillDiscountSatang = Math.min(
+    gross,
+    roundMinorToCurrencyUnit(rawProrated, currency)
+  );
 
   const afterProratedDiscount = Math.max(0, gross - proratedBillDiscountSatang - restock);
   if (afterProratedDiscount === 0) {
@@ -858,23 +883,25 @@ export function computeProratedReturnRefund(params: {
   }
 
   if (params.taxMode === 'INCLUSIVE') {
-    const taxRefundSatang = toSafeFixedPointNumber(
+    const rawTax = toSafeFixedPointNumber(
       roundDivBigInt(BigInt(afterProratedDiscount) * rate, SCALE_BASIS_POINTS + rate)
     );
+    const taxRefundSatang = roundMinorToCurrencyUnit(rawTax, currency);
     return {
       grossItemsReturnSatang: gross,
       proratedBillDiscountSatang,
       restockingFeeSatang: restock,
-      subtotalRefundSatang: afterProratedDiscount - taxRefundSatang,
+      subtotalRefundSatang: Math.max(0, afterProratedDiscount - taxRefundSatang),
       taxRefundSatang,
       totalRefundSatang: afterProratedDiscount,
     };
   }
 
   // EXCLUSIVE
-  const taxRefundSatang = toSafeFixedPointNumber(
+  const rawTax = toSafeFixedPointNumber(
     roundDivBigInt(BigInt(afterProratedDiscount) * rate, SCALE_BASIS_POINTS)
   );
+  const taxRefundSatang = roundMinorToCurrencyUnit(rawTax, currency);
   return {
     grossItemsReturnSatang: gross,
     proratedBillDiscountSatang,

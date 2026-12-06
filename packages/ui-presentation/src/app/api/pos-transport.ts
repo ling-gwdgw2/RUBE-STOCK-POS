@@ -591,12 +591,17 @@ export const posTransport = {
     overrideAmountSatang?: number;
     taxMode: TaxMode;
     discountSatang: number;
+    constructionMeta?: CheckoutConstructionMetaInput | undefined;
     lines: Array<{
       variantId: string;
       quantityMilli: number;
       unitPriceSatang: number;
       overrideLineTotalSatang?: number | undefined;
       selectedModifierIds: string[];
+      uomPackId?: string | null | undefined;
+      soldQtyMilli?: number | undefined;
+      soldUnitPriceSatang?: number | undefined;
+      cuttingFeeSatang?: number | undefined;
     }>;
   }): Promise<{
     payload: string;
@@ -614,17 +619,23 @@ export const posTransport = {
   },
 
   verifyBotSlipStep1(input: {
+    outletId?: string;
     miniQrRaw: string;
     senderBankCode?: string;
     overrideAmountSatang?: number;
     taxMode: TaxMode;
     discountSatang: number;
+    constructionMeta?: CheckoutConstructionMetaInput | undefined;
     lines: Array<{
       variantId: string;
       quantityMilli: number;
       unitPriceSatang: number;
       overrideLineTotalSatang?: number | undefined;
       selectedModifierIds: string[];
+      uomPackId?: string | null | undefined;
+      soldQtyMilli?: number | undefined;
+      soldUnitPriceSatang?: number | undefined;
+      cuttingFeeSatang?: number | undefined;
     }>;
   }): Promise<SlipConfirmationModalDto> {
     return requestJson('/api/pos/verify-slip-step1', {
@@ -702,6 +713,32 @@ export const posTransport = {
       initialDeliveryOrder?: DeliveryOrderDto | null | undefined;
       arInvoice?: ArInvoiceDto | null | undefined;
       creditWarningMessage?: string | null | undefined;
+      lines?: Array<{
+        salesOrderItemId: string;
+        variantId: string;
+        itemName: string;
+        unitName?: string | undefined;
+        quantityMilli: number;
+        unitPriceSatang: number;
+        modifiersTotalSatang: number;
+        lineTotalSatang: number;
+        uomPackId?: string | null | undefined;
+        soldUomName?: string | undefined;
+        soldQtyMilli?: number | undefined;
+        conversionFactorMilli?: number | undefined;
+        soldUnitPriceSatang?: number | undefined;
+        cutInstructions?: string | undefined;
+        cuttingFeeSatang?: number | undefined;
+        serialOrLotTag?: string | undefined;
+        warrantyUntilIso?: string | null | undefined;
+        tintFormulaCode?: string | undefined;
+        notes?: string | null | undefined;
+        selectedModifiers: Array<{
+          modifierId: string;
+          name: string;
+          priceDeltaSatang: number;
+        }>;
+      }> | undefined;
     };
     printJob: Omit<
       PrintedReceiptPreview,
@@ -2359,6 +2396,7 @@ export const posTransport = {
   approveStaffDraft(input: {
     draftId: string;
     overrides?: {
+      targetOutletId?: string;
       itemName?: string;
       sku?: string;
       categoryId?: string | null;
@@ -2387,6 +2425,7 @@ export const posTransport = {
     overridesByDraftId?: Record<
       string,
       {
+        targetOutletId?: string;
         itemName?: string;
         sku?: string;
         categoryId?: string | null;

@@ -15,6 +15,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   formatDateInTimeZoneYyyyMmDd,
   getStoreTimeZone,
+  roundMinorToCurrencyUnit,
 } from '../../../../shared-contracts/src/currency.ts';
 import {
   type ArBillingStatementDto,
@@ -47,6 +48,190 @@ import {
   toSafeFixedPointNumber,
 } from '../../../../shared-contracts/src/fixed-point.ts';
 import type { SqliteReadWritePoolEngine } from '../sqlite-engine.ts';
+
+const VALID_PRICE_TIERS = new Set<string>(['RETAIL', 'CONTRACTOR', 'WHOLESALE']);
+const PRICE_TIER_RANK: Record<CustomerPriceTier, number> = {
+  RETAIL: 0,
+  CONTRACTOR: 1,
+  WHOLESALE: 2,
+};
+const VALID_TAX_MODES = new Set<string>(['INCLUSIVE', 'EXCLUSIVE', 'NONE']);
+const VALID_QUOTE_UPSERT_STATUSES = new Set<string>(['DRAFT', 'SENT', 'CANCELLED']);
+const VALID_QUOTE_UPDATE_STATUSES = new Set<string>(['DRAFT', 'SENT', 'EXPIRED', 'CANCELLED']);
+const VALID_DN_CREATE_STATUSES = new Set<string>(['PENDING_PICKING', 'DISPATCHED', 'DELIVERED']);
+const VALID_DN_UPDATE_STATUSES = new Set<string>([
+  'PENDING_PICKING',
+  'DISPATCHED',
+  'DELIVERED',
+  'CANCELLED',
+]);
+const VALID_REFUND_METHODS = new Set<string>(['CASH', 'BANK_TRANSFER', 'AR_CREDIT_OFFSET']);
+const ISO_YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Canonical transfer slip anti-fraud hash shared across POS Checkout (`payment_transactions`)
+ * and AR Debt Collection (`ar_payment_legs`) so the same slip/reference cannot be replayed
+ * across checkout and AR payments or across different payment methods.
+ */
+export function computeCanonicalTransferSlipHash(
+  rawSlip: string,
+  options: {
+    countryCode: 'TH' | 'LA';
+    bankCode?: string | undefined;
+    allowManualNonBotRef?: boolean | undefined;
+  }
+): { bankCode: string; last4: string; hash: string } {
+  const trimmed = rawSlip.trim();
+  const botMatch = /^00(\d{2})00060000010103(\d{3})02(\d{2})([A-Za-z0-9_-]+)$/.exec(trimmed);
+  if (botMatch) {
+    const outerTlvLen = Number(botMatch[1]!);
+    const bankCode = botMatch[2]!;
+    const declaredLen = Number(botMatch[3]!);
+    const tailPayload = botMatch[4]!;
+    if (
+      declaredLen < 8 ||
+      declaredLen > 64 ||
+      tailPayload.length < declaredLen ||
+      outerTlvLen !== 21 + declaredLen
+    ) {
+      throw new Error('HTTP 422 Invalid BOT Slip Mini-QR TLV length');
+    }
+    const transRef = tailPayload.slice(0, declaredLen);
+    const last4 = transRef.slice(-4);
+    const hash = createHash('sha256').update(`${bankCode}:${transRef}`).digest('hex');
+    return { bankCode, last4, hash };
+  }
+
+  if (options.countryCode === 'LA') {
+    const bankCode =
+      (options.bankCode || 'BCEL')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]/g, '') || 'BCEL';
+    const cleanedRef = trimmed.replace(/\s+/g, '').toUpperCase();
+    if (cleanedRef.length < 4 || cleanedRef.length > 160) {
+      throw new Error('HTTP 422 Invalid Lao bank transfer slip reference');
+    }
+    const last4 = cleanedRef.slice(-4);
+    const hash = createHash('sha256').update(`LA:${bankCode}:${cleanedRef}`).digest('hex');
+    return { bankCode, last4, hash };
+  }
+
+  if (options.allowManualNonBotRef) {
+    const cleanedRef = trimmed.replace(/\s+/g, '').toUpperCase();
+    if (cleanedRef.length < 4 || cleanedRef.length > 160) {
+      throw new Error('HTTP 422 Invalid bank transfer slip reference');
+    }
+    const bankCode =
+      (options.bankCode || 'BANK')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]/g, '') || 'BANK';
+    const last4 = cleanedRef.slice(-4);
+    const hash = createHash('sha256').update(`REF:${cleanedRef}`).digest('hex');
+    return { bankCode, last4, hash };
+  }
+
+  throw new Error('HTTP 422 Invalid BOT Slip Mini-QR format');
+}
+
+/**
+ * Exact BigInt bounded Largest-Remainder integer allocator.
+ * Guarantees `sum(result) === total` and `0 <= result[i] <= caps[i]` for every slot,
+ * optionally aligned to `stepMinor` (e.g., 100 minor = 1 whole Kip in LAK) when divisible.
+ */
+export function distributeBoundedIntegerShares(
+  total: number,
+  weights: ReadonlyArray<number>,
+  caps: ReadonlyArray<number>,
+  stepMinor = 1
+): number[] {
+  const n = weights.length;
+  if (n === 0) return [];
+  if (total <= 0) return new Array<number>(n).fill(0);
+
+  let totalCap = 0;
+  for (let i = 0; i < n; i += 1) {
+    totalCap += Math.max(0, caps[i] ?? 0);
+  }
+  if (total > totalCap) {
+    throw new Error(`HTTP 400 Total amount (${total}) exceeds combined allocation capacity (${totalCap})`);
+  }
+
+  let unit = 1;
+  if (stepMinor > 1 && total % stepMinor === 0) {
+    let alignedCap = 0;
+    for (let i = 0; i < n; i += 1) {
+      alignedCap += Math.floor(Math.max(0, caps[i] ?? 0) / stepMinor) * stepMinor;
+    }
+    if (alignedCap >= total) {
+      unit = stepMinor;
+    }
+  }
+
+  let remainingUnits = Math.floor(total / unit);
+  const capUnits = caps.map((c) => Math.floor(Math.max(0, c) / unit));
+  const allocated = new Array<number>(n).fill(0);
+
+  while (remainingUnits > 0) {
+    const openIndices: number[] = [];
+    for (let i = 0; i < n; i += 1) {
+      if (allocated[i]! < capUnits[i]!) {
+        openIndices.push(i);
+      }
+    }
+    if (openIndices.length === 0) break;
+
+    let totalWeightBig = 0n;
+    for (const idx of openIndices) {
+      totalWeightBig += BigInt(Math.max(0, weights[idx] ?? 0));
+    }
+    const useUniform = totalWeightBig === 0n;
+    const denom = useUniform ? BigInt(openIndices.length) : totalWeightBig;
+
+    const remainders: Array<{ idx: number; rem: bigint; weight: number }> = [];
+    let assignedThisPass = 0;
+
+    for (const idx of openIndices) {
+      const wBig = useUniform ? 1n : BigInt(Math.max(0, weights[idx] ?? 0));
+      const num = BigInt(remainingUnits) * wBig;
+      const floorVal = Number(num / denom);
+      const rem = num % denom;
+      const room = capUnits[idx]! - allocated[idx]!;
+      const add = Math.min(floorVal, room);
+      if (add > 0) {
+        allocated[idx] = allocated[idx]! + add;
+        assignedThisPass += add;
+      }
+      if (allocated[idx]! < capUnits[idx]!) {
+        remainders.push({ idx, rem, weight: Math.max(0, weights[idx] ?? 0) });
+      }
+    }
+
+    remainingUnits -= assignedThisPass;
+    if (remainingUnits <= 0) break;
+
+    if (assignedThisPass === 0 || remainders.length > 0) {
+      remainders.sort((a, b) => {
+        if (b.rem !== a.rem) return b.rem > a.rem ? 1 : -1;
+        if (b.weight !== a.weight) return b.weight - a.weight;
+        return a.idx - b.idx;
+      });
+      let gaveOne = false;
+      for (const r of remainders) {
+        if (remainingUnits <= 0) break;
+        if (allocated[r.idx]! < capUnits[r.idx]!) {
+          allocated[r.idx] = allocated[r.idx]! + 1;
+          remainingUnits -= 1;
+          gaveOne = true;
+        }
+      }
+      if (!gaveOne) break;
+    }
+  }
+
+  return allocated.map((u) => u * unit);
+}
 
 function nextSequentialDocNumberOnDb(
   db: DatabaseSync,
@@ -267,11 +452,34 @@ export class ConstructionDocsArDomain {
     status?: 'DRAFT' | 'SENT' | 'CANCELLED' | undefined;
     notes?: string | undefined;
     createdByUserId: string;
+    authorizedByManagerId?: string | undefined;
+    enforceCashierQuotationPolicy?: boolean | undefined;
     items: ReadonlyArray<QuotationItemInput>;
   }): Promise<QuotationDto> {
     if (!Array.isArray(input.items) || input.items.length === 0) {
       throw new Error('HTTP 400 Quotation must contain at least 1 item');
     }
+    if (input.priceTier !== undefined && !VALID_PRICE_TIERS.has(String(input.priceTier))) {
+      throw new Error(`HTTP 400 Invalid quotation priceTier: ${String(input.priceTier)}`);
+    }
+    if (input.taxMode !== undefined && !VALID_TAX_MODES.has(String(input.taxMode))) {
+      throw new Error(`HTTP 400 Invalid quotation taxMode: ${String(input.taxMode)}`);
+    }
+    if (input.status !== undefined && !VALID_QUOTE_UPSERT_STATUSES.has(String(input.status))) {
+      throw new Error(`HTTP 400 Invalid quotation status: ${String(input.status)}`);
+    }
+    if (input.validDays !== undefined) {
+      const vd = assertPositiveSafeInt(input.validDays, 'validDays');
+      if (vd > 3650) {
+        throw new Error('HTTP 400 validDays must be <= 3650');
+      }
+    }
+    if (input.validUntilIso !== undefined && input.validUntilIso.trim() !== '') {
+      if (!ISO_YMD_REGEX.test(input.validUntilIso.trim())) {
+        throw new Error(`HTTP 400 validUntilIso must be YYYY-MM-DD: ${input.validUntilIso}`);
+      }
+    }
+
     const outletId = input.outletId?.trim() || 'OUTLET-HQ';
     const discountSatang = assertNonNegativeSafeInt(input.discountSatang ?? 0, 'discountSatang');
     const deliveryFeeSatang = assertNonNegativeSafeInt(
@@ -283,20 +491,45 @@ export class ConstructionDocsArDomain {
     return this.host.executeWriteImmediate((db) => {
       const fiscal = this.host.getFiscalConfigOnDb(db);
       const taxMode = input.taxMode ?? fiscal.defaultTaxMode;
-      const customer = input.customerId?.trim()
-        ? this.host.constructionCatalogDomain.getCustomerByIdOnDb(db, input.customerId.trim())
+      const customerIdTrimmed = input.customerId?.trim() || '';
+      const projectIdTrimmed = input.projectId?.trim() || '';
+      if (projectIdTrimmed && !customerIdTrimmed) {
+        throw new Error('HTTP 400 Project requires a customerId on quotation');
+      }
+      const customer = customerIdTrimmed
+        ? this.host.constructionCatalogDomain.getCustomerByIdOnDb(db, customerIdTrimmed)
         : null;
-      const project = input.projectId?.trim()
-        ? this.host.constructionCatalogDomain.getCustomerProjectByIdOnDb(db, input.projectId.trim())
+      if (customerIdTrimmed && !customer) {
+        throw new Error(`HTTP 404 Customer not found: ${customerIdTrimmed}`);
+      }
+      if (customer && !customer.active) {
+        throw new Error(`HTTP 409 Customer ${customer.name} is inactive`);
+      }
+      const project = projectIdTrimmed
+        ? this.host.constructionCatalogDomain.getCustomerProjectByIdOnDb(db, projectIdTrimmed)
         : null;
+      if (projectIdTrimmed && !project) {
+        throw new Error(`HTTP 404 Customer project not found: ${projectIdTrimmed}`);
+      }
+      if (project && !project.active) {
+        throw new Error(`HTTP 409 Project ${project.projectName} is inactive`);
+      }
       if (project && customer && project.customerId !== customer.id) {
         throw new Error(
           `HTTP 400 Project ${project.id} does not belong to customer ${customer.id}`
         );
       }
 
-      const priceTierApplied: CustomerPriceTier =
-        input.priceTier ?? customer?.priceTier ?? 'RETAIL';
+      const customerBaseTier: CustomerPriceTier = customer?.priceTier ?? 'RETAIL';
+      const priceTierApplied: CustomerPriceTier = input.priceTier ?? customerBaseTier;
+      const enforceCashierPolicy =
+        Boolean(input.enforceCashierQuotationPolicy) && !input.authorizedByManagerId;
+
+      if (enforceCashierPolicy && PRICE_TIER_RANK[priceTierApplied] > PRICE_TIER_RANK[customerBaseTier]) {
+        throw new Error(
+          `HTTP 403 Forbidden: แคชเชียร์ไม่สามารถปรับระดับราคาใบเสนอราคาเป็น ${priceTierApplied} สูงกว่าสิทธิ์ลูกค้า (${customerBaseTier}) โดยไม่มี PIN ผู้จัดการ`
+        );
+      }
 
       let merchandiseAndCutSubtotalSatang = 0;
       let cuttingFeeTotalSatang = 0;
@@ -346,6 +579,14 @@ export class ConstructionDocsArDomain {
           line.soldUnitPriceSatang !== undefined
             ? assertNonNegativeSafeInt(line.soldUnitPriceSatang, 'items[].soldUnitPriceSatang')
             : resolved.authoritativeSoldUnitPriceSatang;
+        if (
+          enforceCashierPolicy &&
+          soldUnitPriceSatang < resolved.authoritativeSoldUnitPriceSatang
+        ) {
+          throw new Error(
+            `HTTP 403 Forbidden: แคชเชียร์ไม่สามารถลดราคาต่อหน่วยใบเสนอราคาต่ำกว่าราคาตั้งขาย (${resolved.authoritativeSoldUnitPriceSatang}) โดยไม่มี PIN ผู้จัดการ`
+          );
+        }
         const cuttingFeeSatang = assertNonNegativeSafeInt(
           line.cuttingFeeSatang ?? 0,
           'items[].cuttingFeeSatang'
@@ -377,6 +618,17 @@ export class ConstructionDocsArDomain {
         });
       }
 
+      if (enforceCashierPolicy && discountSatang > 0) {
+        const maxCashierDiscountSatang = toSafeFixedPointNumber(
+          roundDivBigInt(BigInt(merchandiseAndCutSubtotalSatang) * 1000n, 10_000n)
+        );
+        if (discountSatang > maxCashierDiscountSatang) {
+          throw new Error(
+            'HTTP 403 Forbidden: ส่วนลดท้ายใบเสนอราคาเกิน 10% ต้องได้รับการอนุมัติจากผู้จัดการ (Manager PIN)'
+          );
+        }
+      }
+
       const fin = computeConstructionFinancialTotals({
         merchandiseAndCutSubtotalSatang,
         discountSatang,
@@ -390,6 +642,9 @@ export class ConstructionDocsArDomain {
 
       const { compact } = this.getLocalDateCompactOnDb(db);
       const existingQuote = input.id?.trim() ? this.getQuotationByIdOnDb(db, input.id.trim()) : null;
+      if (existingQuote && existingQuote.outletId !== outletId) {
+        throw new Error(`HTTP 403 Forbidden: Quotation ${existingQuote.quoteNumber} belongs to another outlet`);
+      }
       if (existingQuote && existingQuote.status === 'CONVERTED') {
         throw new Error(`HTTP 409 Quotation ${existingQuote.quoteNumber} has already been converted`);
       }
@@ -401,7 +656,10 @@ export class ConstructionDocsArDomain {
       const validDays = Math.max(1, input.validDays ?? 15);
       const validUntilIso =
         input.validUntilIso?.trim() ||
-        new Date(Date.now() + validDays * 86_400_000).toISOString().slice(0, 10);
+        formatDateInTimeZoneYyyyMmDd(
+          new Date(Date.now() + validDays * 86_400_000),
+          getStoreTimeZone(fiscal.countryCode)
+        );
 
       const siteAddress =
         input.siteAddress?.trim() ||
@@ -499,12 +757,19 @@ export class ConstructionDocsArDomain {
 
   public async updateQuotationStatus(
     quotationId: string,
-    status: 'DRAFT' | 'SENT' | 'EXPIRED' | 'CANCELLED'
+    status: 'DRAFT' | 'SENT' | 'EXPIRED' | 'CANCELLED',
+    outletId?: string
   ): Promise<QuotationDto> {
+    if (!VALID_QUOTE_UPDATE_STATUSES.has(String(status))) {
+      throw new Error(`HTTP 400 Invalid quotation status: ${String(status)}`);
+    }
     return this.host.executeWriteImmediate((db) => {
       const q = this.getQuotationByIdOnDb(db, quotationId.trim());
       if (!q) {
         throw new Error(`HTTP 404 Quotation not found: ${quotationId}`);
+      }
+      if (outletId?.trim() && q.outletId !== outletId.trim()) {
+        throw new Error(`HTTP 403 Forbidden: Quotation ${q.quoteNumber} belongs to another outlet`);
       }
       if (q.status === 'CONVERTED') {
         throw new Error(`HTTP 409 Cannot change status of CONVERTED quotation ${q.quoteNumber}`);
@@ -729,6 +994,8 @@ export class ConstructionDocsArDomain {
     db: DatabaseSync,
     input: {
       salesOrderId: string;
+      outletId?: string | undefined;
+      idempotencyKey?: string | undefined;
       siteAddress?: string | undefined;
       driverOrPlate?: string | undefined;
       receiverName?: string | undefined;
@@ -742,8 +1009,24 @@ export class ConstructionDocsArDomain {
       }>;
     }
   ): DeliveryOrderDto {
+    const cleanIdem = input.idempotencyKey?.trim() || null;
+    if (cleanIdem) {
+      const existingByIdem = db
+        .prepare(`SELECT id, sales_order_id AS salesOrderId, outlet_id AS outletId FROM delivery_orders WHERE idempotency_key = ?`)
+        .get(cleanIdem) as { id?: string; salesOrderId?: string; outletId?: string } | undefined;
+      if (existingByIdem?.id) {
+        if (input.outletId?.trim() && existingByIdem.outletId !== input.outletId.trim()) {
+          throw new Error('HTTP 403 Forbidden: Idempotency key belongs to another outlet');
+        }
+        return this.getDeliveryOrderByIdOnDb(db, existingByIdem.id)!;
+      }
+    }
+
     if (!Array.isArray(input.items) || input.items.length === 0) {
       throw new Error('HTTP 400 Delivery order must contain at least 1 item');
+    }
+    if (input.status !== undefined && !VALID_DN_CREATE_STATUSES.has(String(input.status))) {
+      throw new Error(`HTTP 400 Invalid delivery order status: ${String(input.status)}`);
     }
     const orderRow = db
       .prepare(
@@ -759,6 +1042,9 @@ export class ConstructionDocsArDomain {
     if (!orderRow) {
       throw new Error(`HTTP 404 Sales order not found: ${input.salesOrderId}`);
     }
+    if (input.outletId?.trim() && String(orderRow.outletId) !== input.outletId.trim()) {
+      throw new Error('HTTP 403 Forbidden: Sales order belongs to another outlet');
+    }
     if (String(orderRow.status) !== 'COMPLETED') {
       throw new Error(
         `HTTP 409 Cannot create delivery order for sales order with status '${String(orderRow.status)}'`
@@ -768,6 +1054,7 @@ export class ConstructionDocsArDomain {
     const outletId = String(orderRow.outletId);
     const remainingList = this.listOrderRemainingDeliveriesOnDb(db, outletId, input.salesOrderId);
     const remByItemId = new Map(remainingList.map((r) => [r.salesOrderItemId, r]));
+    const requestedCumulativeByItemId = new Map<string, number>();
 
     let tripWeightGrams = 0;
     const preparedLines: Array<{
@@ -788,11 +1075,13 @@ export class ConstructionDocsArDomain {
           `HTTP 404 Sales order item '${reqItem.salesOrderItemId}' not found on order ${input.salesOrderId}`
         );
       }
-      if (qtySold > rem.remainingSoldQtyMilli) {
+      const nextCumulative = (requestedCumulativeByItemId.get(reqItem.salesOrderItemId) ?? 0) + qtySold;
+      if (nextCumulative > rem.remainingSoldQtyMilli) {
         throw new Error(
-          `HTTP 409 Delivery quantity (${qtySold}) exceeds remaining undelivered quantity (${rem.remainingSoldQtyMilli}) for '${rem.itemName}'`
+          `HTTP 409 Delivery quantity (${nextCumulative}) exceeds remaining undelivered quantity (${rem.remainingSoldQtyMilli}) for '${rem.itemName}'`
         );
       }
+      requestedCumulativeByItemId.set(reqItem.salesOrderItemId, nextCumulative);
       const deliveredBaseQtyMilli = convertSoldPackToBaseMilli(qtySold, rem.conversionFactorMilli);
       const spec = this.host.constructionCatalogDomain.getVariantConstructionSpecOnDb(
         db,
@@ -835,37 +1124,48 @@ export class ConstructionDocsArDomain {
 
     let linkedYardTicketId: string | null = null;
     if (input.enqueueYardPicking) {
-      // Group by dominant yard station or create primary Yard Picking ticket synced via KDS sequence_id!
-      const primaryStation = preparedLines[0]?.yardStation ?? 'YARD_MAIN';
-      const koId = `KO-YARD-${randomUUID()}`;
-      const queueLabel =
-        driverOrPlate ||
-        String(orderRow.customerName ?? '').slice(0, 18) ||
-        `${deliveryNumber.slice(-8)}`;
-      db.prepare(
+      // Split Yard Picking tickets per distinct yard station so every yard zone gets its own picking ticket!
+      const linesByStation = new Map<string, typeof preparedLines>();
+      for (const pl of preparedLines) {
+        const list = linesByStation.get(pl.yardStation);
+        if (list) list.push(pl);
+        else linesByStation.set(pl.yardStation, [pl]);
+      }
+
+      const baseLabel =
+        driverOrPlate || String(orderRow.customerName ?? '').slice(0, 18);
+      const queueLabel = baseLabel ? `${baseLabel} · ${deliveryNumber}` : deliveryNumber;
+
+      const insertKo = db.prepare(
         `INSERT INTO kitchen_orders (id, sales_order_id, outlet_id, station, queue_number, status)
          VALUES (?, ?, ?, ?, ?, 'QUEUED')`
-      ).run(koId, input.salesOrderId, outletId, primaryStation, queueLabel);
-      linkedYardTicketId = koId;
-
+      );
       const insertKoItem = db.prepare(
         `INSERT INTO kitchen_order_items (
            id, kitchen_order_id, sales_order_item_id, item_summary_text,
            modifiers_summary_text, quantity_milli, status
          ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING')`
       );
-      for (const pl of preparedLines) {
-        const metaParts: string[] = [`หน่วย: ${pl.rem.soldUomName}`];
-        if (pl.rem.binLocation) metaParts.push(`ช่องเก็บ: ${pl.rem.binLocation}`);
-        if (pl.rem.cutInstructions) metaParts.push(`สั่งตัด: ${pl.rem.cutInstructions}`);
-        insertKoItem.run(
-          `KOI-${randomUUID()}`,
-          koId,
-          pl.rem.salesOrderItemId,
-          pl.rem.itemName,
-          metaParts.join(' · '),
-          pl.deliveredSoldQtyMilli
-        );
+
+      for (const [station, stationLines] of linesByStation.entries()) {
+        const koId = `KO-YARD-${randomUUID()}`;
+        insertKo.run(koId, input.salesOrderId, outletId, station, queueLabel);
+        if (!linkedYardTicketId) {
+          linkedYardTicketId = koId;
+        }
+        for (const pl of stationLines) {
+          const metaParts: string[] = [`หน่วย: ${pl.rem.soldUomName}`];
+          if (pl.rem.binLocation) metaParts.push(`ช่องเก็บ: ${pl.rem.binLocation}`);
+          if (pl.rem.cutInstructions) metaParts.push(`สั่งตัด: ${pl.rem.cutInstructions}`);
+          insertKoItem.run(
+            `KOI-${randomUUID()}`,
+            koId,
+            pl.rem.salesOrderItemId,
+            pl.rem.itemName,
+            metaParts.join(' · '),
+            pl.deliveredSoldQtyMilli
+          );
+        }
       }
     }
 
@@ -873,8 +1173,9 @@ export class ConstructionDocsArDomain {
       `INSERT INTO delivery_orders (
          id, delivery_number, sales_order_id, outlet_id, customer_id, project_id,
          trip_sequence, site_address, driver_or_plate, receiver_name,
-         trip_weight_grams, status, linked_yard_ticket_id, notes, created_by, delivered_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         trip_weight_grams, status, linked_yard_ticket_id, notes, created_by, delivered_at,
+         idempotency_key
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       deliveryId,
       deliveryNumber,
@@ -895,7 +1196,8 @@ export class ConstructionDocsArDomain {
       linkedYardTicketId,
       input.notes?.trim() ?? '',
       input.createdByUserId,
-      deliveredAt
+      deliveredAt,
+      cleanIdem
     );
 
     const insertDoi = db.prepare(
@@ -924,6 +1226,8 @@ export class ConstructionDocsArDomain {
 
   public async createPartialDelivery(input: {
     salesOrderId: string;
+    outletId?: string | undefined;
+    idempotencyKey?: string | undefined;
     siteAddress?: string | undefined;
     driverOrPlate?: string | undefined;
     receiverName?: string | undefined;
@@ -941,14 +1245,50 @@ export class ConstructionDocsArDomain {
 
   public async updateDeliveryOrderStatus(input: {
     deliveryOrderId: string;
+    outletId?: string | undefined;
+    allowCancel?: boolean | undefined;
     status: 'PENDING_PICKING' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
     receiverName?: string | undefined;
   }): Promise<DeliveryOrderDto> {
+    if (!VALID_DN_UPDATE_STATUSES.has(String(input.status))) {
+      throw new Error(`HTTP 400 Invalid delivery order status: ${String(input.status)}`);
+    }
     return this.host.executeWriteImmediate((db) => {
       const existing = this.getDeliveryOrderByIdOnDb(db, input.deliveryOrderId.trim());
       if (!existing) {
         throw new Error(`HTTP 404 Delivery order not found: ${input.deliveryOrderId}`);
       }
+      if (input.outletId?.trim() && existing.outletId !== input.outletId.trim()) {
+        throw new Error(
+          `HTTP 403 Forbidden: Delivery order ${existing.deliveryNumber} belongs to another outlet`
+        );
+      }
+      if (existing.status === 'CANCELLED' && input.status !== 'CANCELLED') {
+        throw new Error(
+          `HTTP 409 Delivery order ${existing.deliveryNumber} is CANCELLED and cannot be reopened`
+        );
+      }
+      if (existing.status === 'DELIVERED' && input.status !== 'DELIVERED') {
+        throw new Error(
+          `HTTP 409 Delivery order ${existing.deliveryNumber} is already DELIVERED and cannot transition to ${input.status}`
+        );
+      }
+      if (input.status === 'CANCELLED' && input.allowCancel === false) {
+        throw new Error(
+          'HTTP 403 Forbidden: เฉพาะผู้จัดการหรือเจ้าของร้านเท่านั้นที่สามารถยกเลิกใบส่งของได้'
+        );
+      }
+      if (input.status !== 'CANCELLED') {
+        const parentOrder = db
+          .prepare(`SELECT status FROM sales_orders WHERE id = ?`)
+          .get(existing.salesOrderId) as { status?: string } | undefined;
+        if (!parentOrder || parentOrder.status !== 'COMPLETED') {
+          throw new Error(
+            `HTTP 409 Cannot advance delivery order because parent sales order status is '${String(parentOrder?.status ?? 'UNKNOWN')}'`
+          );
+        }
+      }
+
       const deliveredAt =
         input.status === 'DELIVERED'
           ? existing.deliveredAt ?? new Date().toISOString()
@@ -970,8 +1310,15 @@ export class ConstructionDocsArDomain {
                 ? 'READY'
                 : 'QUEUED';
         db.prepare(
-          `UPDATE kitchen_orders SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`
-        ).run(nextKoStatus, existing.linkedYardTicketId);
+          `UPDATE kitchen_orders
+           SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ? OR (sales_order_id = ? AND queue_number LIKE ?)`
+        ).run(
+          nextKoStatus,
+          existing.linkedYardTicketId,
+          existing.salesOrderId,
+          `%${existing.deliveryNumber}%`
+        );
       }
 
       return this.getDeliveryOrderByIdOnDb(db, existing.id)!;
@@ -993,6 +1340,19 @@ export class ConstructionDocsArDomain {
         daysPastDue = Math.floor((todayMs - dueMs) / 86_400_000);
       }
     }
+    const orderTotalSatang =
+      r.orderTotalSatang !== undefined && r.orderTotalSatang !== null
+        ? Number(r.orderTotalSatang)
+        : undefined;
+    const orderTaxSatang =
+      r.orderTaxSatang !== undefined && r.orderTaxSatang !== null
+        ? Number(r.orderTaxSatang)
+        : undefined;
+    const orderNetBeforeTaxSatang =
+      orderTotalSatang !== undefined && orderTaxSatang !== undefined
+        ? Math.max(0, orderTotalSatang - orderTaxSatang)
+        : undefined;
+
     return {
       id: String(r.id),
       salesOrderId: String(r.salesOrderId),
@@ -1019,6 +1379,10 @@ export class ConstructionDocsArDomain {
       isOverdue: daysPastDue > 0,
       daysPastDue,
       status,
+      ...(r.taxMode ? { taxMode: String(r.taxMode) as TaxMode } : {}),
+      ...(orderTotalSatang !== undefined ? { orderTotalSatang } : {}),
+      ...(orderTaxSatang !== undefined ? { orderTaxSatang } : {}),
+      ...(orderNetBeforeTaxSatang !== undefined ? { orderNetBeforeTaxSatang } : {}),
       createdAt: String(r.createdAt),
       updatedAt: String(r.updatedAt),
     };
@@ -1047,6 +1411,7 @@ export class ConstructionDocsArDomain {
              ai.discount_settled_satang AS discountSettledSatang,
              ai.credit_note_satang AS creditNoteSatang,
              ai.balance_satang AS balanceSatang, ai.due_date_iso AS dueDateIso,
+             so.tax_mode AS taxMode, so.total_satang AS orderTotalSatang, so.tax_satang AS orderTaxSatang,
              ai.status, ai.created_at AS createdAt, ai.updated_at AS updatedAt
            FROM ar_invoices ai
            JOIN sales_orders so ON so.id = ai.sales_order_id
@@ -1189,6 +1554,7 @@ export class ConstructionDocsArDomain {
     outletId: string;
     terminalId: string;
     shiftId?: string | undefined;
+    idempotencyKey?: string | undefined;
     customerId: string;
     legs: ReadonlyArray<ArPaymentLegInput>;
     whtDeductedSatang?: number | undefined;
@@ -1200,6 +1566,9 @@ export class ConstructionDocsArDomain {
     authorizedByManagerId?: string | undefined;
     enforceCashierDiscountPolicy?: boolean | undefined;
   }): Promise<ArPaymentDto> {
+    if (!Array.isArray(input.legs)) {
+      throw new Error('HTTP 400 AR payment legs must be an array');
+    }
     if (!Array.isArray(input.allocations) || input.allocations.length === 0) {
       throw new Error('HTTP 400 AR payment requires at least 1 invoice allocation');
     }
@@ -1207,6 +1576,12 @@ export class ConstructionDocsArDomain {
       input.whtDeductedSatang ?? 0,
       'whtDeductedSatang'
     );
+    const whtCertificateRef = input.whtCertificateRef?.trim() ?? '';
+    if (whtDeductedSatang > 0 && !whtCertificateRef) {
+      throw new Error(
+        'HTTP 400 กรุณาระบุเลขที่หนังสือรับรองหัก ณ ที่จ่าย (50 ทวิ / whtCertificateRef) เมื่อมีการหักภาษี ณ ที่จ่าย'
+      );
+    }
     const settlementDiscountSatang = assertNonNegativeSafeInt(
       input.settlementDiscountSatang ?? 0,
       'settlementDiscountSatang'
@@ -1234,6 +1609,12 @@ export class ConstructionDocsArDomain {
       sumLegs += assertPositiveSafeInt(leg.amountSatang, 'legs[].amountSatang');
     }
 
+    if (sumLegs === 0 && input.enforceCashierDiscountPolicy && !input.authorizedByManagerId) {
+      throw new Error(
+        'HTTP 403 Forbidden: การตัดยอดลูกหนี้โดยไม่รับเงินสดหรือเงินโอนต้องได้รับการอนุมัติจากผู้จัดการ (Manager PIN)'
+      );
+    }
+
     const totalSettledSatang = sumLegs + whtDeductedSatang + settlementDiscountSatang;
     if (totalSettledSatang <= 0) {
       throw new Error('HTTP 400 totalSettledSatang must be > 0');
@@ -1255,6 +1636,20 @@ export class ConstructionDocsArDomain {
     }
 
     return this.host.executeWriteImmediate((db) => {
+      const cleanIdem = input.idempotencyKey?.trim() || null;
+      if (cleanIdem) {
+        const existingByIdem = db
+          .prepare(`SELECT id, outlet_id AS outletId FROM ar_payments WHERE idempotency_key = ?`)
+          .get(cleanIdem) as { id?: string; outletId?: string } | undefined;
+        if (existingByIdem?.id) {
+          if (existingByIdem.outletId !== input.outletId) {
+            throw new Error('HTTP 403 Forbidden: Idempotency key belongs to another outlet');
+          }
+          return this.getArPaymentByIdOnDb(db, existingByIdem.id)!;
+        }
+      }
+
+      const fiscal = this.host.getFiscalConfigOnDb(db);
       const shiftId = this.requireActiveOpenShiftOnDb(
         db,
         input.outletId,
@@ -1265,16 +1660,6 @@ export class ConstructionDocsArDomain {
       if (!cust) {
         throw new Error(`HTTP 404 Customer not found: ${input.customerId}`);
       }
-
-      const { compact } = this.getLocalDateCompactOnDb(db);
-      const paymentId = `ARP-${randomUUID()}`;
-      const arReceiptNumber = nextSequentialDocNumberOnDb(
-        db,
-        'ar_payments',
-        'ar_receipt_number',
-        'AR-RCP',
-        compact
-      );
 
       // Validate all target AR invoices belong to this customer and have enough balance
       const invRows = new Map<
@@ -1288,19 +1673,25 @@ export class ConstructionDocsArDomain {
           discountSettledSatang: number;
           creditNoteSatang: number;
           balanceSatang: number;
+          orderTotalSatang: number;
+          orderNetBeforeTaxSatang: number;
           status: string;
         }
       >();
+      let aggregatePreVatBaseSatang = 0;
       for (const al of input.allocations) {
         const inv = db
           .prepare(
-            `SELECT id, customer_id AS customerId, outlet_id AS outletId, invoice_number AS invoiceNumber,
-                    billed_satang AS billedSatang, paid_satang AS paidSatang,
-                    wht_settled_satang AS whtSettledSatang,
-                    discount_settled_satang AS discountSettledSatang,
-                    credit_note_satang AS creditNoteSatang,
-                    balance_satang AS balanceSatang, status
-             FROM ar_invoices WHERE id = ?`
+            `SELECT ai.id, ai.customer_id AS customerId, ai.outlet_id AS outletId, ai.invoice_number AS invoiceNumber,
+                    ai.billed_satang AS billedSatang, ai.paid_satang AS paidSatang,
+                    ai.wht_settled_satang AS whtSettledSatang,
+                    ai.discount_settled_satang AS discountSettledSatang,
+                    ai.credit_note_satang AS creditNoteSatang,
+                    ai.balance_satang AS balanceSatang, ai.status,
+                    so.total_satang AS orderTotalSatang, so.tax_satang AS orderTaxSatang
+             FROM ar_invoices ai
+             JOIN sales_orders so ON so.id = ai.sales_order_id
+             WHERE ai.id = ?`
           )
           .get(al.arInvoiceId) as Record<string, unknown> | undefined;
         if (!inv) {
@@ -1316,6 +1707,20 @@ export class ConstructionDocsArDomain {
             `HTTP 409 Allocation (${al.allocatedSatang}) exceeds remaining balance (${Number(inv.balanceSatang)}) on ${String(inv.invoiceNumber)}`
           );
         }
+        const orderTotalSatang = Number(inv.orderTotalSatang ?? 0);
+        const orderTaxSatang = Number(inv.orderTaxSatang ?? 0);
+        const orderNetBeforeTaxSatang = Math.max(0, orderTotalSatang - orderTaxSatang);
+        const preVatShare =
+          orderTotalSatang > 0
+            ? toSafeFixedPointNumber(
+                roundDivBigInt(
+                  BigInt(al.allocatedSatang) * BigInt(orderNetBeforeTaxSatang),
+                  BigInt(orderTotalSatang)
+                )
+              )
+            : al.allocatedSatang;
+        aggregatePreVatBaseSatang += preVatShare;
+
         invRows.set(al.arInvoiceId, {
           id: String(inv.id),
           invoiceNumber: String(inv.invoiceNumber),
@@ -1325,8 +1730,166 @@ export class ConstructionDocsArDomain {
           discountSettledSatang: Number(inv.discountSettledSatang),
           creditNoteSatang: Number(inv.creditNoteSatang),
           balanceSatang: Number(inv.balanceSatang),
+          orderTotalSatang,
+          orderNetBeforeTaxSatang,
           status: String(inv.status),
         });
+      }
+
+      if (whtDeductedSatang > 0) {
+        const roundingTol = fiscal.currencyCode === 'LAK' ? 100 : 100;
+        const maxLegalWht5Pct =
+          toSafeFixedPointNumber(
+            roundDivBigInt(BigInt(aggregatePreVatBaseSatang) * 500n, 10_000n)
+          ) + roundingTol;
+        if (whtDeductedSatang > maxLegalWht5Pct) {
+          throw new Error(
+            `HTTP 400 ภาษีหัก ณ ที่จ่าย (${whtDeductedSatang}) เกินเพดานกฎหมาย 5% ของฐานก่อน VAT (${aggregatePreVatBaseSatang})`
+          );
+        }
+        if (input.enforceCashierDiscountPolicy && !input.authorizedByManagerId) {
+          const maxCashierWht3Pct =
+            toSafeFixedPointNumber(
+              roundDivBigInt(BigInt(aggregatePreVatBaseSatang) * 300n, 10_000n)
+            ) + roundingTol;
+          if (whtDeductedSatang > maxCashierWht3Pct) {
+            throw new Error(
+              'HTTP 403 Forbidden: ภาษีหัก ณ ที่จ่ายเกิน 3% ของฐานก่อน VAT ต้องได้รับการอนุมัติจากผู้จัดการ (Manager PIN)'
+            );
+          }
+        }
+      }
+
+      // Compute exact bounded WHT and settlement discount shares across allocations BEFORE writing rows
+      const allocCount = input.allocations.length;
+      const stepMinor = fiscal.currencyCode === 'LAK' ? 100 : 1;
+      const whtShares = new Array<number>(allocCount).fill(0);
+      const discShares = new Array<number>(allocCount).fill(0);
+
+      // 1) WHT shares
+      let explicitWhtSum = 0;
+      const unspecWhtIdx: number[] = [];
+      for (let i = 0; i < allocCount; i += 1) {
+        const al = input.allocations[i]!;
+        if (al.whtShareSatang !== undefined) {
+          const v = assertNonNegativeSafeInt(al.whtShareSatang, 'allocations[].whtShareSatang');
+          if (v > al.allocatedSatang) {
+            throw new Error(
+              `HTTP 400 whtShareSatang (${v}) exceeds allocatedSatang (${al.allocatedSatang})`
+            );
+          }
+          whtShares[i] = v;
+          explicitWhtSum += v;
+        } else {
+          unspecWhtIdx.push(i);
+        }
+      }
+      if (explicitWhtSum > whtDeductedSatang) {
+        throw new Error(
+          `HTTP 400 Sum of explicit whtShareSatang (${explicitWhtSum}) exceeds whtDeductedSatang (${whtDeductedSatang})`
+        );
+      }
+      const remWhtToDist = whtDeductedSatang - explicitWhtSum;
+      if (unspecWhtIdx.length === 0) {
+        if (remWhtToDist !== 0) {
+          throw new Error(
+            `HTTP 400 Sum of explicit whtShareSatang (${explicitWhtSum}) must equal whtDeductedSatang (${whtDeductedSatang})`
+          );
+        }
+      } else if (remWhtToDist > 0) {
+        const distributed = distributeBoundedIntegerShares(
+          remWhtToDist,
+          unspecWhtIdx.map((i) => input.allocations[i]!.allocatedSatang),
+          unspecWhtIdx.map((i) => input.allocations[i]!.allocatedSatang),
+          stepMinor
+        );
+        unspecWhtIdx.forEach((slotIdx, j) => {
+          whtShares[slotIdx] = distributed[j]!;
+        });
+      }
+
+      // 2) Settlement discount shares (bounded by allocatedSatang - whtShare)
+      let explicitDiscSum = 0;
+      const unspecDiscIdx: number[] = [];
+      for (let i = 0; i < allocCount; i += 1) {
+        const al = input.allocations[i]!;
+        const maxForDisc = al.allocatedSatang - whtShares[i]!;
+        if (al.discountShareSatang !== undefined) {
+          const v = assertNonNegativeSafeInt(
+            al.discountShareSatang,
+            'allocations[].discountShareSatang'
+          );
+          if (v > maxForDisc) {
+            throw new Error(
+              `HTTP 400 whtShareSatang + discountShareSatang (${whtShares[i]! + v}) exceeds allocatedSatang (${al.allocatedSatang})`
+            );
+          }
+          discShares[i] = v;
+          explicitDiscSum += v;
+        } else {
+          unspecDiscIdx.push(i);
+        }
+      }
+      if (explicitDiscSum > settlementDiscountSatang) {
+        throw new Error(
+          `HTTP 400 Sum of explicit discountShareSatang (${explicitDiscSum}) exceeds settlementDiscountSatang (${settlementDiscountSatang})`
+        );
+      }
+      const remDiscToDist = settlementDiscountSatang - explicitDiscSum;
+      if (unspecDiscIdx.length === 0) {
+        if (remDiscToDist !== 0) {
+          throw new Error(
+            `HTTP 400 Sum of explicit discountShareSatang (${explicitDiscSum}) must equal settlementDiscountSatang (${settlementDiscountSatang})`
+          );
+        }
+      } else if (remDiscToDist > 0) {
+        const distributed = distributeBoundedIntegerShares(
+          remDiscToDist,
+          unspecDiscIdx.map((i) => input.allocations[i]!.allocatedSatang),
+          unspecDiscIdx.map((i) => Math.max(0, input.allocations[i]!.allocatedSatang - whtShares[i]!)),
+          stepMinor
+        );
+        unspecDiscIdx.forEach((slotIdx, j) => {
+          discShares[slotIdx] = distributed[j]!;
+        });
+      }
+
+      const { compact } = this.getLocalDateCompactOnDb(db);
+      const paymentId = `ARP-${randomUUID()}`;
+      const arReceiptNumber = nextSequentialDocNumberOnDb(
+        db,
+        'ar_payments',
+        'ar_receipt_number',
+        'AR-RCP',
+        compact
+      );
+
+      // Pre-validate transfer slip anti-fraud hashes before inserting parent rows
+      const legHashes: Array<string | null> = [];
+      const seenLegHashes = new Set<string>();
+      for (const leg of input.legs) {
+        let slipHash: string | null = null;
+        if (leg.slipTransRefRaw && leg.slipTransRefRaw.trim()) {
+          const parsedSlip = computeCanonicalTransferSlipHash(leg.slipTransRefRaw, {
+            countryCode: fiscal.countryCode,
+            allowManualNonBotRef: true,
+          });
+          slipHash = parsedSlip.hash;
+          if (seenLegHashes.has(slipHash)) {
+            throw new Error(`HTTP 409 Duplicate transfer slip reference within AR payment legs`);
+          }
+          seenLegHashes.add(slipHash);
+          const dupPayment = db
+            .prepare(`SELECT id FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`)
+            .get(slipHash) as { id?: string } | undefined;
+          const dupAr = db
+            .prepare(`SELECT id FROM ar_payment_legs WHERE slip_trans_ref_hash = ? LIMIT 1`)
+            .get(slipHash) as { id?: string } | undefined;
+          if (dupPayment?.id || dupAr?.id) {
+            throw new Error(`HTTP 409 Duplicate transfer slip reference on AR payment`);
+          }
+        }
+        legHashes.push(slipHash);
       }
 
       db.prepare(
@@ -1335,8 +1898,8 @@ export class ConstructionDocsArDomain {
            customer_id, outlet_id, terminal_id, shift_id,
            cash_or_bank_received_satang, wht_deducted_satang, wht_certificate_ref,
            settlement_discount_satang, total_settled_satang, notes,
-           received_by, authorized_by_manager_id
-         ) VALUES (?, ?, 'ORIGINAL', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           received_by, authorized_by_manager_id, idempotency_key
+         ) VALUES (?, ?, 'ORIGINAL', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         paymentId,
         arReceiptNumber,
@@ -1346,12 +1909,13 @@ export class ConstructionDocsArDomain {
         shiftId,
         sumLegs,
         whtDeductedSatang,
-        input.whtCertificateRef?.trim() ?? '',
+        whtCertificateRef,
         settlementDiscountSatang,
         totalSettledSatang,
         input.notes?.trim() ?? '',
         input.receivedByUserId,
-        input.authorizedByManagerId ?? null
+        input.authorizedByManagerId ?? null,
+        cleanIdem
       );
 
       const insertLeg = db.prepare(
@@ -1368,22 +1932,8 @@ export class ConstructionDocsArDomain {
         `UPDATE pos_shifts SET expected_cash_satang = expected_cash_satang + ? WHERE id = ?`
       );
 
-      for (const leg of input.legs) {
-        let slipHash: string | null = null;
-        if (leg.slipTransRefRaw && leg.slipTransRefRaw.trim()) {
-          slipHash = createHash('sha256')
-            .update(`AR:${leg.paymentMethod}:${leg.slipTransRefRaw.trim()}`)
-            .digest('hex');
-          const dupPayment = db
-            .prepare(`SELECT id FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`)
-            .get(slipHash) as { id?: string } | undefined;
-          const dupAr = db
-            .prepare(`SELECT id FROM ar_payment_legs WHERE slip_trans_ref_hash = ? LIMIT 1`)
-            .get(slipHash) as { id?: string } | undefined;
-          if (dupPayment?.id || dupAr?.id) {
-            throw new Error(`HTTP 409 Duplicate transfer slip reference on AR payment`);
-          }
-        }
+      input.legs.forEach((leg, legIdx) => {
+        const slipHash = legHashes[legIdx] ?? null;
 
         let cashMvId: string | null = null;
         if (leg.paymentMethod === 'CASH') {
@@ -1406,11 +1956,8 @@ export class ConstructionDocsArDomain {
           slipHash,
           cashMvId
         );
-      }
+      });
 
-      // Apportion WHT & settlement discount proportionally across allocations if not explicitly provided
-      let remWht = whtDeductedSatang;
-      let remDisc = settlementDiscountSatang;
       const insertAlloc = db.prepare(
         `INSERT INTO ar_payment_allocations (
            ar_payment_id, ar_invoice_id, allocated_satang, wht_share_satang, discount_share_satang
@@ -1424,43 +1971,9 @@ export class ConstructionDocsArDomain {
       );
 
       input.allocations.forEach((al, idx) => {
-        const isLast = idx === input.allocations.length - 1;
-        const whtShare =
-          al.whtShareSatang !== undefined
-            ? Math.min(remWht, assertNonNegativeSafeInt(al.whtShareSatang, 'whtShareSatang'))
-            : isLast
-              ? remWht
-              : Math.min(
-                  remWht,
-                  toSafeFixedPointNumber(
-                    roundDivBigInt(
-                      BigInt(whtDeductedSatang) * BigInt(al.allocatedSatang),
-                      BigInt(totalSettledSatang)
-                    )
-                  )
-                );
-        remWht = Math.max(0, remWht - whtShare);
-
-        const discShare =
-          al.discountShareSatang !== undefined
-            ? Math.min(
-                remDisc,
-                assertNonNegativeSafeInt(al.discountShareSatang, 'discountShareSatang')
-              )
-            : isLast
-              ? remDisc
-              : Math.min(
-                  remDisc,
-                  toSafeFixedPointNumber(
-                    roundDivBigInt(
-                      BigInt(settlementDiscountSatang) * BigInt(al.allocatedSatang),
-                      BigInt(totalSettledSatang)
-                    )
-                  )
-                );
-        remDisc = Math.max(0, remDisc - discShare);
-
-        const cashOrBankShare = Math.max(0, al.allocatedSatang - whtShare - discShare);
+        const whtShare = whtShares[idx]!;
+        const discShare = discShares[idx]!;
+        const cashOrBankShare = al.allocatedSatang - whtShare - discShare;
         insertAlloc.run(paymentId, al.arInvoiceId, al.allocatedSatang, whtShare, discShare);
 
         const inv = invRows.get(al.arInvoiceId)!;
@@ -1501,6 +2014,9 @@ export class ConstructionDocsArDomain {
     performedByUserId: string;
     authorizedByManagerId: string;
   }): Promise<ArPaymentDto> {
+    if (!input.authorizedByManagerId?.trim()) {
+      throw new Error('HTTP 403 AR payment reversal requires Manager/Owner authorization');
+    }
     const cleanReason = input.reason?.trim() ?? '';
     if (!cleanReason) {
       throw new Error('HTTP 400 Reversal reason is required');
@@ -1511,11 +2027,28 @@ export class ConstructionDocsArDomain {
       if (!orig) {
         throw new Error(`HTTP 404 AR payment not found: ${input.arPaymentId}`);
       }
+      if (orig.outletId !== input.outletId) {
+        throw new Error(
+          `HTTP 403 Forbidden: AR payment ${orig.arReceiptNumber} belongs to another outlet`
+        );
+      }
       if (orig.entryKind === 'REVERSAL') {
         throw new Error('HTTP 409 Cannot reverse a REVERSAL entry');
       }
       if (orig.isReversed) {
         throw new Error(`HTTP 409 AR payment ${orig.arReceiptNumber} has already been reversed`);
+      }
+
+      // Guard: refuse reversing payment linked to a VOIDED invoice
+      for (const al of orig.allocations) {
+        const invCheck = db
+          .prepare(`SELECT status, invoice_number AS invoiceNumber FROM ar_invoices WHERE id = ?`)
+          .get(al.arInvoiceId) as { status?: string; invoiceNumber?: string } | undefined;
+        if (!invCheck || invCheck.status === 'VOIDED') {
+          throw new Error(
+            `HTTP 409 Cannot reverse AR payment ${orig.arReceiptNumber} because invoice ${String(invCheck?.invoiceNumber ?? al.arInvoiceId)} is VOIDED`
+          );
+        }
       }
 
       const shiftId = this.requireActiveOpenShiftOnDb(
@@ -1597,7 +2130,7 @@ export class ConstructionDocsArDomain {
         const inv = db
           .prepare(
             `SELECT billed_satang AS billed, paid_satang AS paid, wht_settled_satang AS wht,
-                    discount_settled_satang AS disc, balance_satang AS bal
+                    discount_settled_satang AS disc, credit_note_satang AS cn, balance_satang AS bal
              FROM ar_invoices WHERE id = ?`
           )
           .get(al.arInvoiceId) as {
@@ -1605,13 +2138,15 @@ export class ConstructionDocsArDomain {
           paid: number;
           wht: number;
           disc: number;
+          cn: number;
           bal: number;
         };
         const nextPaid = Math.max(0, Number(inv.paid) - cashShare);
         const nextWht = Math.max(0, Number(inv.wht) - al.whtShareSatang);
         const nextDisc = Math.max(0, Number(inv.disc) - al.discountShareSatang);
         const nextBal = Number(inv.bal) + al.allocatedSatang;
-        const nextStatus = nextPaid + nextWht + nextDisc > 0 ? 'PARTIAL' : 'OPEN';
+        const nextStatus =
+          nextPaid + nextWht + nextDisc + Number(inv.cn ?? 0) > 0 ? 'PARTIAL' : 'OPEN';
 
         db.prepare(
           `UPDATE ar_invoices
@@ -1620,6 +2155,19 @@ export class ConstructionDocsArDomain {
            WHERE id = ?`
         ).run(nextPaid, nextWht, nextDisc, nextBal, nextStatus, al.arInvoiceId);
       }
+
+      // Reopen any SETTLED billing statements whose invoices now have a positive balance again
+      db.prepare(
+        `UPDATE ar_billing_statements
+         SET status = 'ISSUED'
+         WHERE customer_id = ? AND status = 'SETTLED'
+           AND EXISTS (
+             SELECT 1 FROM ar_billing_statement_items si
+             JOIN ar_invoices ai ON ai.id = si.ar_invoice_id
+             WHERE si.statement_id = ar_billing_statements.id
+               AND ai.balance_satang > 0
+           )`
+      ).run(orig.customerId);
 
       db.prepare(
         `INSERT INTO security_audit_logs (
@@ -1735,22 +2283,45 @@ export class ConstructionDocsArDomain {
   }): Promise<ArBillingStatementDto> {
     const outletId = input.outletId?.trim() || 'OUTLET-HQ';
     return this.host.executeWriteImmediate((db) => {
+      const fiscal = this.host.getFiscalConfigOnDb(db);
       const cust = this.host.constructionCatalogDomain.getCustomerByIdOnDb(db, input.customerId);
       if (!cust) {
         throw new Error(`HTTP 404 Customer not found: ${input.customerId}`);
       }
       const projectId = input.projectId?.trim() || null;
+      if (projectId) {
+        const proj = this.host.constructionCatalogDomain.getCustomerProjectByIdOnDb(db, projectId);
+        if (!proj || proj.customerId !== cust.id) {
+          throw new Error(`HTTP 400 Project '${projectId}' does not belong to customer ${cust.id}`);
+        }
+      }
+      if (input.dueDateIso !== undefined && input.dueDateIso.trim() !== '') {
+        if (!ISO_YMD_REGEX.test(input.dueDateIso.trim())) {
+          throw new Error(`HTTP 400 dueDateIso must be YYYY-MM-DD: ${input.dueDateIso}`);
+        }
+      }
 
       let candidateRows: Array<{ id: string; balanceSatang: number }>;
       if (input.arInvoiceIds && input.arInvoiceIds.length > 0) {
+        const seenStatementInvIds = new Set<string>();
         candidateRows = input.arInvoiceIds.map((invId) => {
+          if (seenStatementInvIds.has(invId)) {
+            throw new Error(`HTTP 400 Duplicate arInvoiceId in billing statement: ${invId}`);
+          }
+          seenStatementInvIds.add(invId);
           const r = db
             .prepare(
-              `SELECT id, customer_id AS customerId, balance_satang AS balanceSatang, status
+              `SELECT id, outlet_id AS outletId, customer_id AS customerId, balance_satang AS balanceSatang, status
                FROM ar_invoices WHERE id = ?`
             )
             .get(invId) as Record<string, unknown> | undefined;
-          if (!r || String(r.customerId) !== cust.id || Number(r.balanceSatang) <= 0 || String(r.status) === 'VOIDED') {
+          if (
+            !r ||
+            String(r.outletId) !== outletId ||
+            String(r.customerId) !== cust.id ||
+            Number(r.balanceSatang) <= 0 ||
+            String(r.status) === 'VOIDED'
+          ) {
             throw new Error(`HTTP 400 AR invoice '${invId}' is not eligible for billing statement`);
           }
           return { id: String(r.id), balanceSatang: Number(r.balanceSatang) };
@@ -1790,7 +2361,10 @@ export class ConstructionDocsArDomain {
       );
       const dueDateIso =
         input.dueDateIso?.trim() ||
-        new Date(Date.now() + cust.paymentTermDays * 86_400_000).toISOString().slice(0, 10);
+        formatDateInTimeZoneYyyyMmDd(
+          new Date(Date.now() + cust.paymentTermDays * 86_400_000),
+          getStoreTimeZone(fiscal.countryCode)
+        );
 
       db.prepare(
         `INSERT INTO ar_billing_statements (
@@ -1971,6 +2545,7 @@ export class ConstructionDocsArDomain {
     outletId: string;
     terminalId: string;
     shiftId?: string | undefined;
+    idempotencyKey?: string | undefined;
     refundMethod: 'CASH' | 'BANK_TRANSFER' | 'AR_CREDIT_OFFSET';
     restockingFeeSatang?: number | undefined;
     reason: string;
@@ -1980,6 +2555,9 @@ export class ConstructionDocsArDomain {
   }): Promise<SalesReturnDto> {
     if (!input.authorizedByManagerId?.trim()) {
       throw new Error('HTTP 403 Partial sales return requires Manager/Owner authorization');
+    }
+    if (!VALID_REFUND_METHODS.has(String(input.refundMethod))) {
+      throw new Error(`HTTP 400 Invalid refundMethod: ${String(input.refundMethod)}`);
     }
     const cleanReason = input.reason?.trim() ?? '';
     if (!cleanReason) {
@@ -1994,6 +2572,19 @@ export class ConstructionDocsArDomain {
     );
 
     return this.host.executeWriteImmediate((db) => {
+      const cleanIdem = input.idempotencyKey?.trim() || null;
+      if (cleanIdem) {
+        const existingByIdem = db
+          .prepare(`SELECT id, outlet_id AS outletId FROM sales_returns WHERE idempotency_key = ?`)
+          .get(cleanIdem) as { id?: string; outletId?: string } | undefined;
+        if (existingByIdem?.id) {
+          if (existingByIdem.outletId !== input.outletId) {
+            throw new Error('HTTP 403 Forbidden: Idempotency key belongs to another outlet');
+          }
+          return this.getSalesReturnByIdOnDb(db, existingByIdem.id)!;
+        }
+      }
+
       const shiftId = this.requireActiveOpenShiftOnDb(
         db,
         input.outletId,
@@ -2006,9 +2597,12 @@ export class ConstructionDocsArDomain {
         .prepare(
           `SELECT so.id, so.outlet_id AS outletId, so.status, so.receipt_number AS receiptNumber,
                   so.tax_mode AS taxMode, so.subtotal_satang AS subtotalSatang,
-                  so.discount_satang AS discountSatang,
+                  so.discount_satang AS discountSatang, so.total_satang AS totalSatang,
                   cm.customer_id AS customerId,
-                  cm.merchandise_subtotal_satang AS merchandiseSubtotalSatang
+                  cm.merchandise_subtotal_satang AS merchandiseSubtotalSatang,
+                  cm.cutting_fee_total_satang AS cuttingFeeTotalSatang,
+                  cm.delivery_fee_satang AS deliveryFeeSatang,
+                  cm.delivery_fee_taxable AS deliveryFeeTaxable
            FROM sales_orders so
            LEFT JOIN sales_order_construction_meta cm ON cm.sales_order_id = so.id
            WHERE so.id = ?`
@@ -2053,12 +2647,24 @@ export class ConstructionDocsArDomain {
            FROM sales_order_items WHERE sales_order_id = ?`
         )
         .get(input.salesOrderId) as { itemsSub: number };
-      const orderMerchandiseSubtotalSatang =
+      const orderMerchSub =
         Number(orderRow.merchandiseSubtotalSatang ?? 0) > 0
           ? Number(orderRow.merchandiseSubtotalSatang)
           : Number(sumItemsSubRow.itemsSub);
+      const orderCutTotal = Number(orderRow.cuttingFeeTotalSatang ?? 0);
+      const orderDeliveryTaxable = Number(orderRow.deliveryFeeTaxable ?? 0) === 1;
+      const orderSubtotalSatang = Number(orderRow.subtotalSatang ?? 0);
+      // True discount denominator: match what the bill-level manual discount was originally applied against
+      const orderDiscountBaseSatang = orderDeliveryTaxable
+        ? orderSubtotalSatang > 0
+          ? orderSubtotalSatang
+          : orderMerchSub + orderCutTotal
+        : orderMerchSub + orderCutTotal > 0
+          ? orderMerchSub + orderCutTotal
+          : orderSubtotalSatang;
 
       let grossItemsReturnSatang = 0;
+      const requestedCumulativeByItemId = new Map<string, number>();
       const preparedReturnLines: Array<{
         salesOrderItemId: string;
         variantId: string;
@@ -2086,6 +2692,7 @@ export class ConstructionDocsArDomain {
           .prepare(
             `SELECT soi.id, soi.variant_id AS variantId, soi.quantity_milli AS orderedBaseQtyMilli,
                     soi.line_total_satang AS lineTotalSatang, soi.line_cogs_micro_baht AS lineCogsMicroBaht,
+                    i.is_composite AS isComposite, i.use_production AS useProduction,
                     i.unit_name AS baseUnitName, i.track_stock AS trackStock, i.name AS itemName,
                     um.sold_uom_name AS soldUomName,
                     um.sold_qty_milli AS orderedSoldQtyMilli,
@@ -2101,6 +2708,11 @@ export class ConstructionDocsArDomain {
         if (!soi) {
           throw new Error(
             `HTTP 404 Sales order item '${reqItem.salesOrderItemId}' not found on order ${input.salesOrderId}`
+          );
+        }
+        if (Number(soi.isComposite ?? 0) === 1 && Number(soi.useProduction ?? 0) === 0) {
+          throw new Error(
+            `HTTP 409 Cannot partially return unproduced composite BOM item '${String(soi.itemName)}'; void the full order instead`
           );
         }
 
@@ -2120,11 +2732,14 @@ export class ConstructionDocsArDomain {
           )
           .get(reqItem.salesOrderItemId) as { netRetSold: number };
         const alreadyReturnedSold = Math.max(0, Number(prevRetRow.netRetSold ?? 0));
-        if (alreadyReturnedSold + retSoldQty > orderedSoldQty) {
+        const nextCumulativeReq =
+          (requestedCumulativeByItemId.get(reqItem.salesOrderItemId) ?? 0) + retSoldQty;
+        if (alreadyReturnedSold + nextCumulativeReq > orderedSoldQty) {
           throw new Error(
-            `HTTP 409 Return quantity (${retSoldQty}) exceeds remaining returnable quantity (${orderedSoldQty - alreadyReturnedSold}) for '${String(soi.itemName)}'`
+            `HTTP 409 Return quantity (${nextCumulativeReq}) exceeds remaining returnable quantity (${orderedSoldQty - alreadyReturnedSold}) for '${String(soi.itemName)}'`
           );
         }
+        requestedCumulativeByItemId.set(reqItem.salesOrderItemId, nextCumulativeReq);
 
         const returnedBaseQtyMilli = convertSoldPackToBaseMilli(retSoldQty, factor);
         // Gross return excludes non-refundable cutting fee already performed
@@ -2132,11 +2747,14 @@ export class ConstructionDocsArDomain {
           0,
           Number(soi.lineTotalSatang) - Number(soi.cuttingFeeSatang ?? 0)
         );
-        const grossLineReturnSatang = toSafeFixedPointNumber(
-          roundDivBigInt(
-            BigInt(refundableLineGross) * BigInt(retSoldQty),
-            BigInt(orderedSoldQty)
-          )
+        const grossLineReturnSatang = roundMinorToCurrencyUnit(
+          toSafeFixedPointNumber(
+            roundDivBigInt(
+              BigInt(refundableLineGross) * BigInt(retSoldQty),
+              BigInt(orderedSoldQty)
+            )
+          ),
+          fiscal.currencyCode
         );
         grossItemsReturnSatang += grossLineReturnSatang;
 
@@ -2172,15 +2790,34 @@ export class ConstructionDocsArDomain {
 
       const refundBreakdown = computeProratedReturnRefund({
         grossItemsReturnSatang,
-        orderMerchandiseSubtotalSatang,
+        orderMerchandiseSubtotalSatang: orderDiscountBaseSatang,
         orderManualDiscountSatang,
         restockingFeeSatang,
         vatRateBps: fiscal.vatRateBps,
         taxMode: String(orderRow.taxMode) as TaxMode,
+        currencyCode: fiscal.currencyCode,
       });
       if (refundBreakdown.totalRefundSatang <= 0) {
         throw new Error(
           'HTTP 400 Net totalRefundSatang after prorated discount and restocking fee must be > 0'
+        );
+      }
+
+      // Guard cumulative net refunded amount across all CNs on this order <= original order totalSatang
+      const prevRefundRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(
+             CASE WHEN entry_kind = 'REVERSAL' THEN -total_refund_satang ELSE total_refund_satang END
+           ), 0) AS netRefunded
+           FROM sales_returns
+           WHERE sales_order_id = ?`
+        )
+        .get(input.salesOrderId) as { netRefunded: number };
+      const prevNetRefunded = Math.max(0, Number(prevRefundRow.netRefunded ?? 0));
+      const orderTotalSatang = Number(orderRow.totalSatang ?? 0);
+      if (prevNetRefunded + refundBreakdown.totalRefundSatang > orderTotalSatang) {
+        throw new Error(
+          `HTTP 409 Cumulative refund (${prevNetRefunded + refundBreakdown.totalRefundSatang}) exceeds original order total (${orderTotalSatang})`
         );
       }
 
@@ -2215,7 +2852,7 @@ export class ConstructionDocsArDomain {
       } else if (input.refundMethod === 'AR_CREDIT_OFFSET') {
         const arInv = db
           .prepare(
-            `SELECT id, balance_satang AS balanceSatang, credit_note_satang AS creditNoteSatang,
+            `SELECT id, customer_id AS customerId, balance_satang AS balanceSatang, credit_note_satang AS creditNoteSatang,
                     paid_satang AS paidSatang, wht_settled_satang AS wht, discount_settled_satang AS disc,
                     status
              FROM ar_invoices WHERE sales_order_id = ?`
@@ -2241,6 +2878,20 @@ export class ConstructionDocsArDomain {
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE id = ?`
         ).run(nextCn, nextBal, nextStatus, String(arInv.id));
+
+        if (nextBal === 0) {
+          db.prepare(
+            `UPDATE ar_billing_statements
+             SET status = 'SETTLED'
+             WHERE customer_id = ? AND status = 'ISSUED'
+               AND NOT EXISTS (
+                 SELECT 1 FROM ar_billing_statement_items si
+                 JOIN ar_invoices ai ON ai.id = si.ar_invoice_id
+                 WHERE si.statement_id = ar_billing_statements.id
+                   AND ai.balance_satang > 0
+               )`
+          ).run(String(arInv.customerId));
+        }
       }
 
       db.prepare(
@@ -2250,8 +2901,8 @@ export class ConstructionDocsArDomain {
            refund_method, gross_items_return_satang, prorated_bill_discount_satang,
            restocking_fee_satang, subtotal_refund_satang, tax_refund_satang,
            total_refund_satang, reason, linked_cash_movement_id,
-           authorized_by_manager_id, performed_by
-         ) VALUES (?, ?, 'ORIGINAL', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           authorized_by_manager_id, performed_by, idempotency_key
+         ) VALUES (?, ?, 'ORIGINAL', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         returnId,
         creditNoteNumber,
@@ -2272,7 +2923,8 @@ export class ConstructionDocsArDomain {
         cleanReason,
         linkedCashMovementId,
         input.authorizedByManagerId,
-        input.performedByUserId
+        input.performedByUserId,
+        cleanIdem
       );
 
       // Insert return lines & execute double-entry inventory restoration (`RESELLABLE` vs `DAMAGED`)
@@ -2303,25 +2955,35 @@ export class ConstructionDocsArDomain {
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
 
-      let remProratedDisc = refundBreakdown.proratedBillDiscountSatang;
+      // Create ONE shared DAMAGED stock_adjustments header for the entire Credit Note if any tracked item is DAMAGED
+      let sharedDamagedAdjId: string | null = null;
+      const hasTrackedDamaged = preparedReturnLines.some(
+        (pl) => pl.trackStock && pl.returnedBaseQtyMilli > 0 && pl.returnCondition === 'DAMAGED'
+      );
+      if (hasTrackedDamaged) {
+        sharedDamagedAdjId = `ADJ-DMG-${randomUUID()}`;
+        db.prepare(
+          `INSERT INTO stock_adjustments (
+             id, adjustment_number, outlet_id, reason_code, notes, created_by
+           ) VALUES (?, ?, ?, 'DAMAGED', ?, ?)`
+        ).run(
+          sharedDamagedAdjId,
+          `DMG-${creditNoteNumber}`,
+          input.outletId,
+          `รับคืนของชำรุดจาก ${creditNoteNumber}`,
+          input.performedByUserId
+        );
+      }
+
+      const lineDiscShares = distributeBoundedIntegerShares(
+        refundBreakdown.proratedBillDiscountSatang,
+        preparedReturnLines.map((pl) => pl.grossLineReturnSatang),
+        preparedReturnLines.map((pl) => pl.grossLineReturnSatang),
+        fiscal.currencyCode === 'LAK' ? 100 : 1
+      );
+
       preparedReturnLines.forEach((pl, idx) => {
-        const isLast = idx === preparedReturnLines.length - 1;
-        const lineProratedDisc =
-          grossItemsReturnSatang > 0
-            ? isLast
-              ? remProratedDisc
-              : Math.min(
-                  remProratedDisc,
-                  toSafeFixedPointNumber(
-                    roundDivBigInt(
-                      BigInt(refundBreakdown.proratedBillDiscountSatang) *
-                        BigInt(pl.grossLineReturnSatang),
-                      BigInt(grossItemsReturnSatang)
-                    )
-                  )
-                )
-            : 0;
-        remProratedDisc = Math.max(0, remProratedDisc - lineProratedDisc);
+        const lineProratedDisc = lineDiscShares[idx] ?? 0;
         const netRefundLineSatang = Math.max(0, pl.grossLineReturnSatang - lineProratedDisc);
 
         insertSri.run(
@@ -2346,12 +3008,6 @@ export class ConstructionDocsArDomain {
           const stockBefore = Number(lvl?.in_stock_milli ?? 0);
           const macBefore = Number(lvl?.average_cost_micro_baht ?? pl.unitCostMicroBaht);
           const stockAfterReturn = stockBefore + pl.returnedBaseQtyMilli;
-          const macAfterReturn = computeNewMovingAverageCost(
-            stockBefore,
-            macBefore,
-            pl.returnedBaseQtyMilli,
-            pl.unitCostMicroBaht
-          );
 
           insertInvTx.run(
             `TX-${randomUUID()}`,
@@ -2367,30 +3023,18 @@ export class ConstructionDocsArDomain {
             input.performedByUserId
           );
 
-          if (pl.returnCondition === 'DAMAGED') {
-            // Double-entry scrap write-off: record DAMAGED adjustment so sellable in_stock_milli stays accurate!
-            const adjId = `ADJ-DMG-${randomUUID()}`;
-            db.prepare(
-              `INSERT INTO stock_adjustments (
-                 id, adjustment_number, outlet_id, reason_code, notes, created_by
-               ) VALUES (?, ?, ?, 'DAMAGED', ?, ?)`
-            ).run(
-              adjId,
-              `DMG-${creditNoteNumber}`,
-              input.outletId,
-              `รับคืนของชำรุดจาก ${creditNoteNumber}`,
-              input.performedByUserId
-            );
+          if (pl.returnCondition === 'DAMAGED' && sharedDamagedAdjId) {
+            // Double-entry scrap write-off: keep sellable stock AND sellable MAC completely intact!
             db.prepare(
               `INSERT INTO stock_adjustment_items (
                  id, stock_adjustment_id, variant_id, quantity_delta_milli, unit_cost_micro_baht
                ) VALUES (?, ?, ?, ?, ?)`
             ).run(
               `ADJI-${randomUUID()}`,
-              adjId,
+              sharedDamagedAdjId,
               pl.variantId,
               -pl.returnedBaseQtyMilli,
-              macAfterReturn
+              pl.unitCostMicroBaht
             );
             insertInvTx.run(
               `TX-${randomUUID()}`,
@@ -2400,9 +3044,9 @@ export class ConstructionDocsArDomain {
               -pl.returnedBaseQtyMilli,
               stockAfterReturn,
               stockBefore,
-              macAfterReturn,
+              pl.unitCostMicroBaht,
               'STOCK_ADJUSTMENT',
-              adjId,
+              sharedDamagedAdjId,
               input.performedByUserId
             );
             upsertLevel.run(
@@ -2410,9 +3054,15 @@ export class ConstructionDocsArDomain {
               input.outletId,
               pl.variantId,
               stockBefore,
-              macAfterReturn
+              macBefore
             );
           } else {
+            const macAfterReturn = computeNewMovingAverageCost(
+              stockBefore,
+              macBefore,
+              pl.returnedBaseQtyMilli,
+              pl.unitCostMicroBaht
+            );
             upsertLevel.run(
               `INV-${input.outletId}-${pl.variantId}`,
               input.outletId,
@@ -2452,6 +3102,9 @@ export class ConstructionDocsArDomain {
     performedByUserId: string;
     authorizedByManagerId: string;
   }): Promise<SalesReturnDto> {
+    if (!input.authorizedByManagerId?.trim()) {
+      throw new Error('HTTP 403 Credit note reversal requires Manager/Owner authorization');
+    }
     const cleanReason = input.reason?.trim() ?? '';
     if (!cleanReason) {
       throw new Error('HTTP 400 Reversal reason is required');
@@ -2460,6 +3113,11 @@ export class ConstructionDocsArDomain {
       const orig = this.getSalesReturnByIdOnDb(db, input.salesReturnId.trim());
       if (!orig) {
         throw new Error(`HTTP 404 Sales return not found: ${input.salesReturnId}`);
+      }
+      if (orig.outletId !== input.outletId) {
+        throw new Error(
+          `HTTP 403 Forbidden: Credit note ${orig.creditNoteNumber} belongs to another outlet`
+        );
       }
       if (orig.entryKind === 'REVERSAL') {
         throw new Error('HTTP 409 Cannot reverse a REVERSAL credit note');
@@ -2504,32 +3162,51 @@ export class ConstructionDocsArDomain {
       } else if (orig.refundMethod === 'AR_CREDIT_OFFSET') {
         const arInv = db
           .prepare(
-            `SELECT id, balance_satang AS bal, credit_note_satang AS cn, paid_satang AS paid,
+            `SELECT id, customer_id AS customerId, status, balance_satang AS bal, credit_note_satang AS cn, paid_satang AS paid,
                     wht_settled_satang AS wht, discount_settled_satang AS disc
              FROM ar_invoices WHERE sales_order_id = ?`
           )
-          .get(orig.salesOrderId) as {
-          id: string;
-          bal: number;
-          cn: number;
-          paid: number;
-          wht: number;
-          disc: number;
-        } | undefined;
-        if (arInv) {
-          const nextCn = Math.max(0, Number(arInv.cn) - orig.totalRefundSatang);
-          const nextBal = Number(arInv.bal) + orig.totalRefundSatang;
-          const nextStatus =
-            Number(arInv.paid) + Number(arInv.wht) + Number(arInv.disc) + nextCn > 0
-              ? 'PARTIAL'
-              : 'OPEN';
-          db.prepare(
-            `UPDATE ar_invoices
-             SET credit_note_satang = ?, balance_satang = ?, status = ?,
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-             WHERE id = ?`
-          ).run(nextCn, nextBal, nextStatus, arInv.id);
+          .get(orig.salesOrderId) as
+          | {
+              id: string;
+              customerId: string;
+              status: string;
+              bal: number;
+              cn: number;
+              paid: number;
+              wht: number;
+              disc: number;
+            }
+          | undefined;
+        if (!arInv || arInv.status === 'VOIDED') {
+          throw new Error(
+            `HTTP 409 Cannot reverse AR_CREDIT_OFFSET credit note ${orig.creditNoteNumber} because linked AR invoice is VOIDED or missing`
+          );
         }
+        const nextCn = Math.max(0, Number(arInv.cn) - orig.totalRefundSatang);
+        const nextBal = Number(arInv.bal) + orig.totalRefundSatang;
+        const nextStatus =
+          Number(arInv.paid) + Number(arInv.wht) + Number(arInv.disc) + nextCn > 0
+            ? 'PARTIAL'
+            : 'OPEN';
+        db.prepare(
+          `UPDATE ar_invoices
+           SET credit_note_satang = ?, balance_satang = ?, status = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ?`
+        ).run(nextCn, nextBal, nextStatus, arInv.id);
+
+        db.prepare(
+          `UPDATE ar_billing_statements
+           SET status = 'ISSUED'
+           WHERE customer_id = ? AND status = 'SETTLED'
+             AND EXISTS (
+               SELECT 1 FROM ar_billing_statement_items si
+               JOIN ar_invoices ai ON ai.id = si.ar_invoice_id
+               WHERE si.statement_id = ar_billing_statements.id
+                 AND ai.balance_satang > 0
+             )`
+        ).run(arInv.customerId);
       }
 
       db.prepare(
@@ -2605,9 +3282,12 @@ export class ConstructionDocsArDomain {
             const mac = Number(lvl?.average_cost_micro_baht ?? 0);
             const stockAfter = stockBefore - item.returnedBaseQtyMilli;
             db.prepare(
-              `UPDATE inventory_levels SET in_stock_milli = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-               WHERE outlet_id = ? AND variant_id = ?`
-            ).run(stockAfter, input.outletId, item.variantId);
+              `INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(outlet_id, variant_id) DO UPDATE SET
+                 in_stock_milli = excluded.in_stock_milli,
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+            ).run(`INV-${input.outletId}-${item.variantId}`, input.outletId, item.variantId, stockAfter, mac);
             db.prepare(
               `INSERT INTO inventory_transactions (
                  id, outlet_id, variant_id, transaction_type, quantity_change_milli,
@@ -2628,6 +3308,18 @@ export class ConstructionDocsArDomain {
           }
         }
       }
+
+      db.prepare(
+        `INSERT INTO security_audit_logs (
+           event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+         ) VALUES ('SALES_RETURN_REVERSED', ?, ?, ?, ?, ?)`
+      ).run(
+        input.authorizedByManagerId,
+        input.terminalId,
+        orig.id,
+        orig.creditNoteNumber,
+        `${revCnNumber}:${cleanReason}`
+      );
 
       return this.getSalesReturnByIdOnDb(db, revId)!;
     });

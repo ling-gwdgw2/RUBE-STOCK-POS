@@ -14,7 +14,21 @@ interface NativeBarcodeDetector {
   detect(source: HTMLVideoElement | HTMLCanvasElement): Promise<Array<{ rawValue?: string }>>;
 }
 
-type NativeBarcodeDetectorCtor = new (options?: { formats?: string[] }) => NativeBarcodeDetector;
+interface NativeBarcodeDetectorCtor {
+  new (options?: { formats?: string[] }): NativeBarcodeDetector;
+  getSupportedFormats?: () => Promise<string[]>;
+}
+
+const TARGET_NATIVE_FORMATS = [
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'code_128',
+  'code_39',
+  'itf',
+  'qr_code',
+];
 
 const SUPPORTED_FORMATS = [
   BarcodeFormat.EAN_13,
@@ -26,6 +40,27 @@ const SUPPORTED_FORMATS = [
   BarcodeFormat.ITF,
   BarcodeFormat.QR_CODE,
 ];
+
+async function createNativeBarcodeDetectorIfSupported(): Promise<NativeBarcodeDetector | null> {
+  if (typeof window === 'undefined') return null;
+  const Ctor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor })
+    .BarcodeDetector;
+  if (!Ctor) return null;
+  try {
+    let formats = TARGET_NATIVE_FORMATS;
+    if (typeof Ctor.getSupportedFormats === 'function') {
+      const supported = await Ctor.getSupportedFormats().catch((): string[] => []);
+      if (Array.isArray(supported) && supported.length > 0) {
+        const filtered = TARGET_NATIVE_FORMATS.filter((f) => supported.includes(f));
+        if (filtered.length === 0) return null;
+        formats = filtered;
+      }
+    }
+    return new Ctor({ formats });
+  } catch {
+    return null;
+  }
+}
 
 function createZxingReader(): MultiFormatReader {
   const reader = new MultiFormatReader();
@@ -67,25 +102,31 @@ export interface VideoBarcodeScannerSession {
 
 /**
  * Creates a hybrid offline barcode decoder session:
- * - Uses native Chromium `BarcodeDetector` when available.
- * - Seamlessly falls back to pure-JS `@zxing/library` on Windows Edge WebView2 / browsers without `BarcodeDetector`.
- * - Requires 2 consecutive matching 1D reads under ZXing to avoid motion-blur digit misreads.
+ * - Uses native Chromium/Safari `BarcodeDetector` when available (checking `getSupportedFormats()`
+ *   and returning early on empty `[]` frames so JS ZXing `TRY_HARDER` never burns CPU alongside it).
+ * - Tolerates up to 3 transient native detector errors before falling back to pure-JS `@zxing/library`.
+ * - Requires 2 consecutive matching 1D reads within 1.5s under ZXing to avoid motion-blur misreads.
  */
 export function createVideoBarcodeScannerSession(): VideoBarcodeScannerSession {
+  const hasCtor =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }).BarcodeDetector);
+
   let nativeDetector: NativeBarcodeDetector | null = null;
-  if (typeof window !== 'undefined') {
-    const Ctor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor })
-      .BarcodeDetector;
-    if (Ctor) {
-      try {
-        nativeDetector = new Ctor({
-          formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'],
-        });
-      } catch {
-        nativeDetector = null;
-      }
-    }
+  let nativeInitResolved = false;
+  let nativeInitPromise: Promise<NativeBarcodeDetector | null> | null = hasCtor
+    ? createNativeBarcodeDetectorIfSupported().then((det) => {
+        nativeDetector = det;
+        nativeInitResolved = true;
+        return det;
+      })
+    : null;
+  if (!hasCtor) {
+    nativeInitResolved = true;
   }
+
+  let nativeTransientErrors = 0;
+  const MAX_NATIVE_TRANSIENT_ERRORS = 3;
 
   const zxingReader = createZxingReader();
   const bandCanvas = document.createElement('canvas');
@@ -93,25 +134,39 @@ export function createVideoBarcodeScannerSession(): VideoBarcodeScannerSession {
   let frameTick = 0;
   let lastZxingCandidate = '';
   let lastZxingCandidateCount = 0;
+  let lastZxingCandidateAtMs = 0;
 
   return {
-    hasNativeDetector: nativeDetector !== null,
+    get hasNativeDetector() {
+      return nativeDetector !== null || (!nativeInitResolved && hasCtor);
+    },
 
     async scanVideoFrame(video: HTMLVideoElement) {
       if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
         return null;
       }
 
+      if (!nativeInitResolved && nativeInitPromise) {
+        await nativeInitPromise;
+        nativeInitPromise = null;
+      }
+
       if (nativeDetector) {
         try {
           const results = await nativeDetector.detect(video);
+          nativeTransientErrors = 0;
           const raw = results[0]?.rawValue?.trim();
           if (raw) {
             return { rawValue: raw, engine: 'NATIVE' };
           }
+          // Native detector succeeded cleanly with no barcode in frame: do NOT run heavy JS ZXing.
+          return null;
         } catch {
-          // Hardware frame unsupported -> fall through to ZXing JS
-          nativeDetector = null;
+          nativeTransientErrors += 1;
+          if (nativeTransientErrors > MAX_NATIVE_TRANSIENT_ERRORS) {
+            nativeDetector = null;
+          }
+          // Fall through to ZXing JS on this frame
         }
       }
 
@@ -164,23 +219,34 @@ export function createVideoBarcodeScannerSession(): VideoBarcodeScannerSession {
       }
 
       if (!decoded) {
+        // Missed frame resets 2-frame debounce so unrelated distant scans never pair up.
+        lastZxingCandidate = '';
+        lastZxingCandidateCount = 0;
+        lastZxingCandidateAtMs = 0;
         return null;
       }
 
       if (decoded.format === BarcodeFormat.QR_CODE) {
+        lastZxingCandidate = '';
+        lastZxingCandidateCount = 0;
+        lastZxingCandidateAtMs = 0;
         return { rawValue: decoded.text, engine: 'ZXING_JS' };
       }
 
-      if (decoded.text === lastZxingCandidate) {
+      const nowMs = Date.now();
+      if (decoded.text === lastZxingCandidate && nowMs - lastZxingCandidateAtMs <= 1500) {
         lastZxingCandidateCount += 1;
+        lastZxingCandidateAtMs = nowMs;
       } else {
         lastZxingCandidate = decoded.text;
         lastZxingCandidateCount = 1;
+        lastZxingCandidateAtMs = nowMs;
       }
 
       if (lastZxingCandidateCount >= 2) {
         lastZxingCandidate = '';
         lastZxingCandidateCount = 0;
+        lastZxingCandidateAtMs = 0;
         return { rawValue: decoded.text, engine: 'ZXING_JS' };
       }
 
@@ -191,6 +257,8 @@ export function createVideoBarcodeScannerSession(): VideoBarcodeScannerSession {
 
 /**
  * Decodes a barcode or QR code from a user-selected image file completely offline.
+ * Tries native `BarcodeDetector` first, then ZXing full-frame, center crop, and an explicit
+ * 90°-rotated `<canvas>` pass to decode vertical mobile barcodes cleanly.
  */
 export async function decodeBarcodeFromImageFile(
   file: File,
@@ -206,9 +274,9 @@ export async function decodeBarcodeFromImageFile(
           new Error(
             pickLocaleText(
               locale,
-              'ไม่สามารถเปิดไฟล์รูปภาพนี้ได้',
-              'ບໍ່ສາມາດເປີດໄຟລ໌ຮູບພາບນີ້ໄດ້',
-              'Unable to open the selected image file.'
+              'ไม่สามารถเปิดไฟล์รูปภาพนี้ได้ (หากเป็นไฟล์ HEIC กรุณาตั้งค่ากล้องเป็น JPEG)',
+              'ບໍ່ສາມາດເປີດໄຟລ໌ຮູບພາບນີ້ໄດ້ (ຖ້າເປັນ HEIC ກະລຸນາຕັ້ງຄ່າກ້ອງເປັນ JPEG)',
+              'Unable to open the selected image file (if HEIC, switch camera format to JPEG).'
             )
           )
         );
@@ -231,11 +299,24 @@ export async function decodeBarcodeFromImageFile(
     if (!ctx) return null;
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
+    // Pass 1: Native BarcodeDetector (handles arbitrary orientations & dense labels fast)
+    const nativeDetector = await createNativeBarcodeDetectorIfSupported();
+    if (nativeDetector) {
+      try {
+        const nativeRes = await nativeDetector.detect(canvas);
+        const raw = nativeRes[0]?.rawValue?.trim();
+        if (raw) return raw;
+      } catch {
+        // Fall through to ZXing
+      }
+    }
+
     const reader = createZxingReader();
+    // Pass 2: Full frame ZXing
     const fullResult = tryDecodeCanvasWithZxing(reader, canvas);
     if (fullResult) return fullResult.text;
 
-    // Fallback: center horizontal crop for sparse product photos
+    // Pass 3: Center horizontal crop for sparse product photos
     const cropCanvas = document.createElement('canvas');
     cropCanvas.width = targetW;
     cropCanvas.height = Math.max(32, Math.round(targetH * 0.5));
@@ -254,6 +335,19 @@ export async function decodeBarcodeFromImageFile(
       );
       const cropResult = tryDecodeCanvasWithZxing(reader, cropCanvas);
       if (cropResult) return cropResult.text;
+    }
+
+    // Pass 4: Explicit 90°-rotated canvas pass (bypasses @zxing/library rotate(-90) bug for vertical barcodes)
+    const rotCanvas = document.createElement('canvas');
+    rotCanvas.width = targetH;
+    rotCanvas.height = targetW;
+    const rotCtx = rotCanvas.getContext('2d', { willReadFrequently: true });
+    if (rotCtx) {
+      rotCtx.translate(targetH, 0);
+      rotCtx.rotate(Math.PI / 2);
+      rotCtx.drawImage(canvas, 0, 0);
+      const rotResult = tryDecodeCanvasWithZxing(reader, rotCanvas);
+      if (rotResult) return rotResult.text;
     }
 
     return null;

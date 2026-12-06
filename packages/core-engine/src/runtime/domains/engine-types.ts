@@ -357,6 +357,12 @@ export interface ShiftZReportDto {
   expectedCashSatang: Satang;
   countedCashSatang: Satang | null;
   cashVarianceSatang: Satang | null;
+  arBilledInShiftSatang?: Satang | undefined;
+  arCollectedCashSatang?: Satang | undefined;
+  arCollectedNonCashSatang?: Satang | undefined;
+  arWhtDeductedSatang?: Satang | undefined;
+  creditNoteCashRefundSatang?: Satang | undefined;
+  creditNoteNonCashRefundSatang?: Satang | undefined;
   fxCashSummary?: ShiftFxCashSummaryDto | undefined;
 }
 
@@ -365,6 +371,7 @@ export interface AbbSalesTaxReportDto {
   activeInvoiceCount: number;
   voidedInvoiceCount: number;
   totalNetBeforeTaxSatang: Satang;
+  totalExemptDeliverySatang?: Satang | undefined;
   totalVatSatang: Satang;
   totalGrossAmountSatang: Satang;
   invoices: ReadonlyArray<{
@@ -377,10 +384,11 @@ export interface AbbSalesTaxReportDto {
     subtotalSatang: Satang;
     discountSatang: Satang;
     netBeforeTaxSatang: Satang;
+    exemptDeliverySatang?: Satang | undefined;
     taxSatang: Satang;
     totalSatang: Satang;
     createdAt: string;
-    docKind?: 'ABB' | 'FULL_TAX_INVOICE' | 'CREDIT_NOTE' | undefined;
+    docKind?: 'ABB' | 'FULL_TAX_INVOICE' | 'CREDIT_NOTE' | 'CREDIT_NOTE_REVERSAL' | undefined;
     customerName?: string | undefined;
     customerTaxId?: string | undefined;
     customerBranchCode?: string | undefined;
@@ -534,6 +542,10 @@ export interface UpsertCatalogVariantInput {
   menuDescription?: string | undefined;
   menuBadges?: GuestMenuBadgeId[] | undefined;
   performedByUserId?: string | undefined;
+  receiveStockDeltaMilli?: MilliUnit | undefined;
+  receiveStockUnitCostMicroBaht?: MicroBaht | undefined;
+  receiveStockReferenceType?: string | undefined;
+  receiveStockReferenceId?: string | undefined;
 }
 
 export interface ModifierGroupWithItemsDto {

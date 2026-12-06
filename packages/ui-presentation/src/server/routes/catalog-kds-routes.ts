@@ -52,22 +52,28 @@ export async function tryHandleCatalogAndKdsRoutes(
   // ----------------------------------------------------------------------
   if (method === 'GET' && url.pathname.startsWith('/api/catalog/image/')) {
     const rawName = decodeURIComponent(url.pathname.slice('/api/catalog/image/'.length));
-    if (!/^[A-Za-z0-9._-]+$/.test(rawName)) {
+    if (!/^[A-Za-z0-9._-]+$/.test(rawName) || /^\.+$/.test(rawName)) {
       ctx.sendJson(res, 400, { error: 'Invalid image filename' });
       return true;
     }
-    const fullPath = path.join(ctx.productImagesDir, rawName);
-    if (!fullPath.startsWith(ctx.productImagesDir) || !fs.existsSync(fullPath)) {
+    const resolvedBase = path.resolve(ctx.productImagesDir);
+    const fullPath = path.resolve(resolvedBase, rawName);
+    if (!fullPath.startsWith(`${resolvedBase}${path.sep}`) || !fs.existsSync(fullPath)) {
       ctx.sendJson(res, 404, { error: 'Image not found' });
       return true;
     }
     const ext = path.extname(fullPath).toLowerCase();
+    if (ext !== '.jpg' && ext !== '.jpeg' && ext !== '.png' && ext !== '.webp') {
+      ctx.sendJson(res, 404, { error: 'Image not found' });
+      return true;
+    }
     const mime =
       ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
     ctx.setCorsHeaders(res, req);
     res.writeHead(200, {
       'Content-Type': mime,
       'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
     });
     res.end(fs.readFileSync(fullPath));
     return true;

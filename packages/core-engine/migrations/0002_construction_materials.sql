@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS variant_price_tiers (
     UNIQUE(variant_id, uom_pack_id, price_tier, min_qty_milli)
 );
 CREATE INDEX IF NOT EXISTS idx_price_tiers_lookup ON variant_price_tiers(variant_id, price_tier, active);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_price_tiers_uniq_norm
+    ON variant_price_tiers(variant_id, COALESCE(uom_pack_id, ''), price_tier, min_qty_milli);
 
 -- 4. Customers & Multi-Site Contractor Projects
 CREATE TABLE IF NOT EXISTS customers (
@@ -204,9 +206,11 @@ CREATE TABLE IF NOT EXISTS delivery_orders (
     notes TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    delivered_at TEXT
+    delivered_at TEXT,
+    idempotency_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_orders_so ON delivery_orders(sales_order_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_delivery_orders_idem ON delivery_orders(idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS delivery_order_items (
     id TEXT PRIMARY KEY,
@@ -259,9 +263,11 @@ CREATE TABLE IF NOT EXISTS ar_payments (
     notes TEXT NOT NULL DEFAULT '',
     received_by TEXT NOT NULL REFERENCES users(id),
     authorized_by_manager_id TEXT REFERENCES users(id),
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    idempotency_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ar_payments_shift ON ar_payments(shift_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ar_payments_idem ON ar_payments(idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS ar_payment_legs (
     id TEXT PRIMARY KEY,
@@ -325,9 +331,11 @@ CREATE TABLE IF NOT EXISTS sales_returns (
     linked_cash_movement_id TEXT REFERENCES cash_drawer_movements(id),
     authorized_by_manager_id TEXT NOT NULL REFERENCES users(id),
     performed_by TEXT NOT NULL REFERENCES users(id),
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    idempotency_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sales_returns_so ON sales_returns(sales_order_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_returns_idem ON sales_returns(idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sales_return_items (
     id TEXT PRIMARY KEY,
@@ -384,4 +392,14 @@ CREATE TRIGGER IF NOT EXISTS trg_prevent_sales_returns_delete
 BEFORE DELETE ON sales_returns
 BEGIN
     SELECT RAISE(ABORT, 'Immutable Ledger Violation: sales_returns cannot be deleted');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_prevent_sales_return_items_update
+BEFORE UPDATE ON sales_return_items
+BEGIN
+    SELECT RAISE(ABORT, 'Immutable Ledger Violation: sales_return_items cannot be updated');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_prevent_sales_return_items_delete
+BEFORE DELETE ON sales_return_items
+BEGIN
+    SELECT RAISE(ABORT, 'Immutable Ledger Violation: sales_return_items cannot be deleted');
 END;

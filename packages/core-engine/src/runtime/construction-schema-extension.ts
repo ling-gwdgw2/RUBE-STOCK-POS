@@ -26,8 +26,51 @@ function loadConstructionExtensionDdl(): string {
   return cachedExtensionDdl;
 }
 
+function ensureColumnExists(
+  writerConn: DatabaseSync,
+  tableName: string,
+  columnName: string,
+  columnDefSql: string
+): void {
+  const cols = writerConn.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{
+    name?: string;
+  }>;
+  if (!cols.some((c) => c.name === columnName)) {
+    writerConn.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefSql}`);
+  }
+}
+
+function tableExists(writerConn: DatabaseSync, tableName: string): boolean {
+  const row = writerConn
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { name?: string } | undefined;
+  return Boolean(row?.name);
+}
+
 export class ConstructionSchemaExtension {
   public static ensureTablesOnWriter(writerConn: DatabaseSync): void {
+    // Upgrade pre-existing v3.2 DBs safely before applying updated 0002 indexes/triggers:
+    if (tableExists(writerConn, 'delivery_orders')) {
+      ensureColumnExists(writerConn, 'delivery_orders', 'idempotency_key', 'TEXT');
+    }
+    if (tableExists(writerConn, 'ar_payments')) {
+      ensureColumnExists(writerConn, 'ar_payments', 'idempotency_key', 'TEXT');
+    }
+    if (tableExists(writerConn, 'sales_returns')) {
+      ensureColumnExists(writerConn, 'sales_returns', 'idempotency_key', 'TEXT');
+    }
+    if (tableExists(writerConn, 'variant_price_tiers')) {
+      // Deduplicate any legacy NULL uom_pack_id duplicates before creating idx_price_tiers_uniq_norm
+      writerConn.exec(
+        `DELETE FROM variant_price_tiers
+         WHERE rowid NOT IN (
+           SELECT MAX(rowid)
+           FROM variant_price_tiers
+           GROUP BY variant_id, COALESCE(uom_pack_id, ''), price_tier, min_qty_milli
+         )`
+      );
+    }
+
     const ddl = loadConstructionExtensionDdl();
     writerConn.exec(ddl);
   }

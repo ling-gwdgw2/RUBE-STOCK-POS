@@ -31,6 +31,7 @@ export interface PosCompletedReceiptsViewProps {
   ) => Promise<void>;
   orderHistoryQuery: string;
   orderStatusFilter: 'ALL' | 'COMPLETED' | 'VOIDED';
+  onToast?: ((msg: string, tone?: 'success' | 'warn' | 'error') => void) | undefined;
   posSubView: 'STUDIO_CARDS' | 'SCAN_LEDGER' | 'HELD_BILLS' | 'QR_ORDERS' | 'ORDER_HISTORY';
   qrMethodLabel: string;
   setOrderHistoryQuery: Dispatch<SetStateAction<string>>;
@@ -56,6 +57,7 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
   handleReprintOrder,
   orderHistoryQuery,
   orderStatusFilter,
+  onToast,
   posSubView,
   qrMethodLabel,
   setOrderHistoryQuery,
@@ -210,9 +212,11 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
                     );
                     const itemsText = ord.lines
                       .map((l) => {
+                        const qtyMilli = l.soldQtyMilli ?? l.quantityMilli;
+                        const uomName = l.soldUomName || l.unitName;
                         const qtyTxt = formatMilliUnitsToQtyString(
-                          l.quantityMilli,
-                          l.unitName
+                          qtyMilli,
+                          uomName
                         ).replace(/\.000 /, ' ');
                         const modsTxt =
                           l.modifiers.length > 0
@@ -320,7 +324,7 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
                             {bootstrap.profile === 'CONSTRUCTION' && !isVoided && (
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
                                   void openConstructionA4PrintWindow({
                                     formKind: 'INV',
                                     store: {
@@ -336,8 +340,19 @@ export const PosCompletedReceiptsView: React.FC<PosCompletedReceiptsViewProps> =
                                       locale,
                                     },
                                     order: ord,
-                                  })
-                                }
+                                  }).then((opened) => {
+                                    if (!opened) {
+                                      onToast?.(
+                                        pick(
+                                          'เบราว์เซอร์บล็อกหน้าต่างพิมพ์ A4 กรุณาอนุญาตป๊อปอัป',
+                                          'ເບຣົາເຊີບລັອກໜ້າຕ່າງພິມ A4 ກະລຸນາອະນຸຍາດປັອບອັບ',
+                                          'A4 print window blocked by browser popup blocker'
+                                        ),
+                                        'warn'
+                                      );
+                                    }
+                                  });
+                                }}
                                 className={`inline-flex h-8 items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3 font-google-display text-xs font-medium text-teal-800 hover:bg-teal-100 ${UI_INTERACTION.focusButton}`}
                               >
                                 <Printer className="h-3.5 w-3.5" aria-hidden="true" />

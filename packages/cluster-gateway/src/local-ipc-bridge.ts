@@ -888,11 +888,12 @@ export class LocalIpcBridge {
 
   public async updateQuotationStatus(
     quotationId: string,
-    status: Parameters<SqliteReadWritePoolEngine['updateQuotationStatus']>[1]
+    status: Parameters<SqliteReadWritePoolEngine['updateQuotationStatus']>[1],
+    outletId?: string
   ) {
     this.assertNotQuarantined();
     this.totalWritesRouted++;
-    return this.engine.updateQuotationStatus(quotationId, status);
+    return this.engine.updateQuotationStatus(quotationId, status, outletId);
   }
 
   public listOrderRemainingDeliveries(outletId = 'OUTLET-HQ', salesOrderId?: string) {

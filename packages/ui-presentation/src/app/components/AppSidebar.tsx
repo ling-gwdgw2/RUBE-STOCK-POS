@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Cpu,
   Globe,
+  HardHat,
   Landmark,
   Layers,
   Lock,
@@ -259,7 +260,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     <ul className="space-y-1">
       {visibleNavItems.map((item) => {
         const active = activeTab === item.id;
-        const Icon = TAB_ICON_MAP[item.id];
+        const Icon =
+          item.id === 'KDS' && bootstrap.profile === 'CONSTRUCTION'
+            ? HardHat
+            : TAB_ICON_MAP[item.id];
         const tooltipText =
           item.badge !== undefined ? `${item.label} (${item.badge})` : item.label;
 

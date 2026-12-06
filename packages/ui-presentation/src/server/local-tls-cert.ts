@@ -10,6 +10,7 @@
 
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as path from 'node:path';
 
 export interface LocalTlsCertificateBundle {
@@ -18,8 +19,12 @@ export interface LocalTlsCertificateBundle {
   fingerprintSha256: string;
   sanIps: string[];
   sanDnsNames?: string[] | undefined;
+  notBeforeIso?: string | undefined;
   notAfterIso: string;
+  certSchemaVersion?: number | undefined;
 }
+
+const CURRENT_CERT_SCHEMA_VERSION = 2;
 
 // ============================================================================
 // Minimal ASN.1 DER Encoder (RFC 5280 X.509 v3)
@@ -129,9 +134,73 @@ function derName(cn: string, org: string): Buffer {
 function parseIpv4Bytes(ip: string): Buffer | null {
   const parts = ip.trim().split('.');
   if (parts.length !== 4) return null;
-  const nums = parts.map((p) => Number(p));
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  const nums: number[] = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    nums.push(n);
+  }
   return Buffer.from(nums);
+}
+
+function parseIpv6Bytes(ip: string): Buffer | null {
+  let clean = ip.trim();
+  if (clean.startsWith('[') && clean.endsWith(']')) {
+    clean = clean.slice(1, -1);
+  }
+  if (!clean || clean.includes('%') || !net.isIPv6(clean)) return null;
+
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+
+  const parseSegmentList = (seg: string): number[] | null => {
+    if (!seg) return [];
+    const tokens = seg.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i]!;
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const v4 = parseIpv4Bytes(tok);
+        if (!v4) return null;
+        out.push((v4[0]! << 8) | v4[1]!, (v4[2]! << 8) | v4[3]!);
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(tok)) return null;
+        out.push(Number.parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSegmentList(halves[0]!);
+  const right = halves.length === 2 ? parseSegmentList(halves[1]!) : [];
+  if (!left || !right) return null;
+
+  let words: number[];
+  if (halves.length === 2) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    words = [...left, ...new Array<number>(missing).fill(0), ...right];
+  } else {
+    if (left.length !== 8) return null;
+    words = left;
+  }
+
+  const out = Buffer.alloc(16);
+  for (let i = 0; i < 8; i += 1) {
+    out.writeUInt16BE(words[i]!, i * 2);
+  }
+  return out;
+}
+
+function parseIpAddressBytes(ip: string): { normalized: string; bytes: Buffer } | null {
+  const clean = ip.trim().replace(/^\[|\]$/g, '');
+  const v4 = parseIpv4Bytes(clean);
+  if (v4) return { normalized: clean, bytes: v4 };
+  const v6 = parseIpv6Bytes(clean);
+  if (v6) return { normalized: clean.toLowerCase(), bytes: v6 };
+  return null;
 }
 
 function derExtension(oid: string, critical: boolean, valueDer: Buffer): Buffer {
@@ -155,11 +224,44 @@ function formatPem(label: string, der: Buffer): string {
 function sanitizeDnsHostname(raw: string): string | null {
   const host = String(raw ?? '').trim().toLowerCase().replace(/\.+$/, '');
   if (!host || host.length > 253) return null;
-  if (parseIpv4Bytes(host) !== null) return null;
+  if (parseIpAddressBytes(host) !== null) return null;
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host)) {
     return null;
   }
   return host;
+}
+
+function atomicWriteFileWindowsSafe(targetPath: string, content: string): void {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.part`;
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, targetPath);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        lastErr = err;
+        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
+          throw err;
+        }
+        // Short synchronous backoff for Windows AV/Defender file handle contention
+        const waitUntil = Date.now() + 15 * (attempt + 1);
+        while (Date.now() < waitUntil) {
+          // spin briefly
+        }
+      }
+    }
+    throw lastErr;
+  } finally {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup failure
+    }
+  }
 }
 
 export function generateLocalSelfSignedTlsCert(options: {
@@ -168,10 +270,16 @@ export function generateLocalSelfSignedTlsCert(options: {
   commonName?: string;
   validityDays?: number;
 }): LocalTlsCertificateBundle {
-  const validityDays = Math.max(30, Math.min(820, Math.trunc(options.validityDays ?? 365)));
-  const sanIps = Array.from(
-    new Set(['127.0.0.1', ...options.lanIpv4s.filter((ip) => parseIpv4Bytes(ip) !== null)])
-  ).sort();
+  // Cap at 395 days so Apple iOS/macOS (398-day max) and Chromium TLS policies accept the leaf cert.
+  const validityDays = Math.max(30, Math.min(395, Math.trunc(options.validityDays ?? 365)));
+  const sanIpMap = new Map<string, Buffer>();
+  const loopback = parseIpAddressBytes('127.0.0.1');
+  if (loopback) sanIpMap.set(loopback.normalized, loopback.bytes);
+  for (const rawIp of options.lanIpv4s) {
+    const parsed = parseIpAddressBytes(rawIp);
+    if (parsed) sanIpMap.set(parsed.normalized, parsed.bytes);
+  }
+  const sanIps = Array.from(sanIpMap.keys()).sort();
   const sanDnsNames = Array.from(
     new Set([
       'localhost',
@@ -205,16 +313,16 @@ export function generateLocalSelfSignedTlsCert(options: {
   // Extensions:
   // 1. Basic Constraints (2.5.29.19): CA=FALSE
   const extBasicConstraints = derExtension('2.5.29.19', true, derSequence([]));
-  // 2. Key Usage (2.5.29.15): digitalSignature (bit 0) | keyEncipherment (bit 2) = 0xA0
-  const extKeyUsage = derExtension('2.5.29.15', true, derBitString(Buffer.from([0xa0]), 5));
+  // 2. Key Usage (2.5.29.15): RFC 5480 ECDSA P-256 = digitalSignature ONLY (bit 0 = 0x80, 7 unused bits)
+  const extKeyUsage = derExtension('2.5.29.15', true, derBitString(Buffer.from([0x80]), 7));
   // 3. Extended Key Usage (2.5.29.37): serverAuth (1.3.6.1.5.5.7.3.1)
   const extEku = derExtension('2.5.29.37', false, derSequence([derOid('1.3.6.1.5.5.7.3.1')]));
-  // 4. Subject Alternative Name (2.5.29.17): dNSName (tag 2) + iPAddress (tag 7)
+  // 4. Subject Alternative Name (2.5.29.17): dNSName (tag 2) + iPAddress (tag 7: 4B IPv4 / 16B IPv6)
   const sanEntries: Buffer[] = sanDnsNames.map((dns) =>
     derContext(2, Buffer.from(dns, 'ascii'), false)
   );
   for (const ip of sanIps) {
-    const ipBytes = parseIpv4Bytes(ip);
+    const ipBytes = sanIpMap.get(ip);
     if (ipBytes) {
       sanEntries.push(derContext(7, ipBytes, false));
     }
@@ -249,22 +357,28 @@ export function generateLocalSelfSignedTlsCert(options: {
     fingerprintSha256,
     sanIps,
     sanDnsNames,
+    notBeforeIso: notBefore.toISOString(),
     notAfterIso: notAfter.toISOString(),
+    certSchemaVersion: CURRENT_CERT_SCHEMA_VERSION,
   };
 }
 
 /**
  * Loads or generates & persists the Local HTTPS TLS certificate bundle for the store's LAN IPs & DNS names.
- * Automatically regenerates if LAN IPs/DNS names changed or certificate expires within 14 days.
+ * Automatically regenerates if LAN IPs/DNS names changed, schema upgraded, clock rolled back,
+ * or certificate expires within 14 days.
  */
 export function ensurePersistedLocalTlsCert(
   certFilePath: string,
   lanIpv4s: readonly string[],
   extraDnsNames: readonly string[] = []
 ): LocalTlsCertificateBundle {
-  const desiredIps = Array.from(
-    new Set(['127.0.0.1', ...lanIpv4s.filter((ip) => parseIpv4Bytes(ip) !== null)])
-  ).sort();
+  const desiredIpSet = new Set<string>(['127.0.0.1']);
+  for (const rawIp of lanIpv4s) {
+    const parsed = parseIpAddressBytes(rawIp);
+    if (parsed) desiredIpSet.add(parsed.normalized);
+  }
+  const desiredIps = Array.from(desiredIpSet).sort();
   const desiredDns = Array.from(
     new Set([
       'localhost',
@@ -282,6 +396,8 @@ export function ensurePersistedLocalTlsCert(
       const savedDns = Array.isArray(parsed.sanDnsNames)
         ? [...parsed.sanDnsNames].sort()
         : ['localhost', 'rubepos.local'];
+      const nowMs = Date.now();
+      const notBeforeMs = parsed.notBeforeIso ? Date.parse(parsed.notBeforeIso) : Number.NaN;
       const expiryMs = parsed.notAfterIso ? Date.parse(parsed.notAfterIso) : 0;
       const ipsMatch =
         savedIps.length === desiredIps.length &&
@@ -289,10 +405,17 @@ export function ensurePersistedLocalTlsCert(
       const dnsMatch =
         savedDns.length === desiredDns.length &&
         savedDns.every((dns, idx) => dns === desiredDns[idx]);
-      const validEnough = expiryMs > Date.now() + 14 * 24 * 60 * 60 * 1000;
+      const notBeforeValid = Number.isFinite(notBeforeMs) && notBeforeMs <= nowMs + 5 * 60 * 1000;
+      const lifespanValid =
+        Number.isFinite(notBeforeMs) && expiryMs - notBeforeMs <= 396 * 24 * 60 * 60 * 1000;
+      const validEnough = expiryMs > nowMs + 14 * 24 * 60 * 60 * 1000;
+      const schemaMatches = parsed.certSchemaVersion === CURRENT_CERT_SCHEMA_VERSION;
       if (
+        schemaMatches &&
         ipsMatch &&
         dnsMatch &&
+        notBeforeValid &&
+        lifespanValid &&
         validEnough &&
         typeof parsed.keyPem === 'string' &&
         typeof parsed.certPem === 'string' &&
@@ -304,7 +427,9 @@ export function ensurePersistedLocalTlsCert(
           fingerprintSha256: parsed.fingerprintSha256,
           sanIps: savedIps,
           sanDnsNames: savedDns,
+          notBeforeIso: parsed.notBeforeIso!,
           notAfterIso: parsed.notAfterIso!,
+          certSchemaVersion: CURRENT_CERT_SCHEMA_VERSION,
         };
       }
     }
@@ -317,10 +442,7 @@ export function ensurePersistedLocalTlsCert(
     dnsNames: desiredDns,
   });
   try {
-    fs.mkdirSync(path.dirname(certFilePath), { recursive: true });
-    const tmpPath = `${certFilePath}.part`;
-    fs.writeFileSync(tmpPath, JSON.stringify(generated, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, certFilePath);
+    atomicWriteFileWindowsSafe(certFilePath, JSON.stringify(generated, null, 2));
   } catch {
     // Non-fatal in ephemeral / in-memory test paths
   }

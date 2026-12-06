@@ -1181,9 +1181,10 @@ export class SqliteReadWritePoolEngine {
 
   public updateQuotationStatus(
     quotationId: string,
-    status: Parameters<ConstructionDocsArDomain['updateQuotationStatus']>[1]
+    status: Parameters<ConstructionDocsArDomain['updateQuotationStatus']>[1],
+    outletId?: string
   ) {
-    return this.constructionDocsArDomain.updateQuotationStatus(quotationId, status);
+    return this.constructionDocsArDomain.updateQuotationStatus(quotationId, status, outletId);
   }
 
   public listOrderRemainingDeliveries(outletId = 'OUTLET-HQ', salesOrderId?: string) {

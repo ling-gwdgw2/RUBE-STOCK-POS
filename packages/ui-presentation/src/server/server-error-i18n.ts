@@ -533,6 +533,36 @@ const EXACT_TRANSLATIONS: ReadonlyArray<readonly [string, string, string]> = [
     'HTTP 404 Not Found: ບໍ່ພົບລາຍການຮ່າງທີ່ຕ້ອງການອະນຸມັດ',
     'HTTP 404 Not Found: Product draft to approve was not found',
   ],
+  [
+    'HTTP 400 Bad Request: ไม่พบหมวดหมู่สินค้าที่เลือกในระบบ',
+    'HTTP 400 Bad Request: ບໍ່ພົບໝວດໝູ່ສິນຄ້າທີ່ເລືອກໃນລະບົບ',
+    'HTTP 400 Bad Request: Selected product category does not exist',
+  ],
+  [
+    'HTTP 409 Conflict: รหัส SKU นี้มีอยู่ในระบบแล้ว กรุณาระบุรหัส SKU อื่น',
+    'HTTP 409 Conflict: ລະຫັດ SKU ນີ້ມີຢູ່ໃນລະບົບແລ້ວ ກະລຸນາລະບຸລະຫັດ SKU ອື່ນ',
+    'HTTP 409 Conflict: This SKU already exists in the catalog. Please specify another SKU',
+  ],
+  [
+    'HTTP 409 Conflict: บาร์โค้ดนี้ถูกใช้งานเป็นบาร์โค้ดแพ็ก (UOM Pack) ของสินค้าอื่นแล้ว ไม่สามารถสร้างสินค้าใหม่ซ้ำได้',
+    'HTTP 409 Conflict: ບາໂຄດນີ້ຖືກໃຊ້ງານເປັນບາໂຄດແພັກ (UOM Pack) ຂອງສິນຄ້າອື່ນແລ້ວ ບໍ່ສາມາດສ້າງສິນຄ້າໃໝ່ຊ້ຳໄດ້',
+    'HTTP 409 Conflict: This barcode is already assigned to a UOM pack on another product and cannot be created as a duplicate item',
+  ],
+  [
+    'HTTP 429 Too Many Requests: ค้นหาบาร์โค้ดถี่เกินไป กรุณารอสักครู่',
+    'HTTP 429 Too Many Requests: ຄົ້ນຫາບາໂຄດຖີ່ເກີນໄປ ກະລຸນາລໍຖ້າສັກຄູ່',
+    'HTTP 429 Too Many Requests: Too many barcode lookups. Please wait a moment',
+  ],
+  [
+    'HTTP 503 Service Unavailable: ระบบอยู่ในโหมดป้องกันไฟดับ (แบตเตอรี่ UPS ต่ำมาก)',
+    'HTTP 503 Service Unavailable: ລະບົບຢູ່ໃນໂໝດປ້ອງກັນໄຟດັບ (ແບັດເຕີຣີ UPS ຕ່ຳຫຼາຍ)',
+    'HTTP 503 Service Unavailable: System is write-locked due to critically low UPS battery',
+  ],
+  [
+    'HTTP 500 Internal Server Error: เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์ กรุณาลองใหม่อีกครั้ง',
+    'HTTP 500 Internal Server Error: ເກີດຂໍ້ຜິດພາດພາຍໃນເຊີບເວີ ກະລຸນາລອງໃໝ່ອີກຄັ້ງ',
+    'HTTP 500 Internal Server Error: Internal server error occurred. Please try again',
+  ],
 ];
 
 const EXACT_MAP = new Map<string, readonly [string, string]>(
@@ -540,6 +570,26 @@ const EXACT_MAP = new Map<string, readonly [string, string]>(
 );
 
 const PATTERN_RULES: ReadonlyArray<PatternRule> = [
+  {
+    regex: /^HTTP 429 Too Many Requests: คิวรายการร่างรออนุมัติเต็มแล้ว \(สูงสุด (\d+) รายการ\) กรุณาให้แอดมินตรวจสอบก่อนส่งเพิ่ม$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 429 Too Many Requests: ຄິວລາຍການຮ່າງລໍຖ້າອະນຸມັດເຕັມແລ້ວ (ສູງສຸດ ${m[1]} ລາຍການ) ກະລຸນາໃຫ້ຜູ້ດູແລກວດສອບກ່ອນສົ່ງເພີ່ມ`,
+        `HTTP 429 Too Many Requests: Pending draft queue is full (max ${m[1]} drafts). Please wait for review before submitting more`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 400 Bad Request: ไม่พบสาขา\/คลังสินค้า '(.+)' ในระบบ$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 400 Bad Request: ບໍ່ພົບສາຂາ/ຄັງສິນຄ້າ '${m[1]}' ໃນລະບົບ`,
+        `HTTP 400 Bad Request: Outlet '${m[1]}' was not found`,
+        orig
+      ),
+  },
   {
     regex: /^HTTP 403 Forbidden: สิทธิ์การใช้งาน \((.+)\) ไม่ได้รับอนุญาตให้ทำรายการนี้$/,
     render: (m, loc, orig) =>
@@ -851,42 +901,202 @@ const PATTERN_RULES: ReadonlyArray<PatternRule> = [
       ),
   },
   {
-    regex: /^HTTP 403 Forbidden: สิทธิ์ CASHIER ไม่สามารถปรับเรทราคา Walk-in เป็นระดับ (.+) โดยไม่มีรหัสอนุมัติ PIN ผู้จัดการ$/,
+    regex: /^HTTP 403 Forbidden: ไม่อนุญาตให้สลับเรทราคา '(.+)' ให้ลูกค้าที่ไม่มีสิทธิ์เรทดังกล่าวโดยไม่มีรหัสอนุมัติ PIN ผู้จัดการ$/,
     render: (m, loc, orig) =>
       pickErr(
         loc,
-        `HTTP 403 Forbidden: ສິດ CASHIER ບໍ່ສາມາດປັບເຣດລາຄາ Walk-in ເປັນລະດັບ ${m[1]} ໂດຍບໍ່ມີລະຫັດອະນຸມັດ PIN ຜູ້ຈັດການ`,
-        `HTTP 403 Forbidden: CASHIER cannot elevate walk-in price tier to ${m[1]} without Manager PIN override`,
+        `HTTP 403 Forbidden: ບໍ່ອະນຸຍາດໃຫ້ປັບເຣດລາຄາ '${m[1]}' ໃຫ້ລູກຄ້າທີ່ບໍ່ມີສິດໂດຍບໍ່ມີລະຫັດອະນຸມັດ PIN ຜູ້ຈັດການ`,
+        `HTTP 403 Forbidden: Cannot elevate price tier to '${m[1]}' without Manager PIN override`,
         orig
       ),
   },
   {
-    regex: /^HTTP 403 Forbidden: ราคาขายรายการ "(.+)" ต่ำกว่าต้นทุนขั้นต่ำ \(Floor Price\)/,
+    regex: /^HTTP 403 Forbidden: ไม่อนุญาตให้ลดราคาสินค้า '(.+)' ต่ำกว่าเรทราคาในระบบ \(เรท=(\d+), ส่งมา=(\d+)\)$/,
     render: (m, loc, orig) =>
       pickErr(
         loc,
-        `HTTP 403 Forbidden: ລາຄາຂາຍລາຍການ "${m[1]}" ຕ່ຳກວ່າຕົ້ນທຶນຂັ້ນຕ່ຳ (Floor Price) — ຕ້ອງຂໍ PIN ຜູ້ຈັດການ`,
-        `HTTP 403 Forbidden: Selling price for "${m[1]}" is below minimum MAC floor price — Manager PIN override required`,
+        `HTTP 403 Forbidden: ບໍ່ອະນຸຍາດໃຫ້ຫຼຸດລາຄາສິນຄ້າ '${m[1]}' ຕ່ຳກວ່າເຣດລາຄາໃນລະບົບ (ເຣດ=${m[2]}, ສົ່ງມາ=${m[3]})`,
+        `HTTP 403 Forbidden: Selling price for '${m[1]}' cannot be below authoritative tier price (tier=${m[2]}, sent=${m[3]})`,
         orig
       ),
   },
   {
-    regex: /^HTTP 409 Conflict: ไม่สามารถยกเลิกบิลนี้ได้ เนื่องจาก(.+)$/,
+    regex: /^HTTP 403 Forbidden: (?:ส่วนลดท้ายบิลทำให้)?ราคาขาย(?:สุทธิ)?ของ '(.+)' ต่ำกว่าต้นทุนขั้นต่ำ \(MAC Floor Price Guard\) ต้องขอรหัส PIN ผู้จัดการอนุมัติ$/,
     render: (m, loc, orig) =>
       pickErr(
         loc,
-        `HTTP 409 Conflict: ບໍ່ສາມາດຍົກເລີກບິນນີ້ໄດ້ ເນື່ອງຈາກມີເອກະສານຕໍ່ເນື່ອງ (${m[1]})`,
-        `HTTP 409 Conflict: Cannot void this sales order because linked documents exist (${m[1]})`,
+        `HTTP 403 Forbidden: ລາຄາຂາຍສຸດທິຂອງ '${m[1]}' ຕ່ຳກວ່າຕົ້ນທຶນຂັ້ນຕ່ຳ (MAC Floor Price Guard) — ຕ້ອງຂໍ PIN ຜູ້ຈັດການ`,
+        `HTTP 403 Forbidden: Net selling price for '${m[1]}' is below minimum MAC floor price — Manager PIN override required`,
         orig
       ),
   },
   {
-    regex: /^HTTP 409 Conflict: จำนวนที่ส่งเกินยอดคงเหลือค้างส่ง(.+)$/,
+    regex: /^HTTP 400 กรุณาระบุ Serial Number หรือหมายเลข Lot สำหรับสินค้า '(.+)'$/,
     render: (m, loc, orig) =>
       pickErr(
         loc,
-        `HTTP 409 Conflict: ຈຳນວນທີ່ສົ່ງເກີນຍອດຄົງເຫຼືອຄ້າງສົ່ງ${m[1]}`,
-        `HTTP 409 Conflict: Dispatched quantity exceeds remaining deliverable quantity${m[1]}`,
+        `HTTP 400 ກະລຸນາລະບຸ Serial Number ຫຼື ໝາຍເລກ Lot ສຳລັບສິນຄ້າ '${m[1]}'`,
+        `HTTP 400 Serial Number or Lot tag is required for '${m[1]}'`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 400 โหมดมัดจำ \(DEPOSIT\) ต้องรับเงินมัดจำมากกว่า 0/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 400 ໂໝດມັດຈຳ (DEPOSIT) ຕ້ອງຮັບເງິນມັດຈຳຫຼາຍກວ່າ 0 (ຫາກຕ້ອງການຍອດຊຳລະມື້ນີ້ 0 ໃຫ້ໃຊ້ໂໝດ CREDIT_AR)',
+        'HTTP 400 DEPOSIT mode requires an immediate deposit > 0 (use CREDIT_AR on a credit-enabled customer for 0 today)',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 400 กรุณาระบุเลขที่หนังสือรับรองหัก ณ ที่จ่าย/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 400 ກະລຸນາລະບຸເລກທີໃບຢັ້ງຢືນຫັກພາສີ ນະ ທີ່ຈ່າຍ (whtCertificateRef) ເມື່ອມີການຫັກພາສີ',
+        'HTTP 400 Withholding tax certificate reference (whtCertificateRef) is required when WHT > 0',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 400 ภาษีหัก ณ ที่จ่าย \((\d+)\) เกินเพดานกฎหมาย 5% ของฐานก่อน VAT \((\d+)\)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 400 ພາສີຫັກ ນະ ທີ່ຈ່າຍ (${m[1]}) ເກີນເພດານກົດໝາຍ 5% ຂອງຖານກ່ອນ VAT (${m[2]})`,
+        `HTTP 400 Withholding tax (${m[1]}) exceeds legal 5% cap of pre-VAT tax base (${m[2]})`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: ภาษีหัก ณ ที่จ่ายเกิน 3% ของฐานก่อน VAT ต้องได้รับการอนุมัติจากผู้จัดการ \(Manager PIN\)$/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 403 Forbidden: ພາສີຫັກ ນະ ທີ່ຈ່າຍເກີນ 3% ຂອງຖານກ່ອນ VAT ຕ້ອງໄດ້ຮັບການອະນຸມັດຈາກຜູ້ຈັດການ (Manager PIN)',
+        'HTTP 403 Forbidden: Withholding tax exceeding 3% of pre-VAT base requires Manager PIN override',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: การตัดยอดลูกหนี้โดยไม่รับเงินสดหรือเงินโอนต้องได้รับการอนุมัติจากผู้จัดการ \(Manager PIN\)$/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 403 Forbidden: ການຕັດຍອດລູກໜີ້ໂດຍບໍ່ຮັບເງິນສົດ ຫຼື ເງິນໂອນ ຕ້ອງໄດ້ຮັບການອະນຸມັດຈາກຜູ້ຈັດການ (Manager PIN)',
+        'HTTP 403 Forbidden: Settling AR invoices with zero cash/bank legs requires Manager PIN override',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: ส่วนลดปิดยอดลูกหนี้ \(settlementDiscountSatang\) ต้องได้รับการอนุมัติจากผู้จัดการ \(Manager PIN\)$/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 403 Forbidden: ສ່ວນຫຼຸດປິດຍອດລູກໜີ້ຕ້ອງໄດ້ຮັບການອະນຸມັດຈາກຜູ້ຈັດການ (Manager PIN)',
+        'HTTP 403 Forbidden: AR settlement discount requires Manager PIN override',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องขอรหัสอนุมัติ PIN ผู้จัดการเมื่อ(.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 403 Forbidden: ສິດ CASHIER ຕ້ອງຂໍລະຫັດອະນຸມັດ PIN ຜູ້ຈັດການ (${m[1]})`,
+        `HTTP 403 Forbidden: CASHIER requires Manager PIN override for customer credit/tier changes`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: แคชเชียร์ไม่สามารถปรับระดับราคาใบเสนอราคาเป็น (.+) สูงกว่าสิทธิ์ลูกค้า \((.+)\) โดยไม่มี PIN ผู้จัดการ$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 403 Forbidden: ແຄັດເຊຍບໍ່ສາມາດປັບລະດັບລາຄາໃບສະເໜີລາຄາເປັນ ${m[1]} ສູງກວ່າສິດລູກຄ້າ (${m[2]}) ໂດຍບໍ່ມີ PIN ຜູ້ຈັດການ`,
+        `HTTP 403 Forbidden: CASHIER cannot elevate quotation price tier to ${m[1]} above customer tier (${m[2]}) without Manager PIN`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: แคชเชียร์ไม่สามารถลดราคาต่อหน่วยใบเสนอราคาต่ำกว่าราคาตั้งขาย \((\d+)\) โดยไม่มี PIN ผู้จัดการ$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 403 Forbidden: ແຄັດເຊຍບໍ່ສາມາດຫຼຸດລາຄາຕໍ່ໜ່ວຍໃບສະເໜີລາຄາຕ່ຳກວ່າລາຄາຕັ້ງຂາຍ (${m[1]}) ໂດຍບໍ່ມີ PIN ຜູ້ຈັດການ`,
+        `HTTP 403 Forbidden: CASHIER cannot discount quotation unit price below authoritative price (${m[1]}) without Manager PIN`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: ส่วนลดท้ายใบเสนอราคาเกิน 10% ต้องได้รับการอนุมัติจากผู้จัดการ \(Manager PIN\)$/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 403 Forbidden: ສ່ວນຫຼຸດທ້າຍໃບສະເໜີລາຄາເກີນ 10% ຕ້ອງໄດ້ຮັບການອະນຸມັດຈາກຜູ້ຈັດການ (Manager PIN)',
+        'HTTP 403 Forbidden: Quotation discount exceeding 10% requires Manager PIN override',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: เฉพาะผู้จัดการหรือเจ้าของร้านเท่านั้นที่สามารถยกเลิกใบส่งของได้$/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 403 Forbidden: ສະເພາະຜູ້ຈັດການ ຫຼື ເຈົ້າຂອງຮ້ານເທົ່ານັ້ນທີ່ສາມາດຍົກເລີກໃບສົ່ງຂອງໄດ້',
+        'HTTP 403 Forbidden: Only MANAGER or OWNER can cancel a delivery order',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: เฉพาะผู้จัดการหรือเจ้าของร้านเท่านั้นที่สามารถแก้ไขเพดานราคาขั้นต่ำ/,
+    render: (_m, loc, orig) =>
+      pickErr(
+        loc,
+        'HTTP 403 Forbidden: ສະເພາະຜູ້ຈັດການ ຫຼື ເຈົ້າຂອງຮ້ານເທົ່ານັ້ນທີ່ສາມາດແກ້ໄຂເພດານລາຄາຂັ້ນຕ່ຳ',
+        'HTTP 403 Forbidden: Only MANAGER or OWNER can modify floor price / minimum margin guard settings',
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้นในการ(.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນ (${m[1]})`,
+        `HTTP 403 Forbidden: MANAGER or OWNER PIN override is required for this action`,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 409 Cannot void sales order: (.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 409 ບໍ່ສາມາດຍົກເລີກບິນໄດ້: ${m[1]}`,
+        orig,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 409 Delivery quantity \((\d+)\) exceeds remaining undelivered quantity \((\d+)\) for '(.+)'$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 409 ຈຳນວນທີ່ສົ່ງ (${m[1]}) ເກີນຍອດຄົງເຫຼືອຄ້າງສົ່ງ (${m[2]}) ສຳລັບ '${m[3]}'`,
+        orig,
+        orig
+      ),
+  },
+  {
+    regex: /^HTTP 409 Barcode '(.+)' is already assigned to UOM pack '(.+)' on SKU (.+)$/,
+    render: (m, loc, orig) =>
+      pickErr(
+        loc,
+        `HTTP 409 ບາໂຄ້ດ '${m[1]}' ຖືກໃຊ້ກັບແພັກ '${m[2]}' ຂອງ SKU ${m[3]} ແລ້ວ`,
+        orig,
         orig
       ),
   },

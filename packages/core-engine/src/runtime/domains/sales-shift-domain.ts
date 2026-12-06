@@ -3,8 +3,9 @@
  * Extracted from sqlite-engine.ts (Stage R3).
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { computeCanonicalTransferSlipHash } from './construction-docs-ar-domain.ts';
 import {
   assertNonNegativeSafeInt,
   assertPositiveSafeInt,
@@ -683,6 +684,12 @@ export class SalesShiftDomain {
           .map((p) => p.slipTransRefHash)
           .filter((h): h is string => Boolean(h));
 
+        const replayInitDn = db
+          .prepare(
+            `SELECT id FROM delivery_orders WHERE sales_order_id = ? ORDER BY trip_sequence ASC, rowid ASC LIMIT 1`
+          )
+          .get(existingOrderId) as { id?: string } | undefined;
+
         return {
           salesOrderId: existingOrderId,
           idempotencyKey: String(existingOrder.idempotency_key),
@@ -735,6 +742,7 @@ export class SalesShiftDomain {
               ? null
               : String(existingOrder.table_or_queue_no),
           constructionMeta: this.readSalesOrderConstructionMetaOnDb(db, existingOrderId),
+          initialDeliveryOrderId: replayInitDn?.id ?? null,
           lines: replayLines,
           stockDeductions: [],
           createdAt: String(existingOrder.created_at),
@@ -913,7 +921,8 @@ export class SalesShiftDomain {
       }));
       const modifierMap = new Map(modifierRows.map((m) => [m.id, m]));
 
-      // 3.5. Resolve Construction Materials Customer, Project & Tier RBAC (when applicable)
+      // 3.5. Resolve Construction Materials Customer, Project, Quotation & Tier RBAC (when applicable)
+      const fiscal = this.host.getFiscalConfigOnDb(db);
       const cMeta = request.constructionMeta;
       const hasAnyLineConstructionField = request.lines.some(
         (l) =>
@@ -930,22 +939,61 @@ export class SalesShiftDomain {
         hasAnyLineConstructionField ||
         this.host.getVerifiedBusinessProfileMode() === 'CONSTRUCTION';
 
-      const customer = cMeta?.customerId?.trim()
-        ? this.host.constructionCatalogDomain.getCustomerByIdOnDb(db, cMeta.customerId.trim())
-        : null;
-      if (cMeta?.customerId?.trim() && !customer) {
-        throw new Error(`HTTP 404 Customer not found: ${cMeta.customerId}`);
+      const reqCustomerId = cMeta?.customerId?.trim() || '';
+      const reqProjectId = cMeta?.projectId?.trim() || '';
+      if (reqProjectId && !reqCustomerId) {
+        throw new Error('HTTP 400 Project requires a customerId on checkout');
       }
-      const project = cMeta?.projectId?.trim()
-        ? this.host.constructionCatalogDomain.getCustomerProjectByIdOnDb(db, cMeta.projectId.trim())
+      const customer = reqCustomerId
+        ? this.host.constructionCatalogDomain.getCustomerByIdOnDb(db, reqCustomerId)
         : null;
-      if (cMeta?.projectId?.trim() && !project) {
-        throw new Error(`HTTP 404 Customer project not found: ${cMeta.projectId}`);
+      if (reqCustomerId && !customer) {
+        throw new Error(`HTTP 404 Customer not found: ${reqCustomerId}`);
+      }
+      if (customer && !customer.active) {
+        throw new Error(`HTTP 409 Customer '${customer.name}' is inactive`);
+      }
+      const project = reqProjectId
+        ? this.host.constructionCatalogDomain.getCustomerProjectByIdOnDb(db, reqProjectId)
+        : null;
+      if (reqProjectId && !project) {
+        throw new Error(`HTTP 404 Customer project not found: ${reqProjectId}`);
+      }
+      if (project && !project.active) {
+        throw new Error(`HTTP 409 Customer project '${project.projectName}' is inactive`);
       }
       if (project && customer && project.customerId !== customer.id) {
         throw new Error(
           `HTTP 400 Project '${project.projectName}' does not belong to customer '${customer.name}'`
         );
+      }
+
+      const reqQuotationId = cMeta?.quotationId?.trim() || '';
+      if (reqQuotationId) {
+        const qRow = db
+          .prepare(`SELECT id, outlet_id AS outletId, quote_number AS quoteNumber, status FROM quotations WHERE id = ?`)
+          .get(reqQuotationId) as
+          | { id: string; outletId: string; quoteNumber: string; status: string }
+          | undefined;
+        if (!qRow) {
+          throw new Error(`HTTP 404 Quotation not found: ${reqQuotationId}`);
+        }
+        if (qRow.outletId !== request.outletId) {
+          throw new Error(
+            `HTTP 403 Forbidden: Quotation ${qRow.quoteNumber} belongs to another outlet`
+          );
+        }
+        if (qRow.status !== 'DRAFT' && qRow.status !== 'SENT') {
+          throw new Error(
+            `HTTP 409 Quotation ${qRow.quoteNumber} cannot be converted (current status: ${qRow.status})`
+          );
+        }
+      }
+
+      if (cMeta?.dueDateIso !== undefined && cMeta.dueDateIso.trim() !== '') {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cMeta.dueDateIso.trim())) {
+          throw new Error(`HTTP 400 constructionMeta.dueDateIso must be YYYY-MM-DD`);
+        }
       }
 
       const tierRank: Record<CustomerPriceTier, number> = {
@@ -975,6 +1023,15 @@ export class SalesShiftDomain {
       let subtotalSatang = 0;
       let totalCogsMicroBaht = 0;
       const belowCostOverrideAuditItems: string[] = [];
+      const floorCheckLines: Array<{
+        itemName: string;
+        sku: string;
+        blockBelowCost: boolean;
+        minMarginBps: number;
+        macMicroBaht: number;
+        baseQtyMilli: number;
+        merchLineSatang: number;
+      }> = [];
       const lineSummaries: CheckoutOrderLineSummary[] = [];
       const allDeductions: StockDeductionEntry[] = [];
       const lineModifierRecords: Array<{
@@ -994,7 +1051,7 @@ export class SalesShiftDomain {
         }
 
         const lineUsesConstructionPricing =
-          cMeta !== undefined ||
+          isConstructionOrder ||
           Boolean(reqLine.uomPackId) ||
           reqLine.soldQtyMilli !== undefined ||
           reqLine.soldUnitPriceSatang !== undefined ||
@@ -1095,15 +1152,24 @@ export class SalesShiftDomain {
               effectivePriceTier,
             });
 
+          const explicitUnitPrice =
+            reqLine.unitPriceSatang !== undefined
+              ? assertNonNegativeSafeInt(reqLine.unitPriceSatang, 'lines[].unitPriceSatang')
+              : undefined;
           const requestedSoldUnitPrice =
             reqLine.soldUnitPriceSatang !== undefined
               ? assertNonNegativeSafeInt(
                   reqLine.soldUnitPriceSatang,
                   'lines[].soldUnitPriceSatang'
                 )
-              : reqLine.uomPackId || effectivePriceTier !== 'RETAIL'
+              : reqLine.uomPackId ||
+                  effectivePriceTier !== 'RETAIL' ||
+                  (resolved.authoritativeSoldUnitPriceSatang !== variant.priceSatang &&
+                    (explicitUnitPrice === undefined || explicitUnitPrice === variant.priceSatang))
                 ? resolved.authoritativeSoldUnitPriceSatang
-                : assertNonNegativeSafeInt(reqLine.unitPriceSatang, 'lines[].unitPriceSatang');
+                : explicitUnitPrice !== undefined
+                  ? explicitUnitPrice
+                  : resolved.authoritativeSoldUnitPriceSatang;
 
           if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
             if (requestedSoldUnitPrice < resolved.authoritativeSoldUnitPriceSatang) {
@@ -1123,9 +1189,18 @@ export class SalesShiftDomain {
               ? resolved.authoritativeSoldUnitPriceSatang
               : requestedSoldUnitPrice;
 
-          // MAC Floor-Price Guard (`block_below_cost`)
+          // MAC Floor-Price Guard (`block_below_cost`) including weighted-scale `overrideLineTotalSatang`
+          const floorCheckUnitPriceSatang =
+            validatedOverrideLineTotal !== undefined
+              ? Number(
+                  roundDivBigInt(
+                    BigInt(validatedOverrideLineTotal) * SCALE_MILLI,
+                    BigInt(soldQtyMilli)
+                  )
+                )
+              : effectiveSoldUnitPrice;
           const actualFloorCheck = isBelowFloorPrice({
-            soldUnitPriceSatang: effectiveSoldUnitPrice,
+            soldUnitPriceSatang: floorCheckUnitPriceSatang,
             conversionFactorMilli: resolved.conversionFactorMilli,
             macMicroBaht: resolved.macMicroBaht,
             minMarginBps: resolved.spec?.minMarginBps ?? 0,
@@ -1180,6 +1255,16 @@ export class SalesShiftDomain {
             )
           );
 
+          floorCheckLines.push({
+            itemName: variant.itemName,
+            sku: variant.sku,
+            blockBelowCost: resolved.spec?.blockBelowCost ?? false,
+            minMarginBps: resolved.spec?.minMarginBps ?? 0,
+            macMicroBaht: resolved.macMicroBaht,
+            baseQtyMilli: qtyMilli,
+            merchLineSatang,
+          });
+
           merchandiseSubtotalSatang += merchLineSatang + modifiersTotalSatang;
           cuttingFeeTotalSatang += cuttingFeeSatang;
           subtotalSatang += lineTotalSatang;
@@ -1192,9 +1277,10 @@ export class SalesShiftDomain {
           const warrantyUntilIso =
             reqLine.warrantyUntilIso?.trim() ||
             (defaultWarrantyDays > 0
-              ? new Date(Date.now() + defaultWarrantyDays * 86_400_000)
-                  .toISOString()
-                  .slice(0, 10)
+              ? formatDateInTimeZoneYyyyMmDd(
+                  new Date(Date.now() + defaultWarrantyDays * 86_400_000),
+                  getStoreTimeZone(fiscal.countryCode)
+                )
               : null);
 
           uomMetaSummary = {
@@ -1395,7 +1481,39 @@ export class SalesShiftDomain {
         }
       }
 
-      const fiscal = this.host.getFiscalConfigOnDb(db);
+      // Enforce MAC floor-price guard AFTER prorating bill-level manual discount across blockBelowCost lines
+      if (requestedManualDiscountSatang > 0 && subtotalSatang > 0 && floorCheckLines.length > 0) {
+        for (const fl of floorCheckLines) {
+          if (!fl.blockBelowCost || fl.macMicroBaht <= 0 || fl.baseQtyMilli <= 0) continue;
+          const proratedDisc = Number(
+            roundDivBigInt(
+              BigInt(requestedManualDiscountSatang) * BigInt(fl.merchLineSatang),
+              BigInt(subtotalSatang)
+            )
+          );
+          const netMerchAfterDisc = Math.max(0, fl.merchLineSatang - proratedDisc);
+          const effectiveNetBaseMicro = Number(
+            roundDivBigInt(
+              BigInt(netMerchAfterDisc) * 10_000n * SCALE_MILLI,
+              BigInt(fl.baseQtyMilli)
+            )
+          );
+          const minRequiredBaseMicro = Number(
+            roundDivBigInt(BigInt(fl.macMicroBaht) * BigInt(10_000 + fl.minMarginBps), 10_000n)
+          );
+          if (effectiveNetBaseMicro < minRequiredBaseMicro) {
+            if (request.enforceCatalogPricing && !request.authorizedByManagerId) {
+              throw new Error(
+                `HTTP 403 Forbidden: ส่วนลดท้ายบิลทำให้ราคาขายสุทธิของ '${fl.itemName}' ต่ำกว่าต้นทุนขั้นต่ำ (MAC Floor Price Guard) ต้องขอรหัส PIN ผู้จัดการอนุมัติ`
+              );
+            }
+            belowCostOverrideAuditItems.push(
+              `${fl.sku}:netAfterDisc=${effectiveNetBaseMicro}<min=${minRequiredBaseMicro}`
+            );
+          }
+        }
+      }
+
       const deliveryFeeSatang = assertNonNegativeSafeInt(
         cMeta?.deliveryFeeSatang ?? 0,
         'constructionMeta.deliveryFeeSatang'
@@ -1463,9 +1581,14 @@ export class SalesShiftDomain {
           cMeta?.immediatePaidSatang ?? 0,
           'constructionMeta.immediatePaidSatang'
         );
-        if (payableNowSatang > totalSatang) {
+        if (totalSatang > 0 && payableNowSatang <= 0) {
           throw new Error(
-            `HTTP 400 Deposit immediatePaidSatang (${payableNowSatang}) cannot exceed totalSatang (${totalSatang})`
+            'HTTP 400 โหมดมัดจำ (DEPOSIT) ต้องรับเงินมัดจำมากกว่า 0 (หากต้องการยอดชำระวันนี้ 0 ให้ใช้โหมด CREDIT_AR บนลูกค้าที่เปิดวงเงินเครดิต)'
+          );
+        }
+        if (totalSatang > 0 && payableNowSatang >= totalSatang) {
+          throw new Error(
+            `HTTP 400 Deposit immediatePaidSatang (${payableNowSatang}) must be less than totalSatang (${totalSatang}); use IMMEDIATE mode for full payment`
           );
         }
       } else if (paymentTermsMode === 'CREDIT_AR') {
@@ -1491,65 +1614,23 @@ export class SalesShiftDomain {
 
       // 5. Validate Payment Method (Single Tender or Multi-Leg Split Tender + Country-Aware Slip Anti-Fraud)
       const parseAndVerifySlip = (rawSlip: string, explicitBankCode?: string) => {
-        if (fiscal.countryCode === 'LA') {
-          const bankCode =
-            (explicitBankCode || 'BCEL')
-              .trim()
-              .toUpperCase()
-              .replace(/[^A-Z0-9_]/g, '') || 'BCEL';
-          const cleanedRef = rawSlip.trim().replace(/\s+/g, '').toUpperCase();
-          if (cleanedRef.length < 4 || cleanedRef.length > 160) {
-            throw new Error('HTTP 422 Invalid Lao bank transfer slip reference');
-          }
-          const last4 = cleanedRef.slice(-4);
-          const hash = createHash('sha256')
-            .update(`LA:${bankCode}:${cleanedRef}`)
-            .digest('hex');
-
-          const dupRow = db
-            .prepare(`SELECT id FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`)
-            .get(hash) as { id?: string } | undefined;
-
-          if (dupRow?.id) {
-            throw new Error(
-              `HTTP 409 Duplicate Slip TransRef detected (hash=${hash.slice(0, 12)}...)`
-            );
-          }
-          return { bankCode, last4, hash };
-        }
-
-        const botMatch = /^00(\d{2})00060000010103(\d{3})02(\d{2})([A-Za-z0-9_-]+)$/.exec(
-          rawSlip.trim()
-        );
-        if (!botMatch) {
-          throw new Error('HTTP 422 Invalid BOT Slip Mini-QR format');
-        }
-        const outerTlvLen = Number(botMatch[1]!);
-        const bankCode = botMatch[2]!;
-        const declaredLen = Number(botMatch[3]!);
-        const tailPayload = botMatch[4]!;
-        if (
-          declaredLen < 8 ||
-          declaredLen > 64 ||
-          tailPayload.length < declaredLen ||
-          outerTlvLen !== 21 + declaredLen
-        ) {
-          throw new Error('HTTP 422 Invalid BOT Slip Mini-QR TLV length');
-        }
-        const transRef = tailPayload.slice(0, declaredLen);
-        const last4 = transRef.slice(-4);
-        const hash = createHash('sha256').update(`${bankCode}:${transRef}`).digest('hex');
-
+        const parsed = computeCanonicalTransferSlipHash(rawSlip, {
+          countryCode: fiscal.countryCode,
+          bankCode: explicitBankCode,
+          allowManualNonBotRef: false,
+        });
         const dupRow = db
           .prepare(`SELECT id FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`)
-          .get(hash) as { id?: string } | undefined;
-
-        if (dupRow?.id) {
+          .get(parsed.hash) as { id?: string } | undefined;
+        const dupArRow = db
+          .prepare(`SELECT id FROM ar_payment_legs WHERE slip_trans_ref_hash = ? LIMIT 1`)
+          .get(parsed.hash) as { id?: string } | undefined;
+        if (dupRow?.id || dupArRow?.id) {
           throw new Error(
-            `HTTP 409 Duplicate Slip TransRef detected (hash=${hash.slice(0, 12)}...)`
+            `HTTP 409 Duplicate Slip TransRef detected (hash=${parsed.hash.slice(0, 12)}...)`
           );
         }
-        return { bankCode, last4, hash };
+        return parsed;
       };
 
       interface ValidatedPaymentRow {
@@ -2048,7 +2129,11 @@ export class SalesShiftDomain {
       let savedConstructionMeta: SalesOrderConstructionSummaryDto | null = null;
       let initialDeliveryOrderId: string | null = null;
 
-      if (cMeta !== undefined || hasAnyLineConstructionField) {
+      if (
+        cMeta !== undefined ||
+        hasAnyLineConstructionField ||
+        lineSummaries.some((l) => Boolean(l.warrantyUntilIso || l.serialOrLotTag || l.uomPackId))
+      ) {
         if (tierElevatedOverCustomer && request.authorizedByManagerId) {
           db.prepare(
             `INSERT INTO security_audit_logs (
@@ -2222,9 +2307,10 @@ export class SalesShiftDomain {
           }
           const dueDateIso =
             cMeta?.dueDateIso?.trim() ||
-            new Date(Date.now() + customer.paymentTermDays * 86_400_000)
-              .toISOString()
-              .slice(0, 10);
+            formatDateInTimeZoneYyyyMmDd(
+              new Date(Date.now() + customer.paymentTermDays * 86_400_000),
+              getStoreTimeZone(fiscal.countryCode)
+            );
           db.prepare(
             `INSERT INTO ar_invoices (
                id, sales_order_id, outlet_id, customer_id, project_id,
@@ -2278,17 +2364,33 @@ export class SalesShiftDomain {
             cMeta.initialDeliveryLines &&
             cMeta.initialDeliveryLines.length > 0
           ) {
-            const dnItems = cMeta.initialDeliveryLines
-              .filter(
-                (dl) =>
-                  dl.lineIndex >= 0 &&
-                  dl.lineIndex < lineSummaries.length &&
-                  dl.deliveredSoldQtyMilli > 0
-              )
-              .map((dl) => ({
+            const seenLineIdx = new Set<number>();
+            const dnItems: Array<{ salesOrderItemId: string; deliveredSoldQtyMilli: number }> = [];
+            for (const dl of cMeta.initialDeliveryLines) {
+              if (
+                !Number.isSafeInteger(dl.lineIndex) ||
+                dl.lineIndex < 0 ||
+                dl.lineIndex >= lineSummaries.length
+              ) {
+                throw new Error(
+                  `HTTP 400 Invalid initialDeliveryLines[].lineIndex: ${String(dl.lineIndex)}`
+                );
+              }
+              if (seenLineIdx.has(dl.lineIndex)) {
+                throw new Error(
+                  `HTTP 400 Duplicate initialDeliveryLines[].lineIndex: ${dl.lineIndex}`
+                );
+              }
+              seenLineIdx.add(dl.lineIndex);
+              const qtySold = assertPositiveSafeInt(
+                dl.deliveredSoldQtyMilli,
+                'initialDeliveryLines[].deliveredSoldQtyMilli'
+              );
+              dnItems.push({
                 salesOrderItemId: lineSummaries[dl.lineIndex]!.salesOrderItemId,
-                deliveredSoldQtyMilli: dl.deliveredSoldQtyMilli,
-              }));
+                deliveredSoldQtyMilli: qtySold,
+              });
+            }
             if (dnItems.length > 0) {
               const dn = this.host.constructionDocsArDomain.createPartialDeliveryOnDb(db, {
                 salesOrderId,
@@ -2443,6 +2545,22 @@ export class SalesShiftDomain {
         );
       }
 
+      const activeBillingStmt = db
+        .prepare(
+          `SELECT bs.statement_number AS stmtNo
+           FROM ar_billing_statement_items si
+           JOIN ar_billing_statements bs ON bs.id = si.statement_id
+           JOIN ar_invoices ai ON ai.id = si.ar_invoice_id
+           WHERE ai.sales_order_id = ? AND bs.status = 'ISSUED'
+           LIMIT 1`
+        )
+        .get(input.salesOrderId) as { stmtNo?: string } | undefined;
+      if (activeBillingStmt?.stmtNo) {
+        throw new Error(
+          `HTTP 409 Cannot void sales order: AR invoice is included in ISSUED billing statement '${activeBillingStmt.stmtNo}'`
+        );
+      }
+
       db.prepare(
         `UPDATE delivery_orders SET status = 'CANCELLED' WHERE sales_order_id = ? AND status = 'PENDING_PICKING'`
       ).run(input.salesOrderId);
@@ -2457,16 +2575,19 @@ export class SalesShiftDomain {
       const totalSatang = Number(order.total_satang);
       const paymentRows = db
         .prepare(
-          `SELECT payment_method
+          `SELECT payment_method, amount_satang
            FROM payment_transactions
            WHERE sales_order_id = ?
            ORDER BY rowid ASC`
         )
-        .all(input.salesOrderId) as Array<{ payment_method: string }>;
+        .all(input.salesOrderId) as Array<{ payment_method: string; amount_satang: number }>;
+      const actualPaidSatang = paymentRows.reduce((sum, r) => sum + Number(r.amount_satang ?? 0), 0);
       const paymentMethod =
         paymentRows.length === 0 && totalSatang === 0
           ? 'COMPLIMENTARY (0)'
-          : paymentRows.map((r) => String(r.payment_method)).join(' + ') || 'CASH';
+          : paymentRows.length === 0 && totalSatang > 0
+            ? 'CREDIT_AR (0)'
+            : paymentRows.map((r) => String(r.payment_method)).join(' + ') || 'CASH';
 
       // Query exact historical inventory_transactions for this sales order
       const origTxRows = db
@@ -2673,7 +2794,7 @@ export class SalesShiftDomain {
         salesOrderId: input.salesOrderId,
         receiptNumber: String(order.receipt_number),
         abbTaxInvoiceNo: String(order.abb_tax_invoice_no),
-        refundedTotalSatang: totalSatang,
+        refundedTotalSatang: paymentRows.length === 0 ? 0 : actualPaidSatang,
         paymentMethod,
         reversedLedgerEntries,
       };

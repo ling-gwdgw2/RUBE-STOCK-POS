@@ -13,6 +13,7 @@ import {
   parseScaleBarcodeEan13,
 } from '../../../hal-drivers/src/scanner/mod.ts';
 import { formatMilliUnitsToQtyString } from '../../../shared-contracts/src/fixed-point.ts';
+import { convertSoldPackToBaseMilli } from '../../../shared-contracts/src/construction.ts';
 import {
   DEFAULT_TH_FISCAL_CONFIG,
   formatMoney,
@@ -23,6 +24,10 @@ import type { CheckoutOrderRequest } from '../../../shared-contracts/src/ipc-com
 import { posTransport, setPosRequestLocale, setPosSessionToken } from './api/pos-transport.ts';
 import { I18nProvider, pickLocaleText, translateKey } from './i18n/index.tsx';
 import { AppSidebar } from './components/AppSidebar.tsx';
+import {
+  DEFAULT_CONSTRUCTION_POS_DRAFT,
+  type ConstructionPosDraftState,
+} from './components/ConstructionPosPanel.tsx';
 import { PinLockModal } from './components/PinLockModal.tsx';
 import { PosRegisterWorkspace } from './components/PosRegisterWorkspace.tsx';
 import { UI_INTERACTION, WorkspaceSkeleton } from './components/ui/UiPrimitives.tsx';
@@ -192,6 +197,9 @@ export const App: React.FC = () => {
   });
 
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [constructionDraft, setConstructionDraft] = useState<ConstructionPosDraftState>(
+    DEFAULT_CONSTRUCTION_POS_DRAFT
+  );
   const [activeHeldBillMeta, setActiveHeldBillMeta] = useState<ActiveHeldBillMeta | null>(null);
   const [posOrderType, setPosOrderType] = useState<CheckoutOrderRequest['orderType']>('TAKEAWAY');
   const [posQueueOrTableLabel, setPosQueueOrTableLabel] = useState<string>('');
@@ -200,6 +208,7 @@ export const App: React.FC = () => {
   const [posDiscountInput, setPosDiscountInput] = useState<string>('0');
   const [searchQuery, setSearchQuery] = useState('');
   const [rollbackCount, setRollbackCount] = useState(0);
+  const [liveStaffPendingDraftsCount, setLiveStaffPendingDraftsCount] = useState<number>(0);
   const [lastPrintedReceipt, setLastPrintedReceipt] = useState<PrintedReceiptPreview | null>(null);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -222,6 +231,8 @@ export const App: React.FC = () => {
   bootstrapRef.current = bootstrap;
   const cartRef = useRef<CartItem[]>([]);
   cartRef.current = cart;
+  const constructionDraftRef = useRef<ConstructionPosDraftState>(constructionDraft);
+  constructionDraftRef.current = constructionDraft;
   const activeHeldBillMetaRef = useRef<ActiveHeldBillMeta | null>(null);
   activeHeldBillMetaRef.current = activeHeldBillMeta;
   const posOrderTypeRef = useRef<CheckoutOrderRequest['orderType']>(posOrderType);
@@ -238,6 +249,44 @@ export const App: React.FC = () => {
   const prevFiscalDefaultKeyRef = useRef<string | null>(null);
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
+
+  // Keep live staff pending drafts badge synced from bootstrap
+  useEffect(() => {
+    if (bootstrap) {
+      setLiveStaffPendingDraftsCount(bootstrap.staffPendingDraftsCount ?? 0);
+    }
+  }, [bootstrap]);
+
+  // Background badge polling (every 12s) when Staff Mobile Scanner is running and user has Warehouse access
+  const staffScannerRunning = Boolean(bootstrap?.staffScannerStatus?.running);
+  const canPollStaffDrafts =
+    !isTerminalLocked &&
+    staffScannerRunning &&
+    (currentUser?.role === 'OWNER' ||
+      currentUser?.role === 'MANAGER' ||
+      currentUser?.role === 'WAREHOUSE');
+
+  useEffect(() => {
+    if (!canPollStaffDrafts) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void posTransport
+        .getStaffScannerState()
+        .then((res) => {
+          if (!cancelled) {
+            setLiveStaffPendingDraftsCount(res.pendingCount);
+          }
+        })
+        .catch(() => {
+          // Silent background poll — ignore transient errors
+        });
+    }, 12_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [canPollStaffDrafts]);
   const searchPreBurstSnapshotRef = useRef<PreBurstInputSnapshot | null>(null);
 
   const [cachedStartupLocale] = useState<LocaleCode>(() => {
@@ -276,7 +325,7 @@ export const App: React.FC = () => {
     const tabTitle = translateKey(tabKeyMap[activeTab], activeUiLocale);
     const appTitle = translateKey('app.windowTitle', activeUiLocale);
     document.title = `${tabTitle} — ${appTitle}`;
-  }, [activeTab, activeUiLocale]);
+  }, [activeTab, activeUiLocale, bootstrap?.profile]);
 
   useEffect(() => {
     if (!bootstrap) return;
@@ -284,7 +333,7 @@ export const App: React.FC = () => {
       prevProfileInitRef.current = bootstrap.profile;
       if (!activeHeldBillMetaRef.current && cartRef.current.length === 0) {
         setPosOrderType(
-          bootstrap.profile === 'RETAIL'
+          bootstrap.profile === 'RETAIL' || bootstrap.profile === 'CONSTRUCTION'
             ? 'RETAIL'
             : bootstrap.profile === 'HOSPITALITY'
               ? 'DINE_IN'
@@ -303,13 +352,14 @@ export const App: React.FC = () => {
 
   const resetActiveDraftBillState = useCallback((clearCartLines: boolean) => {
     setActiveHeldBillMeta(null);
+    setConstructionDraft(DEFAULT_CONSTRUCTION_POS_DRAFT);
     setPosQueueOrTableLabel('');
     setPosDiscountInput('0');
     setPosDiscountMode('BAHT');
     const curBoot = bootstrapRef.current;
     if (curBoot) {
       setPosOrderType(
-        curBoot.profile === 'RETAIL'
+        curBoot.profile === 'RETAIL' || curBoot.profile === 'CONSTRUCTION'
           ? 'RETAIL'
           : curBoot.profile === 'HOSPITALITY'
             ? 'DINE_IN'
@@ -815,20 +865,49 @@ export const App: React.FC = () => {
                 );
                 return;
               }
+              if (!pack.active || !pack.canSell) {
+                pushToast(
+                  pickApp(
+                    `หน่วยแพ็ก "${pack.uomName}" ปิดการขายหรือไม่เปิดขายหน้าร้าน`,
+                    `ໜ່ວຍແພັກ "${pack.uomName}" ປິດການຂາຍໜ້າຮ້ານ`,
+                    `UOM pack "${pack.uomName}" is not enabled for POS sales`
+                  ),
+                  'warn'
+                );
+                return;
+              }
               const baseVar = bootstrap.catalogDetailed.find((v) => v.id === pack.variantId);
-              if (!baseVar || !baseVar.active) return;
+              if (!baseVar || !baseVar.active) {
+                pushToast(
+                  pickApp(
+                    `สินค้าหลักของแพ็ก "${pack.uomName}" ถูกพักการขายชั่วคราว`,
+                    `ສິນຄ້າຫຼັກຂອງແພັກ "${pack.uomName}" ຖືກພັກການຂາຍ`,
+                    `Base product for UOM pack "${pack.uomName}" is currently paused`
+                  ),
+                  'warn'
+                );
+                return;
+              }
+              const activeTier = constructionDraftRef.current.requestedPriceTier;
+              const packTierPrice =
+                activeTier === 'WHOLESALE' && pack.wholesalePriceSatang !== null
+                  ? pack.wholesalePriceSatang
+                  : activeTier === 'CONTRACTOR' && pack.contractorPriceSatang !== null
+                    ? pack.contractorPriceSatang
+                    : pack.retailPriceSatang;
               const soldQtyMilli = mult * 1_000;
-              const baseQtyMilli = Math.round((soldQtyMilli * pack.conversionFactorMilli) / 1_000);
+              const baseQtyMilli = convertSoldPackToBaseMilli(soldQtyMilli, pack.conversionFactorMilli);
               const cartKey = `${baseVar.id}::PACK-${pack.id}`;
               setCart((prev) => {
                 const idx = prev.findIndex((c) => c.cartKey === cartKey);
                 if (idx >= 0) {
                   const copy = [...prev];
                   const cur = copy[idx]!;
+                  const nextSoldQty = (cur.soldQtyMilli ?? cur.quantityMilli) + soldQtyMilli;
                   copy[idx] = {
                     ...cur,
-                    soldQtyMilli: (cur.soldQtyMilli ?? cur.quantityMilli) + soldQtyMilli,
-                    quantityMilli: cur.quantityMilli + baseQtyMilli,
+                    soldQtyMilli: nextSoldQty,
+                    quantityMilli: convertSoldPackToBaseMilli(nextSoldQty, pack.conversionFactorMilli),
                   };
                   return copy;
                 }
@@ -842,13 +921,13 @@ export const App: React.FC = () => {
                     sku: baseVar.sku,
                     unitName: pack.uomName,
                     quantityMilli: baseQtyMilli,
-                    unitPriceSatang: pack.retailPriceSatang,
+                    unitPriceSatang: packTierPrice,
                     selectedModifierIds: [],
                     isWeightedScale: false,
                     uomPackId: pack.id,
                     soldUomName: pack.uomName,
                     soldQtyMilli,
-                    soldUnitPriceSatang: pack.retailPriceSatang,
+                    soldUnitPriceSatang: packTierPrice,
                     conversionFactorMilli: pack.conversionFactorMilli,
                   },
                 ];
@@ -862,7 +941,12 @@ export const App: React.FC = () => {
                 'success'
               );
             })
-            .catch(() => {});
+            .catch((err) => {
+              pushToast(
+                err instanceof Error ? err.message : String(err),
+                'error'
+              );
+            });
           return;
         }
         pushToast(
@@ -1176,8 +1260,8 @@ export const App: React.FC = () => {
       id: 'WAREHOUSE',
       label: tNav('nav.warehouse'),
       badge:
-        (bootstrap.staffPendingDraftsCount ?? 0) > 0
-          ? bootstrap.staffPendingDraftsCount
+        !isTerminalLocked && liveStaffPendingDraftsCount > 0
+          ? liveStaffPendingDraftsCount
           : undefined,
       hidden: !allowedTabs.includes('WAREHOUSE'),
     },
@@ -1363,6 +1447,8 @@ export const App: React.FC = () => {
                       }}
                       onRefreshState={() => refreshBootstrap()}
                       onToast={pushToast}
+                      constructionDraft={constructionDraft}
+                      setConstructionDraft={setConstructionDraft}
                       pendingQuotationToLoad={pendingQuotationToLoad}
                       onClearPendingQuotation={() => setPendingQuotationToLoad(null)}
                     />
@@ -1409,6 +1495,8 @@ export const App: React.FC = () => {
                           outletId={activeOutletId}
                           bootstrap={bootstrap}
                           currentUser={activeUser}
+                          pendingStaffDraftsCount={liveStaffPendingDraftsCount}
+                          onPendingStaffDraftsCountChange={setLiveStaffPendingDraftsCount}
                           onRefreshState={() => refreshBootstrap()}
                           onToast={pushToast}
                         />

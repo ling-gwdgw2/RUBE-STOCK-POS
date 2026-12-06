@@ -21,6 +21,7 @@ import type {
 } from '../../../hal-drivers/src/printer/mod.ts';
 import type { UpsPowerHidMonitor } from '../../../hal-drivers/src/ups/mod.ts';
 import type { BarcodeLabelPrinterConfigDto } from '../../../shared-contracts/src/barcode-printing.ts';
+import type { CheckoutConstructionMetaInput } from '../../../shared-contracts/src/construction.ts';
 import type { TaxMode } from '../../../shared-contracts/src/fixed-point.ts';
 import type { UserRole } from '../../../shared-contracts/src/ipc-commands.ts';
 import type { FinancialAndBackupReportViewController } from '../views/reports/FinancialAndBackupReportView.ts';
@@ -95,6 +96,8 @@ export interface ServerRouteContext {
     userId: string,
     purpose: 'SESSION' | 'OVERRIDE'
   ): { token: string; expiresAt: string };
+  signStaffDraftImageToken(draftId: string): string;
+  verifyStaffDraftImageToken(draftId: string, sig: string): boolean;
   revokeAuthTokenFromRequest(req: http.IncomingMessage): void;
   ensureSessionHmacSecretPersisted(): Promise<void>;
   resolveManagerOverrideApprover(
@@ -129,6 +132,7 @@ export interface ServerRouteContext {
   validatePrinterTcpTarget(host: string, port: number): void;
 
   getHeldBillsForOutlet(outletId?: string): ReturnType<LocalIpcBridge['listHeldBills']>;
+  getProductImagesMap(): Record<string, string>;
   hydrateCatalogVariantImages<T extends { id: string }>(
     variants: T[]
   ): Array<T & { imageUrl: string | null }>;
@@ -176,6 +180,10 @@ export interface ServerRouteContext {
       unitPriceSatang: number;
       overrideLineTotalSatang?: number | undefined;
       selectedModifierIds?: string[] | undefined;
+      uomPackId?: string | null | undefined;
+      soldQtyMilli?: number | undefined;
+      soldUnitPriceSatang?: number | undefined;
+      cuttingFeeSatang?: number | undefined;
     }>,
     discountSatang: number,
     taxMode: TaxMode,
@@ -183,6 +191,7 @@ export interface ServerRouteContext {
       applyCashRounding?: boolean | undefined;
       enforceCatalogPricing?: boolean | undefined;
       outletId?: string | undefined;
+      constructionMeta?: CheckoutConstructionMetaInput | undefined;
     }
   ): {
     subtotalSatang: number;
@@ -191,6 +200,7 @@ export interface ServerRouteContext {
     taxSatang: number;
     netBeforeTaxSatang: number;
     totalSatang: number;
+    payableNowSatang: number;
     formattedLines: Array<{
       itemName: string;
       quantityFormatted: string;

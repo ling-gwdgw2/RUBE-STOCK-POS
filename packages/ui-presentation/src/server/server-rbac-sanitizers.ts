@@ -132,3 +132,44 @@ export function sanitizeZReportForRole(
   }
   return zReport;
 }
+
+export type RedactedSalesReturn<
+  T extends { items: ReadonlyArray<{ restoredCogsMicroBaht: number }> }
+> = Omit<T, 'items'> & {
+  items: Array<
+    Omit<T['items'][number], 'restoredCogsMicroBaht'> & {
+      restoredCogsMicroBaht: number | null;
+    }
+  >;
+};
+
+export function sanitizeSalesReturnForRole<
+  T extends { items: ReadonlyArray<{ restoredCogsMicroBaht: number }> }
+>(
+  salesReturn: T | null,
+  sessionUser: StaffUserDto | null
+): RedactedSalesReturn<T> | null {
+  if (!salesReturn) return null;
+  if (canViewSensitiveFinancials(sessionUser)) {
+    return {
+      ...salesReturn,
+      items: salesReturn.items.map((item) => ({ ...item })),
+    } as unknown as RedactedSalesReturn<T>;
+  }
+  return {
+    ...salesReturn,
+    items: salesReturn.items.map((item) => ({
+      ...item,
+      restoredCogsMicroBaht: null,
+    })),
+  } as unknown as RedactedSalesReturn<T>;
+}
+
+export function sanitizeSalesReturnsForRole<
+  T extends { items: ReadonlyArray<{ restoredCogsMicroBaht: number }> }
+>(
+  salesReturns: readonly T[],
+  sessionUser: StaffUserDto | null
+): Array<RedactedSalesReturn<T>> {
+  return salesReturns.map((sr) => sanitizeSalesReturnForRole(sr, sessionUser)!);
+}

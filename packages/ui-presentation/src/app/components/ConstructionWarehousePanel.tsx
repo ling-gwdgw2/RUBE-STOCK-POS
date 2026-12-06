@@ -1,13 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import {
   Boxes,
   Layers,
   PackageCheck,
   SlidersHorizontal,
+  Trash2,
   TrendingUp,
+  X,
 } from 'lucide-react';
-import { parseMoneyInputToMinor } from '../../../../shared-contracts/src/currency.ts';
-import { formatMilliUnitsToQtyString, SCALE_MILLI } from '../../../../shared-contracts/src/fixed-point.ts';
+import { formatMinorAmountForInput } from '../../../../shared-contracts/src/currency.ts';
+import {
+  formatMilliUnitsToQtyString,
+  parseDecimalStringToScaledInt,
+} from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type {
@@ -21,18 +26,11 @@ import type {
   VariantUomPackDto,
   YardStationCode,
 } from '../types.ts';
-import { ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
-
-function parseDecimalToMilli(raw: string): number {
-  const cleaned = raw.trim().replace(/,/g, '');
-  if (!cleaned) return 0;
-  const parts = cleaned.split('.');
-  const intPart = Number.parseInt(parts[0] || '0', 10);
-  if (!Number.isSafeInteger(intPart) || intPart < 0) return 0;
-  const fracRaw = (parts[1] || '').slice(0, 3).padEnd(3, '0');
-  const fracPart = Number.parseInt(fracRaw || '0', 10);
-  return intPart * Number(SCALE_MILLI) + (Number.isSafeInteger(fracPart) ? fracPart : 0);
-}
+import {
+  parseSafeDecimalToMilli,
+  tryParseNonNegativeMoneyToMinor,
+} from './ConstructionPosPanel.tsx';
+import { ConfirmDialog, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 export interface ConstructionWarehousePanelProps {
   outletId: string;
@@ -51,12 +49,22 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
   onRefreshState,
   onToast,
 }) => {
+  const uid = useId();
   const { pick, money, currencyCode } = useI18n();
   const [specs, setSpecs] = useState<VariantConstructionSpecDto[]>([]);
   const [uomPacks, setUomPacks] = useState<VariantUomPackDto[]>([]);
   const [priceTiers, setPriceTiers] = useState<VariantPriceTierDto[]>([]);
   const [pendingPickups, setPendingPickups] = useState<VariantPendingCustomerPickupDto[]>([]);
   const [busy, setBusy] = useState(false);
+
+  // Confirm Dialog state
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: 'danger' | 'primary';
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   // Modals
   const [specModalOpen, setSpecModalOpen] = useState(false);
@@ -74,6 +82,8 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
   const [coverageStr, setCoverageStr] = useState('0');
   const [allowCut, setAllowCut] = useState(false);
   const [cutFeeStr, setCutFeeStr] = useState('0');
+  const [requireSerialOrLot, setRequireSerialOrLot] = useState(false);
+  const [defaultWarrantyDaysStr, setDefaultWarrantyDaysStr] = useState('0');
   const [minMarginPctStr, setMinMarginPctStr] = useState('5');
   const [blockBelowCost, setBlockBelowCost] = useState(true);
 
@@ -85,6 +95,8 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
   const [uomRetailStr, setUomRetailStr] = useState('0');
   const [uomContractorStr, setUomContractorStr] = useState('');
   const [uomWholesaleStr, setUomWholesaleStr] = useState('');
+  const [uomCanSell, setUomCanSell] = useState(true);
+  const [uomCanPurchase, setUomCanPurchase] = useState(true);
   const [tierType, setTierType] = useState<CustomerPriceTier>('CONTRACTOR');
   const [tierMinQtyStr, setTierMinQtyStr] = useState('10');
   const [tierPriceStr, setTierPriceStr] = useState('0');
@@ -94,8 +106,12 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
   const [bulkBrand, setBulkBrand] = useState('');
   const [bulkMode, setBulkMode] = useState<'DELTA_SATANG' | 'PERCENT_BPS'>('PERCENT_BPS');
   const [bulkValueStr, setBulkValueStr] = useState('5');
-  const [bulkRoundingStr, setBulkRoundingStr] = useState('100');
+  const [bulkRoundingStr, setBulkRoundingStr] = useState(() =>
+    currencyCode === 'LAK' ? '50000' : '100'
+  );
   const [bulkPreview, setBulkPreview] = useState<BulkPriceUpdateResultDto | null>(null);
+
+  const canManageFloorMargin = currentUser.role === 'OWNER' || currentUser.role === 'MANAGER';
 
   const loadData = useCallback(async () => {
     try {
@@ -104,10 +120,10 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
       setUomPacks(boot.uomPacks);
       setPriceTiers(boot.priceTiers);
       setPendingPickups(boot.pendingPickups);
-    } catch {
-      // silent
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), 'error');
     }
-  }, [outletId]);
+  }, [onToast, outletId]);
 
   useEffect(() => {
     void loadData();
@@ -124,7 +140,9 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
     setWeightGramsStr(String(s?.weightGramsPerBaseUnit ?? 0));
     setCoverageStr(s?.coverageMilliPerUnit ? String(s.coverageMilliPerUnit / 1000) : '0');
     setAllowCut(Boolean(s?.allowCutToLength));
-    setCutFeeStr(s?.cuttingFeePerCutSatang ? String(s.cuttingFeePerCutSatang / 100) : '0');
+    setCutFeeStr(formatMinorAmountForInput(s?.cuttingFeePerCutSatang ?? 0, currencyCode));
+    setRequireSerialOrLot(Boolean(s?.requireSerialOrLot));
+    setDefaultWarrantyDaysStr(String(s?.defaultWarrantyDays ?? 0));
     setMinMarginPctStr(String(Math.floor((s?.minMarginBps ?? 0) / 100)));
     setBlockBelowCost(s ? s.blockBelowCost : true);
   };
@@ -141,11 +159,17 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
         yardStation,
         binLocation: binLocation.trim(),
         weightGramsPerBaseUnit: Math.max(0, Number.parseInt(weightGramsStr || '0', 10) || 0),
-        coverageMilliPerUnit: parseDecimalToMilli(coverageStr),
+        coverageMilliPerUnit: parseSafeDecimalToMilli(coverageStr),
         allowCutToLength: allowCut,
-        cuttingFeePerCutSatang: parseMoneyInputToMinor(cutFeeStr || '0', currencyCode),
-        minMarginBps: Math.max(0, (Number.parseInt(minMarginPctStr || '0', 10) || 0) * 100),
-        blockBelowCost,
+        cuttingFeePerCutSatang: tryParseNonNegativeMoneyToMinor(cutFeeStr, currencyCode),
+        requireSerialOrLot,
+        defaultWarrantyDays: Math.max(0, Number.parseInt(defaultWarrantyDaysStr || '0', 10) || 0),
+        ...(canManageFloorMargin
+          ? {
+              minMarginBps: Math.max(0, (Number.parseInt(minMarginPctStr || '0', 10) || 0) * 100),
+              blockBelowCost,
+            }
+          : {}),
       });
       await loadData();
       setSpecModalOpen(false);
@@ -167,22 +191,39 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
       await posTransport.upsertVariantUomPack({
         variantId: targetVariantId,
         uomName: uomName.trim(),
-        conversionFactorMilli: Math.max(1, parseDecimalToMilli(uomFactorStr)),
+        conversionFactorMilli: Math.max(1, parseSafeDecimalToMilli(uomFactorStr)),
         barcode: uomBarcode.trim() || null,
-        retailPriceSatang: parseMoneyInputToMinor(uomRetailStr || '0', currencyCode),
+        retailPriceSatang: tryParseNonNegativeMoneyToMinor(uomRetailStr, currencyCode),
         contractorPriceSatang: uomContractorStr.trim()
-          ? parseMoneyInputToMinor(uomContractorStr, currencyCode)
+          ? tryParseNonNegativeMoneyToMinor(uomContractorStr, currencyCode)
           : null,
         wholesalePriceSatang: uomWholesaleStr.trim()
-          ? parseMoneyInputToMinor(uomWholesaleStr, currencyCode)
+          ? tryParseNonNegativeMoneyToMinor(uomWholesaleStr, currencyCode)
           : null,
-        canSell: true,
-        canPurchase: true,
+        canSell: uomCanSell,
+        canPurchase: uomCanPurchase,
       });
       setUomName('');
       setUomBarcode('');
+      setUomWholesaleStr('');
       await loadData();
       onToast(pick('เพิ่มหน่วยขาย (UOM Pack) เรียบร้อยแล้ว', 'ເພີ່ມໜ່ວຍຂາຍສຳເລັດແລ້ວ', 'Added UOM pack'), 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteUomPack = async (pack: VariantUomPackDto) => {
+    setBusy(true);
+    try {
+      await posTransport.deleteVariantUomPack(pack.id);
+      await loadData();
+      onToast(
+        pick(`ลบหน่วยแพ็ก "${pack.uomName}" แล้ว`, `ລຶບໜ່ວຍແພັກ "${pack.uomName}" ແລ້ວ`, `Deleted UOM pack "${pack.uomName}"`),
+        'warn'
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -197,8 +238,8 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
       await posTransport.upsertVariantPriceTier({
         variantId: targetVariantId,
         priceTier: tierType,
-        minQtyMilli: Math.max(1, parseDecimalToMilli(tierMinQtyStr)),
-        unitPriceSatang: parseMoneyInputToMinor(tierPriceStr || '0', currencyCode),
+        minQtyMilli: Math.max(1, parseSafeDecimalToMilli(tierMinQtyStr)),
+        unitPriceSatang: tryParseNonNegativeMoneyToMinor(tierPriceStr, currencyCode),
       });
       await loadData();
       onToast(pick('เพิ่มเรทราคาขั้นบันไดเรียบร้อยแล้ว', 'ເພີ່ມເຣດລາຄາຂັ້ນບັນໄດສຳເລັດແລ້ວ', 'Added price tier rule'), 'success');
@@ -209,14 +250,33 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
     }
   };
 
+  const handleDeletePriceTier = async (tier: VariantPriceTierDto) => {
+    setBusy(true);
+    try {
+      await posTransport.deleteVariantPriceTier(tier.id);
+      await loadData();
+      onToast(pick('ลบเรทราคาขั้นบันไดแล้ว', 'ລຶບເຣດລາຄາຂັ້ນບັນໄດແລ້ວ', 'Deleted price tier rule'), 'warn');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleRunBulkPriceUpdate = async (dryRun: boolean) => {
     setBusy(true);
     try {
-      const value =
-        bulkMode === 'PERCENT_BPS'
-          ? Math.round((Number.parseInt(bulkValueStr || '0', 10) || 0) * 100)
-          : parseMoneyInputToMinor(bulkValueStr.replace(/^-/, '') || '0', currencyCode) *
-            (bulkValueStr.trim().startsWith('-') ? -1 : 1);
+      const cleanedVal = bulkValueStr.trim().replace(/,/g, '');
+      const isNegative = cleanedVal.startsWith('-');
+      const unsignedStr = cleanedVal.replace(/^[+-]/, '');
+      let value = 0;
+      if (bulkMode === 'PERCENT_BPS') {
+        const bpsAbs = parseDecimalStringToScaledInt(unsignedStr || '0', 2);
+        value = isNegative ? -bpsAbs : bpsAbs;
+      } else {
+        const minorAbs = tryParseNonNegativeMoneyToMinor(unsignedStr, currencyCode);
+        value = isNegative ? -minorAbs : minorAbs;
+      }
       const res = await posTransport.executeBulkPriceUpdate({
         ...(bulkCategoryId ? { categoryId: bulkCategoryId } : {}),
         ...(bulkBrand.trim() ? { brand: bulkBrand.trim() } : {}),
@@ -333,21 +393,34 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
       {/* MODAL 1: VARIANT SPECS, YARD BINS & FLOOR MARGIN */}
       <ModalDialog
         open={specModalOpen}
+        canDismiss={!busy}
         onClose={() => setSpecModalOpen(false)}
         ariaLabel={pick('จัดการสเปกและพิกัดลานวัสดุ', 'ຈັດການສະເປັກ ແລະ ພິກັດລານ', 'Variant Specs')}
         maxWidthClass="max-w-2xl"
       >
-        <div className="p-5 space-y-3.5 text-xs">
+        <div className="shrink-0 border-b border-hairline px-5 py-3.5 flex items-center justify-between gap-2">
           <h1 className="font-google-display text-base font-bold text-ink">
             {pick('สเปกวัสดุก่อสร้าง · พิกัดลาน · น้ำหนัก · กฎคุมราคาขั้นต่ำ', 'ສະເປັກວັດສະດຸ · ພິກັດລານ · ນ້ຳໜັກ', 'Construction Specs, Yard Bins & Floor Margin')}
           </h1>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={pick('ปิด', 'ປິດ', 'Close')}
+            onClick={() => setSpecModalOpen(false)}
+            className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3.5 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
-              <label className="block font-semibold mb-1">{pick('เลือกสินค้า', 'ເລືອກສິນຄ້າ', 'Select Product')}</label>
+              <label htmlFor={`${uid}-sp-var`} className="block font-semibold mb-1">{pick('เลือกสินค้า', 'ເລືອກສິນຄ້າ', 'Select Product')}</label>
               <select
+                id={`${uid}-sp-var`}
                 value={specVariantId}
                 onChange={(e) => hydrateSpecForm(e.target.value)}
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusSelect}`}
               >
                 {bootstrap.catalogDetailed.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -357,31 +430,45 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
               </select>
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('ยี่ห้อ (Brand)', 'ຍີ່ຫໍ້ (Brand)', 'Brand')}</label>
+              <label htmlFor={`${uid}-sp-brand`} className="block font-semibold mb-1">{pick('ยี่ห้อ (Brand)', 'ຍີ່ຫໍ້ (Brand)', 'Brand')}</label>
               <input
+                id={`${uid}-sp-brand`}
                 type="text"
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
                 placeholder="SCG / TOA / COTTO"
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('ขนาด / มิติ', 'ຂະໜາດ / ມິຕິ', 'Dimensions')}</label>
+              <label htmlFor={`${uid}-sp-dim`} className="block font-semibold mb-1">{pick('ขนาด / มิติ', 'ຂະໜາດ / ມິຕິ', 'Dimensions')}</label>
               <input
+                id={`${uid}-sp-dim`}
                 type="text"
                 value={dimensionText}
                 onChange={(e) => setDimensionText(e.target.value)}
                 placeholder="60x60cm / 12mm x 10m"
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor={`${uid}-sp-summary`} className="block font-semibold mb-1">{pick('สรุปสเปก / รุ่น / มาตรฐาน (มอก.)', 'ສະຫຼຸບສະເປັກ / ມາດຕະຖານ', 'Spec Summary / Standard')}</label>
+              <input
+                id={`${uid}-sp-summary`}
+                type="text"
+                value={specSummary}
+                onChange={(e) => setSpecSummary(e.target.value)}
+                placeholder={pick('เช่น เหล็กข้ออ้อย SD40 มอก. 24-2559', 'ສະເປັກສິນຄ້າ', 'e.g. Grade SD40 deformed rebar')}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('สถานีจัดของลานวัสดุ', 'ສະຖານີລານວັດສະດຸ', 'Yard Picking Station')}</label>
+              <label htmlFor={`${uid}-sp-station`} className="block font-semibold mb-1">{pick('สถานีจัดของลานวัสดุ', 'ສະຖານີລານວັດສະດຸ', 'Yard Picking Station')}</label>
               <select
+                id={`${uid}-sp-station`}
                 value={yardStation}
                 onChange={(e) => setYardStation(e.target.value as YardStationCode)}
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusSelect}`}
               >
                 <option value="CEMENT_SAND">CEMENT_SAND ({pick('ปูน/ทราย', 'ປູນ/ຊາຍ', 'Cement / Sand')})</option>
                 <option value="STEEL_PIPE">STEEL_PIPE ({pick('เหล็ก/ท่อ', 'ເຫຼັກ/ທໍ່', 'Steel / Pipe')})</option>
@@ -391,159 +478,304 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
               </select>
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('พิกัดช่องเก็บ (Bin Location)', 'ພິກັດຊ່ອງເກັບ', 'Bin Location')}</label>
+              <label htmlFor={`${uid}-sp-bin`} className="block font-semibold mb-1">{pick('พิกัดช่องเก็บ (Bin Location)', 'ພິກັດຊ່ອງເກັບ', 'Bin Location')}</label>
               <input
+                id={`${uid}-sp-bin`}
                 type="text"
                 value={binLocation}
                 onChange={(e) => setBinLocation(e.target.value)}
                 placeholder="YARD-A2-R03"
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('น้ำหนักต่อหน่วยฐาน (กรัม)', 'ນ້ຳໜັກຕໍ່ໜ່ວຍ (ກຣາມ)', 'Weight per Base Unit (g)')}</label>
+              <label htmlFor={`${uid}-sp-wt`} className="block font-semibold mb-1">{pick('น้ำหนักต่อหน่วยฐาน (กรัม)', 'ນ້ຳໜັກຕໍ່ໜ່ວຍ (ກຣາມ)', 'Weight per Base Unit (g)')}</label>
               <input
+                id={`${uid}-sp-wt`}
                 type="text"
+                inputMode="numeric"
                 value={weightGramsStr}
                 onChange={(e) => setWeightGramsStr(e.target.value)}
                 placeholder="50000"
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('พื้นที่ครอบคลุมต่อหน่วย (ตร.ม.)', 'ພື້ນທີ່ຕໍ່ໜ່ວຍ (ຕມ.)', 'Coverage per Unit (sqm)')}</label>
+              <label htmlFor={`${uid}-sp-cov`} className="block font-semibold mb-1">{pick('พื้นที่ครอบคลุมต่อหน่วย (ตร.ม.)', 'ພື້ນທີ່ຕໍ່ໜ່ວຍ (ຕມ.)', 'Coverage per Unit (sqm)')}</label>
               <input
+                id={`${uid}-sp-cov`}
                 type="text"
+                inputMode="decimal"
                 value={coverageStr}
                 onChange={(e) => setCoverageStr(e.target.value)}
                 placeholder="1.44"
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">{pick('กำไรขั้นต่ำเหนือต้นทุน MAC (%)', 'ກຳໄລຂັ້ນຕ່ຳ (%)', 'Min Floor Margin (%)')}</label>
-              <input
-                type="text"
-                value={minMarginPctStr}
-                onChange={(e) => setMinMarginPctStr(e.target.value)}
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div className="flex items-end">
-              <label className="inline-flex items-center gap-2 h-9 cursor-pointer font-semibold">
+              <label className="inline-flex items-center gap-2 min-h-[36px] cursor-pointer font-semibold">
                 <input
                   type="checkbox"
+                  checked={allowCut}
+                  onChange={(e) => setAllowCut(e.target.checked)}
+                />
+                <span>{pick('รองรับบริการสั่งตัดตามความยาว', 'ຮອງຮັບບໍລິການສັ່ງຕັດ', 'Allow Cut-to-Length Service')}</span>
+              </label>
+            </div>
+            <div>
+              <label htmlFor={`${uid}-sp-cutfee`} className="block font-semibold mb-1">{pick('ค่าบริการตัดเริ่มต้นต่อครั้ง', 'ຄ່າບໍລິການຕັດເລີ່ມຕົ້ນ', 'Default Cutting Fee')} ({currencyCode})</label>
+              <input
+                id={`${uid}-sp-cutfee`}
+                type="text"
+                inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
+                value={cutFeeStr}
+                onChange={(e) => setCutFeeStr(e.target.value)}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+            <div className="flex items-end">
+              <label className="inline-flex items-center gap-2 min-h-[36px] cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={requireSerialOrLot}
+                  onChange={(e) => setRequireSerialOrLot(e.target.checked)}
+                />
+                <span>{pick('บังคับกรอก Serial / ล็อต เมื่อขายหน้าร้าน', 'ບັງຄັບປ້ອນ Serial / Lot ເມື່ອຂາຍ', 'Require Serial / Lot on POS Sale')}</span>
+              </label>
+            </div>
+            <div>
+              <label htmlFor={`${uid}-sp-war`} className="block font-semibold mb-1">{pick('ระยะเวลารับประกันเริ่มต้น (วัน)', 'ໄລຍະປະກັນເລີ່ມຕົ້ນ (ວັນ)', 'Default Warranty (Days)')}</label>
+              <input
+                id={`${uid}-sp-war`}
+                type="text"
+                inputMode="numeric"
+                value={defaultWarrantyDaysStr}
+                onChange={(e) => setDefaultWarrantyDaysStr(e.target.value)}
+                placeholder="365"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-sp-margin`} className="block font-semibold mb-1">
+                {pick('กำไรขั้นต่ำเหนือต้นทุน MAC (%)', 'ກຳໄລຂັ້ນຕ່ຳ (%)', 'Min Floor Margin (%)')}
+              </label>
+              <input
+                id={`${uid}-sp-margin`}
+                type="text"
+                inputMode="numeric"
+                disabled={!canManageFloorMargin}
+                value={minMarginPctStr}
+                onChange={(e) => setMinMarginPctStr(e.target.value)}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono disabled:opacity-55 ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+            <div className="flex items-end">
+              <label className="inline-flex items-center gap-2 min-h-[36px] cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  disabled={!canManageFloorMargin}
                   checked={blockBelowCost}
                   onChange={(e) => setBlockBelowCost(e.target.checked)}
                 />
                 <span>{pick('บล็อกขายต่ำกว่าทุน (ต้องใช้ PIN ผู้จัดการ)', 'ບລັອກຂາຍຕ່ຳກວ່າທຶນ', 'Block below-cost sale (require Manager PIN)')}</span>
               </label>
             </div>
+            {!canManageFloorMargin && (
+              <div className="sm:col-span-2 text-[11px] text-ink-muted">
+                {pick(
+                  'หมายเหตุ: การตั้งค่ากำไรขั้นต่ำและกฎบล็อกขายต่ำกว่าทุนสงวนสิทธิ์เฉพาะผู้จัดการ (MANAGER) และเจ้าของร้าน (OWNER)',
+                  'ໝາຍເຫດ: ການຕັ້ງຄ່າກຳໄລຂັ້ນຕ່ຳສະຫງວນສິດໃຫ້ MANAGER ແລະ OWNER ເທົ່ານັ້ນ',
+                  'Note: Floor margin and below-cost guard policies can only be modified by MANAGER or OWNER.'
+                )}
+              </div>
+            )}
           </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-hairline">
-            <button
-              type="button"
-              onClick={() => setSpecModalOpen(false)}
-              className="h-9 rounded-full border border-hairline px-4 font-semibold"
-            >
-              {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleSaveSpec()}
-              className="h-9 rounded-full bg-primary px-5 font-semibold text-white"
-            >
-              {pick('บันทึกสเปก', 'ບັນທຶກສະເປັກ', 'Save Specs')}
-            </button>
-          </div>
+        </div>
+        <div className="shrink-0 border-t border-hairline bg-surface-1/60 px-5 py-3 flex justify-end gap-2 text-xs">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setSpecModalOpen(false)}
+            className={`h-9 rounded-full border border-hairline bg-canvas px-4 font-semibold ${UI_INTERACTION.focusButton}`}
+          >
+            {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleSaveSpec()}
+            className={`h-9 rounded-full bg-primary px-5 font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+          >
+            {pick('บันทึกสเปก', 'ບັນທຶກສະເປັກ', 'Save Specs')}
+          </button>
         </div>
       </ModalDialog>
 
       {/* MODAL 2: MULTI-UOM PACKS & 3-TIER QUANTITY-BREAK RULES */}
       <ModalDialog
         open={uomTierModalOpen}
+        canDismiss={!busy}
         onClose={() => setUomTierModalOpen(false)}
         ariaLabel={pick('จัดการหลายหน่วยขายและราคา 3 ระดับ', 'ຈັດການຫຼາຍໜ່ວຍຂາຍ ແລະ ລາຄາ 3 ລະດັບ', 'Multi-UOM & Price Tiers')}
         maxWidthClass="max-w-3xl"
       >
-        <div className="p-5 space-y-4 text-xs">
+        <div className="shrink-0 border-b border-hairline px-5 py-3.5 flex items-center justify-between gap-2">
           <h1 className="font-google-display text-base font-bold text-ink">
             {pick('หลายหน่วยขาย (Multi-UOM Packs) & ราคา 3 ระดับ / ขั้นบันไดจำนวน', 'ຫຼາຍໜ່ວຍຂາຍ & ລາຄາ 3 ລະດັບ', 'Multi-UOM Packs & 3-Tier Quantity Breaks')}
           </h1>
-          <select
-            value={targetVariantId}
-            onChange={(e) => setTargetVariantId(e.target.value)}
-            className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3"
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={pick('ปิด', 'ປິດ', 'Close')}
+            onClick={() => setUomTierModalOpen(false)}
+            className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
           >
-            {bootstrap.catalogDetailed.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.sku} — {v.itemName} ({v.unitName} · {money(v.priceSatang)})
-              </option>
-            ))}
-          </select>
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4 text-xs">
+          <div>
+            <label htmlFor={`${uid}-ut-var`} className="block font-semibold mb-1">
+              {pick('เลือกสินค้า', 'ເລືອກສິນຄ້າ', 'Select Product')}
+            </label>
+            <select
+              id={`${uid}-ut-var`}
+              value={targetVariantId}
+              onChange={(e) => setTargetVariantId(e.target.value)}
+              className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusSelect}`}
+            >
+              {bootstrap.catalogDetailed.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.sku} — {v.itemName} ({v.unitName} · {money(v.priceSatang)})
+                </option>
+              ))}
+            </select>
+          </div>
 
           {/* UOM Packs */}
-          <div className="rounded-xl border border-hairline p-3 space-y-2">
+          <div className="rounded-xl border border-hairline p-3 space-y-2.5">
             <div className="font-bold text-ink">{pick('1. หน่วยขาย/หน่วยรับเข้าเสริม (เช่น มัด, กล่อง, พาเลท)', '1. ໜ່ວຍຂາຍ/ຮັບເຂົ້າເສີມ', '1. UOM Packs')}</div>
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <input
                 type="text"
+                aria-label={pick('ชื่อหน่วยแพ็ก', 'ຊື່ໜ່ວຍແພັກ', 'Pack UOM name')}
                 value={uomName}
                 onChange={(e) => setUomName(e.target.value)}
                 placeholder={pick('ชื่อหน่วย (มัด/พาเลท)', 'ຊື່ໜ່ວຍ', 'UOM Name')}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2"
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 ${UI_INTERACTION.focusControl}`}
               />
               <input
                 type="text"
+                inputMode="decimal"
+                aria-label={pick('ตัวคูณเทียบหน่วยฐาน', 'ຕົວຄູນທຽບໜ່ວຍຖານ', 'Conversion factor')}
                 value={uomFactorStr}
                 onChange={(e) => setUomFactorStr(e.target.value)}
                 placeholder={pick('ตัวคูณ (เช่น 40)', 'ຕົວຄູນ', 'Factor')}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2 font-mono"
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 font-mono ${UI_INTERACTION.focusControl}`}
               />
               <input
                 type="text"
+                aria-label={pick('บาร์โค้ดแพ็ก', 'ບາໂຄດແພັກ', 'Pack barcode')}
                 value={uomBarcode}
                 onChange={(e) => setUomBarcode(e.target.value)}
                 placeholder={pick('บาร์โค้ดแพ็ก', 'ບາໂຄດແພັກ', 'Pack Barcode')}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2 font-mono"
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 font-mono ${UI_INTERACTION.focusControl}`}
               />
               <input
                 type="text"
+                inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
+                aria-label={pick('ราคาปลีกแพ็ก', 'ລາຄາປີກແພັກ', 'Pack retail price')}
                 value={uomRetailStr}
                 onChange={(e) => setUomRetailStr(e.target.value)}
                 placeholder={pick('ราคาปลีก', 'ລາຄາປີກ', 'Retail')}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2 font-mono"
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 font-mono ${UI_INTERACTION.focusControl}`}
               />
               <input
                 type="text"
+                inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
+                aria-label={pick('ราคาช่างแพ็ก', 'ລາຄາຊ່າງແພັກ', 'Pack contractor price')}
                 value={uomContractorStr}
                 onChange={(e) => setUomContractorStr(e.target.value)}
-                placeholder={pick('ราคาช่าง', 'ລາຄາຊ່າງ', 'Contractor')}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2 font-mono"
+                placeholder={pick('ราคาช่าง (ไม่บังคับ)', 'ລາຄາຊ່າງ', 'Contractor')}
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 font-mono ${UI_INTERACTION.focusControl}`}
               />
+              <input
+                type="text"
+                inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
+                aria-label={pick('ราคาขายส่งแพ็ก', 'ລາຄາຂາຍສົ່ງແພັກ', 'Pack wholesale price')}
+                value={uomWholesaleStr}
+                onChange={(e) => setUomWholesaleStr(e.target.value)}
+                placeholder={pick('ราคาขายส่ง (ไม่บังคับ)', 'ລາຄາສົ່ງ', 'Wholesale')}
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 font-mono ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={uomCanSell}
+                    onChange={(e) => setUomCanSell(e.target.checked)}
+                  />
+                  <span>{pick('เปิดขายหน้าร้าน (POS)', 'ເປີດຂາຍໜ້າຮ້ານ (POS)', 'Sellable on POS')}</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={uomCanPurchase}
+                    onChange={(e) => setUomCanPurchase(e.target.checked)}
+                  />
+                  <span>{pick('เปิดรับเข้าใบ PO', 'ເປີດຮັບເຂົ້າໃບ PO', 'Purchasable on PO')}</span>
+                </label>
+              </div>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleAddUomPack()}
-                className="h-8 rounded bg-primary text-white font-semibold"
+                className={`h-8 rounded-full bg-primary px-4 text-white font-semibold hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
               >
-                + {pick('เพิ่มหน่วย', 'ເພີ່ມໜ່ວຍ', 'Add')}
+                + {pick('เพิ่มหน่วยแพ็ก', 'ເພີ່ມໜ່ວຍແພັກ', 'Add Pack')}
               </button>
             </div>
             <div className="space-y-1">
               {uomPacks
                 .filter((p) => p.variantId === targetVariantId)
                 .map((p) => (
-                  <div key={p.id} className="flex items-center justify-between rounded bg-surface-1 px-2.5 py-1.5">
+                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-surface-1 px-2.5 py-1.5">
                     <span>
-                      <strong>{p.uomName}</strong> (×{p.conversionFactorMilli / 1000}) {p.barcode ? `· BC: ${p.barcode}` : ''}
+                      <strong>{p.uomName}</strong> (×{p.conversionFactorMilli / 1000}){' '}
+                      {p.barcode ? `· BC: ${p.barcode}` : ''}
+                      {!p.canSell ? ` · [${pick('ไม่ขาย POS', 'ບໍ່ຂາຍ POS', 'No POS')}]` : ''}
+                      {!p.canPurchase ? ` · [${pick('ไม่รับ PO', 'ບໍ່ຮັບ PO', 'No PO')}]` : ''}
                     </span>
-                    <span className="font-mono">
-                      R: {money(p.retailPriceSatang)}
-                      {p.contractorPriceSatang !== null ? ` · C: ${money(p.contractorPriceSatang)}` : ''}
-                      {p.wholesalePriceSatang !== null ? ` · W: ${money(p.wholesalePriceSatang)}` : ''}
-                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-mono">
+                        R: {money(p.retailPriceSatang)}
+                        {p.contractorPriceSatang !== null ? ` · C: ${money(p.contractorPriceSatang)}` : ''}
+                        {p.wholesalePriceSatang !== null ? ` · W: ${money(p.wholesalePriceSatang)}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={pick(`ลบหน่วยแพ็ก ${p.uomName}`, `ລຶບໜ່ວຍແພັກ ${p.uomName}`, `Delete UOM pack ${p.uomName}`)}
+                        onClick={() =>
+                          setConfirmAction({
+                            title: pick(`ลบหน่วยแพ็ก "${p.uomName}"?`, `ລຶບໜ່ວຍແພັກ "${p.uomName}"?`, `Delete UOM pack "${p.uomName}"?`),
+                            description: pick(
+                              'หน่วยแพ็กนี้จะไม่สามารถสแกนหรือเลือกในหน้าขายได้อีกต่อไป (บิลเก่ายังคงเดิม)',
+                              'ໜ່ວຍແພັກນີ້ຈະຖືກລຶບອອກຈາກໜ້າຂາຍ',
+                              'This UOM pack will no longer be selectable on POS (historical orders remain intact).'
+                            ),
+                            confirmLabel: pick('ยืนยันลบ', 'ຢືນຢັນລຶບ', 'Delete'),
+                            tone: 'danger',
+                            onConfirm: () => handleDeleteUomPack(p),
+                          })
+                        }
+                        className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-danger hover:bg-danger-soft ${UI_INTERACTION.focusButton}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
                 ))}
             </div>
@@ -554,33 +786,38 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
             <div className="font-bold text-ink">{pick('2. เรทราคา 3 ระดับ & ขั้นบันไดจำนวน (Quantity Breaks)', '2. ເຣດລາຄາ 3 ລະດັບ & ຂັ້ນບັນໄດຈຳນວນ', '2. Tier & Quantity-Break Rules')}</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <select
+                aria-label={pick('ระดับราคา', 'ລະດັບລາຄາ', 'Price tier')}
                 value={tierType}
                 onChange={(e) => setTierType(e.target.value as CustomerPriceTier)}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2"
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 ${UI_INTERACTION.focusSelect}`}
               >
-                <option value="RETAIL">RETAIL</option>
-                <option value="CONTRACTOR">CONTRACTOR</option>
-                <option value="WHOLESALE">WHOLESALE</option>
+                <option value="RETAIL">{pick('เรทปลีก (RETAIL)', 'ລາຄາປີກ (RETAIL)', 'RETAIL')}</option>
+                <option value="CONTRACTOR">{pick('เรทช่าง (CONTRACTOR)', 'ລາຄາຊ່າງ (CONTRACTOR)', 'CONTRACTOR')}</option>
+                <option value="WHOLESALE">{pick('เรทส่ง (WHOLESALE)', 'ລາຄາສົ່ງ (WHOLESALE)', 'WHOLESALE')}</option>
               </select>
               <input
                 type="text"
+                inputMode="decimal"
+                aria-label={pick('จำนวนขั้นต่ำ', 'ຈຳນວນຂັ້ນຕ່ຳ', 'Min quantity')}
                 value={tierMinQtyStr}
                 onChange={(e) => setTierMinQtyStr(e.target.value)}
                 placeholder={pick('ขั้นต่ำ (จำนวน)', 'ຂັ້ນຕ່ຳ', 'Min Qty')}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2 font-mono"
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 font-mono ${UI_INTERACTION.focusControl}`}
               />
               <input
                 type="text"
+                inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
+                aria-label={pick('ราคาต่อหน่วย', 'ລາຄາຕໍ່ໜ່ວຍ', 'Unit price')}
                 value={tierPriceStr}
                 onChange={(e) => setTierPriceStr(e.target.value)}
                 placeholder={pick('ราคาต่อหน่วย', 'ລາຄາຕໍ່ໜ່ວຍ', 'Unit Price')}
-                className="h-8 rounded border border-hairline bg-surface-1 px-2 font-mono"
+                className={`h-8 rounded border border-hairline bg-surface-1 px-2 font-mono ${UI_INTERACTION.focusControl}`}
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleAddPriceTier()}
-                className="h-8 rounded bg-primary text-white font-semibold"
+                className={`h-8 rounded-full bg-primary text-white font-semibold hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
               >
                 + {pick('เพิ่มเรท', 'ເພີ່ມເຣດ', 'Add Rule')}
               </button>
@@ -593,42 +830,77 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
                     <span className="font-semibold">
                       {t.priceTier} (≥ {t.minQtyMilli / 1000})
                     </span>
-                    <span className="font-mono font-bold text-primary">{money(t.unitPriceSatang)}</span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-mono font-bold text-primary">{money(t.unitPriceSatang)}</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={pick(`ลบเรทราคา ${t.priceTier}`, `ລຶບເຣດລາຄາ ${t.priceTier}`, `Delete price tier ${t.priceTier}`)}
+                        onClick={() =>
+                          setConfirmAction({
+                            title: pick(`ลบกฎราคาขั้นบันได ${t.priceTier}?`, `ລຶບກົດລາຄາ ${t.priceTier}?`, `Delete ${t.priceTier} price rule?`),
+                            description: `${t.priceTier} ≥ ${t.minQtyMilli / 1000} → ${money(t.unitPriceSatang)}`,
+                            confirmLabel: pick('ยืนยันลบ', 'ຢືນຢັນລຶບ', 'Delete'),
+                            tone: 'danger',
+                            onConfirm: () => handleDeletePriceTier(t),
+                          })
+                        }
+                        className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-danger hover:bg-danger-soft ${UI_INTERACTION.focusButton}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
                 ))}
             </div>
           </div>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setUomTierModalOpen(false)}
-              className="h-9 rounded-full border border-hairline px-5 font-semibold"
-            >
-              {pick('ปิด', 'ປິດ', 'Close')}
-            </button>
-          </div>
+        </div>
+        <div className="shrink-0 border-t border-hairline bg-surface-1/60 px-5 py-3 flex justify-end text-xs">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setUomTierModalOpen(false)}
+            className={`h-9 rounded-full border border-hairline bg-canvas px-5 font-semibold ${UI_INTERACTION.focusButton}`}
+          >
+            {pick('ปิด', 'ປິດ', 'Close')}
+          </button>
         </div>
       </ModalDialog>
 
       {/* MODAL 3: BULK PRICE UPDATE */}
       <ModalDialog
         open={bulkModalOpen}
+        canDismiss={!busy}
         onClose={() => setBulkModalOpen(false)}
         ariaLabel={pick('ปรับราคาสินค้าเป็นกลุ่ม', 'ປັບລາຄາສິນຄ້າເປັນກຸ່ມ', 'Bulk Price Update')}
         maxWidthClass="max-w-2xl"
       >
-        <div className="p-5 space-y-4 text-xs">
+        <div className="shrink-0 border-b border-hairline px-5 py-3.5 flex items-center justify-between gap-2">
           <h1 className="font-google-display text-base font-bold text-ink">
             {pick('ปรับราคาสินค้าเป็นกลุ่มตามหมวด / ยี่ห้อ (Bulk Price Update)', 'ປັບລາຄາສິນຄ້າເປັນກຸ່ມ (Bulk Price Update)', 'Bulk Price Update by Category / Brand')}
           </h1>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={pick('ปิด', 'ປິດ', 'Close')}
+            onClick={() => setBulkModalOpen(false)}
+            className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
-              <label className="block font-semibold mb-1">{pick('กรองตามหมวดหมู่', 'ກັ່ນຕອງຕາມໝວດໝູ່', 'Category Filter')}</label>
+              <label htmlFor={`${uid}-bk-cat`} className="block font-semibold mb-1">{pick('กรองตามหมวดหมู่', 'ກັ່ນຕອງຕາມໝວດໝູ່', 'Category Filter')}</label>
               <select
+                id={`${uid}-bk-cat`}
                 value={bulkCategoryId}
-                onChange={(e) => setBulkCategoryId(e.target.value)}
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5"
+                onChange={(e) => {
+                  setBulkCategoryId(e.target.value);
+                  setBulkPreview(null);
+                }}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5 ${UI_INTERACTION.focusSelect}`}
               >
                 <option value="">{pick('ทุกหมวดหมู่', 'ທຸກໝວດໝູ່', 'All Categories')}</option>
                 {bootstrap.categories.map((c) => (
@@ -639,38 +911,79 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
               </select>
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('กรองตามยี่ห้อ (Brand)', 'ກັ່ນຕອງຕາມຍີ່ຫໍ້', 'Brand Filter (optional)')}</label>
+              <label htmlFor={`${uid}-bk-brand`} className="block font-semibold mb-1">{pick('กรองตามยี่ห้อ (Brand)', 'ກັ່ນຕອງຕາມຍີ່ຫໍ້', 'Brand Filter (optional)')}</label>
               <input
+                id={`${uid}-bk-brand`}
                 type="text"
                 value={bulkBrand}
-                onChange={(e) => setBulkBrand(e.target.value)}
+                onChange={(e) => {
+                  setBulkBrand(e.target.value);
+                  setBulkPreview(null);
+                }}
                 placeholder="SCG / TOA"
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5"
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5 ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('รูปแบบการปรับราคา', 'ຮູບແບບການປັບລາຄາ', 'Adjustment Mode')}</label>
+              <label htmlFor={`${uid}-bk-mode`} className="block font-semibold mb-1">{pick('รูปแบบการปรับราคา', 'ຮູບແບບການປັບລາຄາ', 'Adjustment Mode')}</label>
               <select
+                id={`${uid}-bk-mode`}
                 value={bulkMode}
-                onChange={(e) => setBulkMode(e.target.value as 'DELTA_SATANG' | 'PERCENT_BPS')}
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5"
+                onChange={(e) => {
+                  setBulkMode(e.target.value as 'DELTA_SATANG' | 'PERCENT_BPS');
+                  setBulkPreview(null);
+                }}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5 ${UI_INTERACTION.focusSelect}`}
               >
                 <option value="PERCENT_BPS">{pick('ปรับเป็นเปอร์เซ็นต์ (%)', 'ປັບເປັນເປີເຊັນ (%)', 'Percentage (%)')}</option>
                 <option value="DELTA_SATANG">{pick(`บวก/ลบ จำนวนเงิน (${currencyCode})`, `ບວກ/ລົບ ຈຳນວນເງິນ (${currencyCode})`, `Fixed Delta (${currencyCode})`)}</option>
               </select>
             </div>
             <div>
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${uid}-bk-val`} className="block font-semibold mb-1">
                 {bulkMode === 'PERCENT_BPS'
-                  ? pick('ค่าเปอร์เซ็นต์ (เช่น 5 หรือ -3)', 'ຄ່າເປີເຊັນ (ເຊັ່ນ 5 ຫຼື -3)', 'Percent (e.g. 5 or -3)')
+                  ? pick('ค่าเปอร์เซ็นต์ (เช่น 5 หรือ -2.5)', 'ຄ່າເປີເຊັນ (ເຊັ່ນ 5 ຫຼື -2.5)', 'Percent (e.g. 5 or -2.5)')
                   : pick(`ส่วนต่างราคา (${currencyCode})`, `ສ່ວນຕ່າງລາຄາ (${currencyCode})`, `Delta (${currencyCode})`)}
               </label>
               <input
+                id={`${uid}-bk-val`}
                 type="text"
                 value={bulkValueStr}
-                onChange={(e) => setBulkValueStr(e.target.value)}
-                className="w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5 font-mono"
+                onChange={(e) => {
+                  setBulkValueStr(e.target.value);
+                  setBulkPreview(null);
+                }}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5 font-mono ${UI_INTERACTION.focusControl}`}
               />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor={`${uid}-bk-round`} className="block font-semibold mb-1">
+                {pick('การปัดเศษราคาใหม่', 'ການປັດເສດລາຄາໃໝ່', 'Price Rounding Step')}
+              </label>
+              <select
+                id={`${uid}-bk-round`}
+                value={bulkRoundingStr}
+                onChange={(e) => {
+                  setBulkRoundingStr(e.target.value);
+                  setBulkPreview(null);
+                }}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-2.5 ${UI_INTERACTION.focusSelect}`}
+              >
+                <option value="0">{pick('ไม่ปัดเศษ', 'ບໍ່ປັດເສດ', 'No rounding')}</option>
+                {currencyCode === 'LAK' ? (
+                  <>
+                    <option value="50000">{pick('ปัดเต็ม 500 ₭', 'ປັດເຕັມ 500 ₭', 'Nearest 500 ₭')}</option>
+                    <option value="100000">{pick('ปัดเต็ม 1,000 ₭', 'ປັດເຕັມ 1,000 ₭', 'Nearest 1,000 ₭')}</option>
+                    <option value="500000">{pick('ปัดเต็ม 5,000 ₭', 'ປັດເຕັມ 5,000 ₭', 'Nearest 5,000 ₭')}</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="100">{pick('ปัดเต็ม 1 บาท', 'ປັດເຕັມ 1 ບາດ', 'Nearest 1 THB')}</option>
+                    <option value="500">{pick('ปัดเต็ม 5 บาท', 'ປັດເຕັມ 5 ບາດ', 'Nearest 5 THB')}</option>
+                    <option value="1000">{pick('ปัดเต็ม 10 บาท', 'ປັດເຕັມ 10 ບາດ', 'Nearest 10 THB')}</option>
+                  </>
+                )}
+              </select>
             </div>
           </div>
 
@@ -698,34 +1011,65 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
               </table>
             </div>
           )}
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-hairline">
-            <button
-              type="button"
-              onClick={() => setBulkModalOpen(false)}
-              className="h-9 rounded-full border border-hairline px-4 font-semibold"
-            >
-              {pick('ปิด', 'ປິດ', 'Close')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleRunBulkPriceUpdate(true)}
-              className="h-9 rounded-full border border-primary text-primary px-4 font-semibold"
-            >
-              {pick('จำลองตัวอย่าง (Dry-Run)', 'ຈຳລອງຕົວຢ່າງ (Dry-Run)', 'Preview Dry-Run')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleRunBulkPriceUpdate(false)}
-              className="h-9 rounded-full bg-primary px-5 font-semibold text-white"
-            >
-              {pick('ยืนยันปรับราคาจริง', 'ຢືນຢັນປັບລາຄາຈິງ', 'Apply Bulk Update')}
-            </button>
-          </div>
+        </div>
+        <div className="shrink-0 border-t border-hairline bg-surface-1/60 px-5 py-3 flex flex-wrap justify-end gap-2 text-xs">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setBulkModalOpen(false)}
+            className={`h-9 rounded-full border border-hairline bg-canvas px-4 font-semibold ${UI_INTERACTION.focusButton}`}
+          >
+            {pick('ปิด', 'ປິດ', 'Close')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleRunBulkPriceUpdate(true)}
+            className={`h-9 rounded-full border border-primary bg-canvas text-primary px-4 font-semibold hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
+          >
+            {pick('จำลองตัวอย่าง (Dry-Run)', 'ຈຳລອງຕົວຢ່າງ (Dry-Run)', 'Preview Dry-Run')}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !bulkPreview || bulkPreview.updatedVariantsCount === 0}
+            onClick={() =>
+              setConfirmAction({
+                title: pick(
+                  `ยืนยันปรับราคาสินค้าจริง ${bulkPreview?.updatedVariantsCount ?? 0} รายการ?`,
+                  `ຢືນຢັນປັບລາຄາສິນຄ້າຈິງ ${bulkPreview?.updatedVariantsCount ?? 0} ລາຍການ?`,
+                  `Apply bulk price update to ${bulkPreview?.updatedVariantsCount ?? 0} items?`
+                ),
+                description: pick(
+                  'ราคาปลีก แพ็ก และเรทราคา 3 ระดับของสินค้าในตัวอย่างจะถูกอัปเดตทันที',
+                  'ລາຄາປີກ ແພັກ ແລະ ເຣດລາຄາ 3 ລະດັບຈະຖືກອັບເດດທັນທີ',
+                  'Retail, UOM pack, and 3-tier prices for all previewed items will be updated immediately.'
+                ),
+                confirmLabel: pick('ยืนยันปรับราคาจริง', 'ຢືນຢັນປັບລາຄາຈິງ', 'Apply Prices'),
+                tone: 'primary',
+                onConfirm: () => handleRunBulkPriceUpdate(false),
+              })
+            }
+            className={`h-9 rounded-full bg-primary px-5 font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+          >
+            {pick('ยืนยันปรับราคาจริง', 'ຢືນຢັນປັບລາຄາຈິງ', 'Apply Bulk Update')}
+          </button>
         </div>
       </ModalDialog>
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title ?? ''}
+        description={confirmAction?.description ?? ''}
+        confirmLabel={confirmAction?.confirmLabel ?? pick('ยืนยัน', 'ຢືນຢັນ', 'Confirm')}
+        tone={confirmAction?.tone ?? 'primary'}
+        busy={busy}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          const action = confirmAction;
+          setConfirmAction(null);
+          if (action) void action.onConfirm();
+        }}
+      />
     </div>
   );
 };

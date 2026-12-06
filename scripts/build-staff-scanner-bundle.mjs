@@ -33,7 +33,7 @@ await esbuild.build({
   platform: 'browser',
   minify: true,
   charset: 'utf8',
-  logLevel: 'silent',
+  logLevel: 'warning',
 });
 
 const sizeBytes = fs.statSync(outFile).size;

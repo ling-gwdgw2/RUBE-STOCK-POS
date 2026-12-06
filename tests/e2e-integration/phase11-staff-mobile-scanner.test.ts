@@ -9,6 +9,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as tls from 'node:tls';
@@ -19,6 +20,19 @@ import { parseMasterCatalogCsv } from '../../packages/shared-contracts/src/staff
 // Minimal valid 1x1 PNG data URL for deterministic image upload tests
 const TINY_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII=';
+
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 function httpsRequestInsecure(
   urlStr: string,
@@ -579,6 +593,53 @@ describe('Phase 11: Staff Mobile Barcode Scanner, Local HTTPS, 3-Tier Lookup & D
         const stateRes = await fetch(`${posBase}/api/staff-scanner/state`, { headers: hdrs });
         assert.equal(stateRes.status, 403);
       }
+
+      // Regression: Signed `/api/staff-scanner/draft-image/:id?sig=...` works in <img> without Bearer header,
+      // while unsigned or forged `?sig=` returns 401 under enforceApiSessionAuth: true.
+      const cfgPayload = (await cfgRes.json()) as { status: { pairingCode: string } };
+      const pairRes = await httpsRequestInsecure(`https://127.0.0.1:${staffPort}/staff-api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairingCode: cfgPayload.status.pairingCode, deviceName: 'Phone 11E' }),
+      });
+      const { deviceToken } = pairRes.json() as { deviceToken: string };
+      const bootOwner = (await (await fetch(`${posBase}/api/bootstrap`, { headers: ownerHeaders })).json()) as {
+        categories: Array<{ id: string }>;
+      };
+      const draftSub = await httpsRequestInsecure(`https://127.0.0.1:${staffPort}/staff-api/drafts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Staff-Device-Token': deviceToken },
+        body: JSON.stringify({
+          mode: 'CREATE',
+          barcode: '8851110009991',
+          itemName: 'Signed Img Draft',
+          categoryId: bootOwner.categories[0]!.id,
+          unitName: 'ชิ้น',
+          priceSatang: 1_500,
+          costMicroBaht: 10_000_000,
+          receiveQtyMilli: 5_000,
+          imageDataUrl: TINY_PNG_DATA_URL,
+        }),
+      });
+      assert.equal(draftSub.status, 201);
+
+      const ownerState = (await (
+        await fetch(`${posBase}/api/staff-scanner/state`, { headers: ownerHeaders })
+      ).json()) as { drafts: Array<{ draftId: string; draftImageUrl?: string | null }> };
+      const d = ownerState.drafts[0]!;
+      assert.ok(d.draftImageUrl?.includes('?sig='), 'Desktop state must include HMAC-signed draftImageUrl');
+
+      const unsignedImg = await fetch(`${posBase}/api/staff-scanner/draft-image/${encodeURIComponent(d.draftId)}`);
+      assert.equal(unsignedImg.status, 401, 'Unsigned draft-image without Bearer token must return 401');
+
+      const forgedImg = await fetch(
+        `${posBase}/api/staff-scanner/draft-image/${encodeURIComponent(d.draftId)}?sig=${'0'.repeat(32)}`
+      );
+      assert.equal(forgedImg.status, 401, 'Forged draft-image signature must return 401');
+
+      const signedImg = await fetch(`${posBase}${d.draftImageUrl}`);
+      assert.equal(signedImg.status, 200, 'Valid HMAC-signed draftImageUrl must render cleanly in <img> without Bearer header');
+      assert.equal(signedImg.headers.get('content-type'), 'image/png');
     } finally {
       await app.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -781,6 +842,547 @@ describe('Phase 11: Staff Mobile Barcode Scanner, Local HTTPS, 3-Tier Lookup & D
         spaSource.includes("tr('submitUpdateBtn')"),
         'Submit finally block must restore UPDATE button label when applicable'
       );
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('11G. Regression: UPDATE draft preserves metadata & SKU-match barcode, computes atomic MAC, and supports zero-qty metadata update', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-p11-11g-'));
+    const app = new RubePosInteractiveAppServer({
+      dbPath: path.join(tmpDir, 'pos.db'),
+      requireFirstRunWizard: false,
+      enforceApiSessionAuth: false,
+    });
+
+    try {
+      const { url: posBase } = await app.start(0, '127.0.0.1');
+      const staffPort = await getFreePort();
+      const cfgRes = await fetch(`${posBase}/api/staff-scanner/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true, port: staffPort, useHttps: true }),
+      });
+      const cfgBody = (await cfgRes.json()) as { status: { pairingCode: string } };
+      const staffBase = `https://127.0.0.1:${staffPort}`;
+
+      const pairRes = await httpsRequestInsecure(`${staffBase}/staff-api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairingCode: cfgBody.status.pairingCode, deviceName: 'Phone 11G' }),
+      });
+      const { deviceToken } = pairRes.json() as { deviceToken: string };
+      const staffHeaders = {
+        'Content-Type': 'application/json',
+        'X-Staff-Device-Token': deviceToken,
+      };
+
+      // Seed weighted-scale item with custom variantName, thresholds, barcode & initial 10kg @ 100 THB/kg
+      const seedRes = await fetch(`${posBase}/api/catalog/variant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          itemName: 'หมูสามชั้นสด',
+          variantName: 'เกรดพรีเมียม',
+          sku: 'PORK-PREM-01',
+          barcode: '8851100990011',
+          unitName: 'กก.',
+          priceSatang: 18_000,
+          defaultPurchaseCostMicroBaht: 100_000_000,
+          initialStockMilli: 10_000,
+          isWeightedScale: true,
+          lowStockThresholdMilli: 25_000,
+          optimalStockMilli: 80_000,
+        }),
+      });
+      assert.equal(seedRes.status, 200);
+      const seeded = ((await seedRes.json()) as { variant: { id: string; categoryId: string } }).variant;
+
+      // Scan by SKU (`PORK-PREM-01`), submit UPDATE receiving +10kg @ 200 THB/kg -> MAC must become 150 THB/kg (150,000,000)
+      const lookupBySku = await httpsRequestInsecure(`${staffBase}/staff-api/lookup?barcode=pork-prem-01`, {
+        headers: staffHeaders,
+      });
+      assert.equal(lookupBySku.status, 200);
+      const skuLookupBody = lookupBySku.json() as {
+        tier: string;
+        existingVariant?: { id: string; costMicroBaht: number };
+      };
+      assert.equal(skuLookupBody.tier, 'LOCAL_STORE');
+      assert.equal(skuLookupBody.existingVariant?.id, seeded.id);
+      assert.equal(skuLookupBody.existingVariant?.costMicroBaht, 100_000_000);
+
+      const draft1Res = await httpsRequestInsecure(`${staffBase}/staff-api/drafts`, {
+        method: 'POST',
+        headers: staffHeaders,
+        body: JSON.stringify({
+          mode: 'UPDATE',
+          existingVariantId: seeded.id,
+          barcode: 'PORK-PREM-01',
+          itemName: 'หมูสามชั้นสด (อัปเดต)',
+          categoryId: seeded.categoryId,
+          unitName: 'กก.',
+          priceSatang: 19_000,
+          costMicroBaht: 200_000_000,
+          receiveQtyMilli: 10_000,
+          lookupSource: 'LOCAL_STORE',
+        }),
+      });
+      assert.equal(draft1Res.status, 201);
+      const draft1Id = (draft1Res.json() as { draft: { draftId: string } }).draft.draftId;
+
+      const approve1 = await fetch(`${posBase}/api/staff-scanner/drafts/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId: draft1Id }),
+      });
+      assert.equal(approve1.status, 200);
+      const approve1Body = (await approve1.json()) as {
+        variant: {
+          variantName: string;
+          barcode: string;
+          isWeightedScale: boolean;
+          lowStockThresholdMilli: number;
+          optimalStockMilli: number;
+          inStockMilli: number;
+          averageCostMicroBaht: number;
+        };
+      };
+      assert.equal(approve1Body.variant.variantName, 'เกรดพรีเมียม', 'UPDATE must preserve variantName');
+      assert.equal(approve1Body.variant.barcode, '8851100990011', 'SKU-match UPDATE must preserve original barcode');
+      assert.equal(approve1Body.variant.isWeightedScale, true, 'UPDATE must preserve isWeightedScale');
+      assert.equal(approve1Body.variant.lowStockThresholdMilli, 25_000, 'UPDATE must preserve lowStockThresholdMilli');
+      assert.equal(approve1Body.variant.optimalStockMilli, 80_000, 'UPDATE must preserve optimalStockMilli');
+      assert.equal(approve1Body.variant.inStockMilli, 20_000, 'Atomic commit must return updated 20kg stock');
+      assert.equal(approve1Body.variant.averageCostMicroBaht, 150_000_000, 'Atomic MAC must equal (10*100 + 10*200)/20 = 150 THB');
+
+      // Zero-qty UPDATE draft (price-only update) MUST be accepted (201) and approved without changing stock
+      const zeroQtyDraft = await httpsRequestInsecure(`${staffBase}/staff-api/drafts`, {
+        method: 'POST',
+        headers: staffHeaders,
+        body: JSON.stringify({
+          mode: 'UPDATE',
+          existingVariantId: seeded.id,
+          barcode: '8851100990011',
+          itemName: 'หมูสามชั้นสด (ปรับราคา)',
+          categoryId: seeded.categoryId,
+          unitName: 'กก.',
+          priceSatang: 19_500,
+          costMicroBaht: 150_000_000,
+          receiveQtyMilli: 0,
+          lookupSource: 'LOCAL_STORE',
+        }),
+      });
+      assert.equal(zeroQtyDraft.status, 201, 'Zero-qty UPDATE draft must be permitted');
+      const zeroDraftId = (zeroQtyDraft.json() as { draft: { draftId: string } }).draft.draftId;
+      const approveZero = await fetch(`${posBase}/api/staff-scanner/drafts/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId: zeroDraftId }),
+      });
+      assert.equal(approveZero.status, 200);
+      const approveZeroBody = (await approveZero.json()) as { variant: { priceSatang: number; inStockMilli: number } };
+      assert.equal(approveZeroBody.variant.priceSatang, 19_500);
+      assert.equal(approveZeroBody.variant.inStockMilli, 20_000);
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('11H. Cross-Mode Regression: Construction variant_uom_packs.barcode Tier-1 lookup, Pack-to-Base stock/MAC receive & HTTP 409 CREATE block', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-p11-11h-'));
+    const app = new RubePosInteractiveAppServer({
+      dbPath: path.join(tmpDir, 'pos.db'),
+      requireFirstRunWizard: false,
+      enforceApiSessionAuth: false,
+    });
+
+    try {
+      const { url: posBase } = await app.start(0, '127.0.0.1');
+      const staffPort = await getFreePort();
+      const cfgRes = await fetch(`${posBase}/api/staff-scanner/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true, port: staffPort, useHttps: true }),
+      });
+      const cfgBody = (await cfgRes.json()) as { status: { pairingCode: string } };
+      const staffBase = `https://127.0.0.1:${staffPort}`;
+
+      const pairRes = await httpsRequestInsecure(`${staffBase}/staff-api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairingCode: cfgBody.status.pairingCode, deviceName: 'Yard Phone 11H' }),
+      });
+      const { deviceToken } = pairRes.json() as { deviceToken: string };
+      const staffHeaders = {
+        'Content-Type': 'application/json',
+        'X-Staff-Device-Token': deviceToken,
+      };
+
+      // Seed cement bag (base unit = ถุง, initial 40 bags @ 120 THB/bag) + Pallet pack (1 พาเลต = 40 ถุง, barcode 8850004040404)
+      const cementRes = await fetch(`${posBase}/api/catalog/variant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          itemName: 'ปูนซีเมนต์ 50 กก.',
+          sku: 'CEM-50',
+          barcode: '8850001010101',
+          unitName: 'ถุง',
+          priceSatang: 15_000,
+          defaultPurchaseCostMicroBaht: 120_000_000,
+          initialStockMilli: 40_000,
+        }),
+      });
+      const cement = ((await cementRes.json()) as { variant: { id: string; categoryId: string } }).variant;
+
+      const packRes = await fetch(`${posBase}/api/construction/uom-packs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          variantId: cement.id,
+          uomName: 'พาเลต',
+          conversionFactorMilli: 40_000,
+          barcode: '8850004040404',
+          retailPriceSatang: 560_000,
+          contractorPriceSatang: 540_000,
+          wholesalePriceSatang: 520_000,
+          canSell: true,
+          canPurchase: true,
+        }),
+      });
+      assert.equal(packRes.status, 200);
+
+      // 1. Scanning pallet barcode hits Tier 1 (`LOCAL_STORE`) with parent variant + `matchedUomPack`
+      const packLookup = await httpsRequestInsecure(`${staffBase}/staff-api/lookup?barcode=8850004040404`, {
+        headers: staffHeaders,
+      });
+      assert.equal(packLookup.status, 200);
+      const packLookupBody = packLookup.json() as {
+        tier: string;
+        existingVariant?: { id: string; unitName: string };
+        matchedUomPack?: { id: string; uomName: string; conversionFactorMilli: number; barcode: string };
+      };
+      assert.equal(packLookupBody.tier, 'LOCAL_STORE');
+      assert.equal(packLookupBody.existingVariant?.id, cement.id);
+      assert.equal(packLookupBody.matchedUomPack?.uomName, 'พาเลต');
+      assert.equal(packLookupBody.matchedUomPack?.conversionFactorMilli, 40_000);
+
+      // 2. Submitting UPDATE draft for 2 pallets @ 5,200 THB/pallet (= 130 THB/bag) converts to +80 bags on approval!
+      //    New stock = 40 + 80 = 120 bags; new base MAC = (40*120 + 80*130)/120 = 126.666667 THB
+      const receivePackDraft = await httpsRequestInsecure(`${staffBase}/staff-api/drafts`, {
+        method: 'POST',
+        headers: staffHeaders,
+        body: JSON.stringify({
+          mode: 'UPDATE',
+          existingVariantId: cement.id,
+          matchedUomPack: packLookupBody.matchedUomPack,
+          barcode: '8850004040404',
+          itemName: 'ปูนซีเมนต์ 50 กก.',
+          categoryId: cement.categoryId,
+          unitName: 'พาเลต',
+          priceSatang: 560_000,
+          costMicroBaht: 5_200_000_000, // 5,200 THB per pallet (40 bags -> 130 THB/bag)
+          receiveQtyMilli: 2_000, // 2 pallets
+          lookupSource: 'LOCAL_STORE',
+        }),
+      });
+      assert.equal(receivePackDraft.status, 201);
+      const packDraftId = (receivePackDraft.json() as { draft: { draftId: string } }).draft.draftId;
+
+      const approvePack = await fetch(`${posBase}/api/staff-scanner/drafts/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId: packDraftId }),
+      });
+      assert.equal(approvePack.status, 200);
+      const approvePackBody = (await approvePack.json()) as {
+        variant: { barcode: string; unitName: string; priceSatang: number; inStockMilli: number; averageCostMicroBaht: number };
+      };
+      assert.equal(approvePackBody.variant.barcode, '8850001010101', 'Parent variant base barcode must stay intact');
+      assert.equal(approvePackBody.variant.unitName, 'ถุง', 'Parent base unitName must stay intact');
+      assert.equal(approvePackBody.variant.priceSatang, 15_000, 'Parent base unit retail price must stay intact');
+      assert.equal(approvePackBody.variant.inStockMilli, 120_000, '2 pallets × 40 bags must add +80 bags to 40 = 120 bags');
+      assert.equal(approvePackBody.variant.averageCostMicroBaht, 126_666_667);
+
+      // 3. Submitting a rogue CREATE draft using the UOM pack barcode MUST be blocked with HTTP 409 on approval!
+      const rogueCreate = await httpsRequestInsecure(`${staffBase}/staff-api/drafts`, {
+        method: 'POST',
+        headers: staffHeaders,
+        body: JSON.stringify({
+          mode: 'CREATE',
+          barcode: '8850004040404',
+          itemName: 'Duplicate Pallet Item',
+          categoryId: cement.categoryId,
+          unitName: 'พาเลต',
+          priceSatang: 560_000,
+          costMicroBaht: 5_000_000_000,
+          receiveQtyMilli: 1_000,
+          imageDataUrl: TINY_PNG_DATA_URL,
+          lookupSource: 'MANUAL',
+        }),
+      });
+      assert.equal(rogueCreate.status, 201);
+      const rogueId = (rogueCreate.json() as { draft: { draftId: string } }).draft.draftId;
+
+      const approveRogue = await fetch(`${posBase}/api/staff-scanner/drafts/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId: rogueId }),
+      });
+      assert.equal(approveRogue.status, 409, 'Approving CREATE draft colliding with variant_uom_packs.barcode must fail HTTP 409');
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('11I. Regression: RFC 4180 CSV parser, Multi-Outlet routing, SKU auto-disambiguation, binary draft-images & clientSubmissionKey idempotency', async () => {
+    // 1. RFC 4180 CSV edge cases
+    // 1a. Header-less CSV starting with numeric barcode and "Green Bean" MUST NOT treat row 0 as header ("ean" false positive)
+    const greenBeanCsv = '8850001112223,Green Bean Coffee,pack\n8850001112224,PVC Pipe 4",pcs\n';
+    const parsedNoHdr = parseMasterCatalogCsv(greenBeanCsv);
+    assert.equal(parsedNoHdr.length, 2, '"Green Bean" and unquoted inch mark 4" must both parse cleanly');
+    assert.equal(parsedNoHdr[0]!.itemName, 'Green Bean Coffee');
+    assert.equal(parsedNoHdr[1]!.itemName, 'PVC Pipe 4"');
+
+    // 1b. Semicolon delimiter + multi-line quoted value + `brand_name,product_name` priority
+    const semiCsv = 'barcode;brand_name;product_name;unit\n8859991110001;SCG;"Cement\n50kg Bag";ถุง\n';
+    const parsedSemi = parseMasterCatalogCsv(semiCsv);
+    assert.equal(parsedSemi.length, 1);
+    assert.equal(parsedSemi[0]!.itemName, 'Cement 50kg Bag');
+    assert.equal(parsedSemi[0]!.brand, 'SCG');
+    assert.equal(parsedSemi[0]!.unitName, 'ถุง');
+
+    // 2. Live E2E: Binary draft-images (ZERO data:image/ in state JSON even while PENDING!), idempotency, multi-outlet & SKU collision
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-p11-11i-'));
+    const app = new RubePosInteractiveAppServer({
+      dbPath: path.join(tmpDir, 'pos.db'),
+      requireFirstRunWizard: false,
+      enforceApiSessionAuth: false,
+    });
+
+    try {
+      const { url: posBase } = await app.start(0, '127.0.0.1');
+      const branchId = 'OUTLET-BR02';
+      await app.ipc.registerOutlet({ id: branchId, code: 'BR-02', name: 'สาขา 2', isWarehouse: false });
+      const staffPort = await getFreePort();
+
+      // Configure defaultOutletId = branchId
+      const cfgRes = await fetch(`${posBase}/api/staff-scanner/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: true,
+          port: staffPort,
+          useHttps: true,
+          defaultOutletId: branchId,
+          customHostOverride: 'https://192.168.10.25:9999/staff',
+        }),
+      });
+      assert.equal(cfgRes.status, 200);
+      const cfgBody = (await cfgRes.json()) as {
+        config: { customHostOverride: string; defaultOutletId: string };
+        status: { pairingCode: string };
+      };
+      assert.equal(cfgBody.config.customHostOverride, '192.168.10.25', 'customHostOverride must strip scheme/port/path');
+      assert.equal(cfgBody.config.defaultOutletId, branchId);
+
+      const staffBase = `https://127.0.0.1:${staffPort}`;
+      const pairRes = await httpsRequestInsecure(`${staffBase}/staff-api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairingCode: cfgBody.status.pairingCode, deviceName: 'Phone 11I' }),
+      });
+      const { deviceToken } = pairRes.json() as { deviceToken: string };
+      const staffHeaders = {
+        'Content-Type': 'application/json',
+        'X-Staff-Device-Token': deviceToken,
+      };
+      const sess = (await httpsRequestInsecure(`${staffBase}/staff-api/session`, { headers: staffHeaders })).json() as {
+        outletId: string;
+        categories: Array<{ id: string }>;
+      };
+      assert.equal(sess.outletId, branchId, 'Staff session must route to configured defaultOutletId');
+      const catId = sess.categories[0]!.id;
+
+      // Submit same draft twice with identical clientSubmissionKey -> idempotent return of same draftId
+      const payload = JSON.stringify({
+        mode: 'CREATE',
+        barcode: '8852223334445',
+        sku: 'AUTO-COL-01',
+        itemName: 'Draft Binary Photo Item',
+        categoryId: catId,
+        unitName: 'ชิ้น',
+        priceSatang: 3_000,
+        costMicroBaht: 15_000_000,
+        receiveQtyMilli: 5_000,
+        imageDataUrl: TINY_PNG_DATA_URL,
+        clientSubmissionKey: 'IDEM-MOBILE-KEY-1',
+      });
+      const d1 = await httpsRequestInsecure(`${staffBase}/staff-api/drafts`, {
+        method: 'POST',
+        headers: staffHeaders,
+        body: payload,
+      });
+      const d2 = await httpsRequestInsecure(`${staffBase}/staff-api/drafts`, {
+        method: 'POST',
+        headers: staffHeaders,
+        body: payload,
+      });
+      assert.equal(d1.status, 201);
+      assert.equal(d2.status, 201);
+      const id1 = (d1.json() as { draft: { draftId: string; draftImageUrl: string } }).draft;
+      const id2 = (d2.json() as { draft: { draftId: string } }).draft;
+      assert.equal(id1.draftId, id2.draftId, 'Identical clientSubmissionKey must deduplicate draft');
+      assert.ok(id1.draftImageUrl?.startsWith('/staff-api/draft-image/'));
+
+      // Verify state JSON on disk contains ZERO inline base64 even WHILE PENDING!
+      const rawJsonWhilePending = fs.readFileSync(path.join(tmpDir, 'staff-scanner-state.json'), 'utf8');
+      assert.equal(rawJsonWhilePending.includes('data:image/'), false, 'Pending photos must be stored as binary files in draft-images/, not inline JSON base64');
+      assert.ok(fs.existsSync(path.join(tmpDir, 'draft-images')), 'draft-images directory must exist');
+
+      // Seed existing item with SKU `AUTO-COL-01` -> approving draft must auto-disambiguate SKU (e.g. AUTO-COL-01-2) instead of crashing!
+      await app.ipc.upsertCatalogVariant({
+        outletId: branchId,
+        itemName: 'Existing SKU Holder',
+        sku: 'AUTO-COL-01',
+        barcode: '8859999999991',
+        unitName: 'ชิ้น',
+        priceSatang: 2_000,
+        defaultPurchaseCostMicroBaht: 10_000_000,
+      });
+      const approveAutoSku = await fetch(`${posBase}/api/staff-scanner/drafts/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId: id1.draftId }),
+      });
+      assert.equal(approveAutoSku.status, 200);
+      const autoSkuBody = (await approveAutoSku.json()) as { variant: { sku: string; inStockMilli: number } };
+      assert.equal(autoSkuBody.variant.sku, 'AUTO-COL-01-2', 'Colliding auto-SKU must be cleanly disambiguated');
+      assert.equal(autoSkuBody.variant.inStockMilli, 5_000);
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('11J. Security Regression: ECDSA digitalSignature-only Key Usage & <=395d cap, authenticated product-image, CSRF/Content-Type, lookup rate limit, SSRF port 4175 block & decoder/SPA guards', async () => {
+    // 1. TLS Cert RFC 5480 Key Usage (digitalSignature only = 0x03 0x02 0x07 0x80) & <=395 days cap
+    const certBundle = generateLocalSelfSignedTlsCert({
+      lanIpv4s: ['192.168.1.55', 'fe80::1'],
+      validityDays: 999,
+    });
+    const x509 = new crypto.X509Certificate(certBundle.certPem);
+    const spanDays = (Date.parse(x509.validTo) - Date.parse(x509.validFrom)) / (24 * 60 * 60 * 1000);
+    assert.ok(spanDays <= 396, `TLS validity must be capped <= 395 days for Apple/Chrome compliance (got ${spanDays.toFixed(1)}d)`);
+    assert.ok(certBundle.sanIps.includes('fe80::1'), 'IPv6 SAN addresses must be supported');
+    const rawDer = x509.raw;
+    const digitalSigOnlyPattern = Buffer.from([0x04, 0x04, 0x03, 0x02, 0x07, 0x80]);
+    assert.ok(rawDer.includes(digitalSigOnlyPattern), 'ECDSA P-256 Key Usage must be digitalSignature-only (no keyEncipherment)');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-p11-11j-'));
+    const app = new RubePosInteractiveAppServer({
+      dbPath: path.join(tmpDir, 'pos.db'),
+      requireFirstRunWizard: false,
+      enforceApiSessionAuth: false,
+    });
+
+    try {
+      const { url: posBase } = await app.start(0, '127.0.0.1');
+      const staffPort = await getFreePort();
+      const cfgRes = await fetch(`${posBase}/api/staff-scanner/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true, port: staffPort, useHttps: true }),
+      });
+      const cfgBody = (await cfgRes.json()) as { status: { pairingCode: string } };
+      const staffBase = `https://127.0.0.1:${staffPort}`;
+
+      // 2. Printer SSRF guard MUST block port 4175 and configured staffPort
+      const ssrfRes = await fetch(`${posBase}/api/printer/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'LAN_TCP_9100',
+          tcpHost: '192.168.1.99',
+          tcpPort: 4175,
+          paperWidthMm: 80,
+          autoKickDrawerOnCash: false,
+        }),
+      });
+      assert.equal(ssrfRes.status, 400, 'Printer TCP SSRF guard must block port 4175');
+
+      // 3. CSRF & Content-Type guard on Staff LAN Server
+      const badCt = await httpsRequestInsecure(`${staffBase}/staff-api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ pairingCode: cfgBody.status.pairingCode }),
+      });
+      assert.equal(badCt.status, 415, 'Non-JSON POST must return HTTP 415');
+
+      const crossSite = await httpsRequestInsecure(`${staffBase}/staff-api/pair`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Sec-Fetch-Site': 'cross-site',
+        },
+        body: JSON.stringify({ pairingCode: cfgBody.status.pairingCode }),
+      });
+      assert.equal(crossSite.status, 403, 'Sec-Fetch-Site: cross-site POST must return HTTP 403');
+
+      // 4. Unauthenticated `/staff-api/product-image/*` MUST return 401
+      const unauthImg = await httpsRequestInsecure(`${staffBase}/staff-api/product-image/test.png`);
+      assert.equal(unauthImg.status, 401, '/staff-api/product-image/* must require paired device authentication');
+
+      // Pair and verify allowlist (non-registered file in productImagesDir returns 404 even when authenticated)
+      const pairRes = await httpsRequestInsecure(`${staffBase}/staff-api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairingCode: cfgBody.status.pairingCode, deviceName: 'Phone 11J' }),
+      });
+      const { deviceToken } = pairRes.json() as { deviceToken: string };
+      const authHeaders = { 'X-Staff-Device-Token': deviceToken };
+
+      fs.mkdirSync(path.join(tmpDir, 'product-images'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, 'product-images', 'unlisted.png'), Buffer.from('not-allowed'));
+      const unlistedImg = await httpsRequestInsecure(`${staffBase}/staff-api/product-image/unlisted.png`, {
+        headers: authHeaders,
+      });
+      assert.equal(unlistedImg.status, 404, 'Files not registered in getProductImagesMap() must return 404');
+
+      // 5. Lookup sliding-window rate limit (60/min): 61st lookup returns HTTP 429
+      let hit429 = false;
+      for (let i = 0; i < 65; i += 1) {
+        const lk = await httpsRequestInsecure(`${staffBase}/staff-api/lookup?barcode=999000${i}`, {
+          headers: authHeaders,
+        });
+        if (lk.status === 429) {
+          hit429 = true;
+          break;
+        }
+      }
+      assert.equal(hit429, true, 'Lookup endpoint must enforce 60/min sliding-window rate limit');
+
+      // 6. Static regression guards on camera-barcode-decoder.ts & staff-app-main.ts
+      const decoderSrc = fs.readFileSync(
+        path.resolve(import.meta.dirname, '../../packages/ui-presentation/src/app/utils/camera-barcode-decoder.ts'),
+        'utf8'
+      );
+      assert.ok(decoderSrc.includes('getSupportedFormats'), 'Decoder must query BarcodeDetector.getSupportedFormats()');
+      assert.ok(decoderSrc.includes('Math.PI / 2'), 'Image file decoder must include explicit 90-degree rotation pass');
+
+      const spaSrc = fs.readFileSync(
+        path.resolve(import.meta.dirname, '../../packages/ui-presentation/src/staff-app/staff-app-main.ts'),
+        'utf8'
+      );
+      assert.ok(spaSrc.includes('isLookupMatchingBarcode'), 'SPA must guard against stale currentLookup on barcode edit');
+      assert.ok(spaSrc.includes('visibilitychange'), 'SPA must stop camera on visibilitychange');
+      assert.ok(spaSrc.includes('pagehide'), 'SPA must stop camera on pagehide');
+      assert.ok(spaSrc.includes('cameraStartEpoch'), 'SPA must guard camera startup race via monotonic epoch');
+      assert.ok(spaSrc.includes('parseMoneyInputToMinor'), 'SPA must use shared fixed-point currency parser');
     } finally {
       await app.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });

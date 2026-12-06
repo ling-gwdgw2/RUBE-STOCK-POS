@@ -43,6 +43,18 @@ export class InventoryPoTransferDomain {
   }
 
   public previewPurchaseOrderCosting(input: CreatePurchaseOrderInput): PoReceivePreviewLine[] {
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      return [];
+    }
+    for (const item of input.items) {
+      assertPositiveSafeInt(item.orderedQtyMilli, 'items[].orderedQtyMilli');
+      assertPositiveSafeInt(item.receivedQtyMilli, 'items[].receivedQtyMilli');
+      assertNonNegativeSafeInt(item.baseUnitCostMicroBaht, 'items[].baseUnitCostMicroBaht');
+    }
+    for (const lc of input.landedCosts) {
+      assertNonNegativeSafeInt(lc.amountSatang, 'landedCosts[].amountSatang');
+    }
+
     const catalogMap = new Map(
       this.host.listInventoryCatalog(input.outletId).map((item) => [item.id, item])
     );

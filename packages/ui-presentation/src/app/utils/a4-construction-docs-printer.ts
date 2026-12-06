@@ -31,6 +31,7 @@ import type {
   SalesReturnDto,
 } from '../../../../shared-contracts/src/construction.ts';
 import type { SalesOrderHistoryDto } from '../types.ts';
+import { resolveBackendAssetUrl } from '../api/pos-transport.ts';
 
 function escHtml(input: string | number | null | undefined): string {
   return String(input ?? '')
@@ -132,6 +133,7 @@ export type ConstructionA4RenderRequest =
       customer?: ConstructionA4CustomerInfo | undefined;
       salesReturn: SalesReturnDto;
       referenceInvoiceNo?: string | undefined;
+      approverName?: string | undefined;
     };
 
 interface A4LocaleStrings {
@@ -171,6 +173,13 @@ interface A4LocaleStrings {
   deliveryFeeTaxableLabel: string;
   netBeforeVatLabel: string;
   vatLabel: string;
+  vatExemptLabel: string;
+  paidTodayLabel: string;
+  arRemainingLabel: string;
+  statusLabel: string;
+  statusIssued: string;
+  statusSettled: string;
+  statusVoided: string;
   grandTotalLabel: string;
   notesLabel: string;
   qrScanTitle: string;
@@ -272,6 +281,13 @@ function getA4Strings(locale: LocaleCode, countryCode: CountryCode): A4LocaleStr
       deliveryFeeTaxableLabel: 'ຄ່າຂົນສົ່ງ (ລວມອາກອນ)',
       netBeforeVatLabel: 'ມູນຄ່າກ່ອນອາກອນ (VAT)',
       vatLabel: 'ອາກອນມູນຄ່າເພີ່ມ (VAT)',
+      vatExemptLabel: 'ອາກອນມູນຄ່າເພີ່ມ (ຍົກເວັ້ນ 0%)',
+      paidTodayLabel: 'ຊຳລະແລ້ວວັນນີ້ / ມັດຈຳ',
+      arRemainingLabel: 'ຍອດຄ້າງຊຳລະ (AR)',
+      statusLabel: 'ສະຖານະເອກະສານ',
+      statusIssued: 'ອອກໃບວາງບິນແລ້ວ (ISSUED)',
+      statusSettled: 'ຊຳລະຄົບແລ້ວ (SETTLED)',
+      statusVoided: 'ຍົກເລີກແລ້ວ (VOIDED)',
       grandTotalLabel: 'ຍອດເງິນສຸດທິ',
       notesLabel: 'ໝາຍເຫດ',
       qrScanTitle: countryCode === 'LA' ? 'ສະແກນ LAOQR / OnePay ຊຳລະເງິນ' : 'ສະແກນ QR ຊຳລະເງິນ',
@@ -372,6 +388,13 @@ function getA4Strings(locale: LocaleCode, countryCode: CountryCode): A4LocaleStr
       deliveryFeeTaxableLabel: 'Delivery Fee (VAT-Taxable)',
       netBeforeVatLabel: 'Net Before VAT',
       vatLabel: 'Value Added Tax (VAT)',
+      vatExemptLabel: 'Tax (Exempt 0%)',
+      paidTodayLabel: 'Paid Today / Deposit',
+      arRemainingLabel: 'Remaining AR Balance',
+      statusLabel: 'Status',
+      statusIssued: 'ISSUED',
+      statusSettled: 'SETTLED',
+      statusVoided: 'VOIDED',
       grandTotalLabel: 'Grand Total',
       notesLabel: 'Notes',
       qrScanTitle: countryCode === 'LA' ? 'Scan LAOQR / OnePay to Pay' : 'Scan PromptPay QR to Pay',
@@ -471,6 +494,13 @@ function getA4Strings(locale: LocaleCode, countryCode: CountryCode): A4LocaleStr
     deliveryFeeTaxableLabel: 'ค่าขนส่ง (รวมภาษีมูลค่าเพิ่ม)',
     netBeforeVatLabel: 'มูลค่าก่อนภาษีมูลค่าเพิ่ม',
     vatLabel: 'ภาษีมูลค่าเพิ่ม (VAT)',
+    vatExemptLabel: 'ภาษีมูลค่าเพิ่ม (ยกเว้น 0%)',
+    paidTodayLabel: 'ชำระวันนี้ / มัดจำ',
+    arRemainingLabel: 'ยอดค้างชำระลูกหนี้ (AR)',
+    statusLabel: 'สถานะเอกสาร',
+    statusIssued: 'ออกใบวางบิลแล้ว (ISSUED)',
+    statusSettled: 'ชำระครบแล้ว (SETTLED)',
+    statusVoided: 'ยกเลิกแล้ว (VOIDED)',
     grandTotalLabel: 'ยอดเงินสุทธิทั้งสิ้น',
     notesLabel: 'หมายเหตุ',
     qrScanTitle: countryCode === 'LA' ? 'สแกน LAOQR ชำระเงิน' : 'สแกน PromptPay QR ชำระเงิน',
@@ -689,6 +719,12 @@ export async function renderConstructionA4DocumentHtml(
       .join('\n');
 
     const netBeforeTax = Math.max(0, q.totalSatang - q.taxSatang);
+    const qtMerchandiseSubtotal = Math.max(
+      0,
+      q.subtotalSatang - q.cuttingFeeTotalSatang - (q.deliveryFeeTaxable ? q.deliveryFeeSatang : 0)
+    );
+    const qtVatRowLabel =
+      q.taxMode === 'NONE' ? s.vatExemptLabel : `${s.vatLabel} (${vatPct})`;
     bodyContentHtml = `
       <table class="doc-table">
         <thead>
@@ -707,19 +743,19 @@ export async function renderConstructionA4DocumentHtml(
           ${paymentQrDataUrl ? `<div class="qr-box"><img src="${paymentQrDataUrl}" alt="QR" /><div class="qr-caption">${escHtml(s.qrScanTitle)}</div></div>` : ''}
         </div>
         <table class="totals-table">
-          <tr><th>${escHtml(s.subtotalLabel)}</th><td class="right mono">${escHtml(money(q.subtotalSatang))}</td></tr>
+          <tr><th>${escHtml(s.subtotalLabel)}</th><td class="right mono">${escHtml(money(qtMerchandiseSubtotal))}</td></tr>
           ${q.cuttingFeeTotalSatang > 0 ? `<tr><th>${escHtml(s.cuttingFeeLabel)}</th><td class="right mono">${escHtml(money(q.cuttingFeeTotalSatang))}</td></tr>` : ''}
           ${q.discountSatang > 0 ? `<tr><th>${escHtml(s.discountLabel)}</th><td class="right mono">-${escHtml(money(q.discountSatang))}</td></tr>` : ''}
           ${q.deliveryFeeSatang > 0 ? `<tr><th>${escHtml(q.deliveryFeeTaxable ? s.deliveryFeeTaxableLabel : s.deliveryFeeExemptLabel)}</th><td class="right mono">${escHtml(money(q.deliveryFeeSatang))}</td></tr>` : ''}
           <tr><th>${escHtml(s.netBeforeVatLabel)}</th><td class="right mono">${escHtml(money(netBeforeTax))}</td></tr>
-          <tr><th>${escHtml(s.vatLabel)} (${escHtml(vatPct)})</th><td class="right mono">${escHtml(money(q.taxSatang))}</td></tr>
+          <tr><th>${escHtml(qtVatRowLabel)}</th><td class="right mono">${escHtml(money(q.taxSatang))}</td></tr>
           <tr class="grand-row"><th>${escHtml(s.grandTotalLabel)}</th><td class="right mono">${escHtml(money(q.totalSatang))}</td></tr>
         </table>
       </div>
     `;
   } else if (req.formKind === 'INV') {
     const o = req.order;
-    const cs = o.constructionSummary ?? null;
+    const cs = o.constructionMeta ?? o.constructionSummary ?? null;
     docTitle = s.invTitle;
     docSubtitle = s.invSubtitle;
     docNo = cs?.fullTaxInvoiceNo || o.abbTaxInvoiceNo || o.receiptNumber;
@@ -770,6 +806,23 @@ export async function renderConstructionA4DocumentHtml(
       })
       .join('\n');
 
+    const invMerchandiseSubtotal = cs
+      ? cs.merchandiseSubtotalSatang
+      : Math.max(0, o.subtotalSatang);
+    const invVatRowLabel =
+      o.taxMode === 'NONE' ? s.vatExemptLabel : `${s.vatLabel} (${vatPct})`;
+    const paidTodaySatang =
+      o.payments && o.payments.length > 0
+        ? o.payments.reduce((sum, p) => sum + Number(p.amountSatang ?? 0), 0)
+        : cs && cs.paymentTermsMode === 'CREDIT_AR'
+          ? 0
+          : cs && typeof cs.arBalanceSatang === 'number' && cs.arBalanceSatang > 0
+            ? Math.max(0, o.totalSatang - cs.arBalanceSatang)
+            : o.totalSatang;
+    const arRemainingSatang = Math.max(0, o.totalSatang - paidTodaySatang);
+    const showTermsBreakdown =
+      Boolean(cs && cs.paymentTermsMode !== 'IMMEDIATE') || arRemainingSatang > 0;
+
     bodyContentHtml = `
       <table class="doc-table">
         <thead>
@@ -788,13 +841,14 @@ export async function renderConstructionA4DocumentHtml(
           ${paymentQrDataUrl ? `<div class="qr-box"><img src="${paymentQrDataUrl}" alt="QR" /><div class="qr-caption">${escHtml(s.qrScanTitle)}</div></div>` : ''}
         </div>
         <table class="totals-table">
-          <tr><th>${escHtml(s.subtotalLabel)}</th><td class="right mono">${escHtml(money(o.subtotalSatang))}</td></tr>
+          <tr><th>${escHtml(s.subtotalLabel)}</th><td class="right mono">${escHtml(money(invMerchandiseSubtotal))}</td></tr>
           ${cs && cs.cuttingFeeTotalSatang > 0 ? `<tr><th>${escHtml(s.cuttingFeeLabel)}</th><td class="right mono">${escHtml(money(cs.cuttingFeeTotalSatang))}</td></tr>` : ''}
           ${o.discountSatang > 0 ? `<tr><th>${escHtml(s.discountLabel)}</th><td class="right mono">-${escHtml(money(o.discountSatang))}</td></tr>` : ''}
           ${cs && cs.deliveryFeeSatang > 0 ? `<tr><th>${escHtml(cs.deliveryFeeTaxable ? s.deliveryFeeTaxableLabel : s.deliveryFeeExemptLabel)}</th><td class="right mono">${escHtml(money(cs.deliveryFeeSatang))}</td></tr>` : ''}
           <tr><th>${escHtml(s.netBeforeVatLabel)}</th><td class="right mono">${escHtml(money(o.netBeforeTaxSatang))}</td></tr>
-          <tr><th>${escHtml(s.vatLabel)} (${escHtml(vatPct)})</th><td class="right mono">${escHtml(money(o.taxSatang))}</td></tr>
+          <tr><th>${escHtml(invVatRowLabel)}</th><td class="right mono">${escHtml(money(o.taxSatang))}</td></tr>
           <tr class="grand-row"><th>${escHtml(s.grandTotalLabel)}</th><td class="right mono">${escHtml(money(o.totalSatang))}</td></tr>
+          ${showTermsBreakdown ? `<tr><th>${escHtml(s.paidTodayLabel)}</th><td class="right mono">${escHtml(money(paidTodaySatang))}</td></tr><tr><th>${escHtml(s.arRemainingLabel)}</th><td class="right mono bold">${escHtml(money(arRemainingSatang))}</td></tr>` : ''}
         </table>
       </div>
     `;
@@ -870,10 +924,17 @@ export async function renderConstructionA4DocumentHtml(
       projectName: b.projectName || req.customer?.projectName,
       projectCode: req.customer?.projectCode,
     });
+    const blStatusText =
+      b.status === 'SETTLED'
+        ? s.statusSettled
+        : b.status === 'CANCELLED'
+          ? s.statusVoided
+          : s.statusIssued;
     metaRowsHtml = `
       <tr><th>${escHtml(s.docNoLabel)}</th><td class="mono bold">${escHtml(b.statementNumber)}</td></tr>
       <tr><th>${escHtml(s.docDateLabel)}</th><td>${escHtml(docDate)}</td></tr>
       <tr><th>${escHtml(s.dueDateLabel)}</th><td class="bold">${escHtml(formatIsoDateShort(b.dueDateIso))}</td></tr>
+      <tr><th>${escHtml(s.statusLabel)}</th><td class="bold">${escHtml(blStatusText)}</td></tr>
     `;
 
     const rowsHtml = b.items
@@ -974,7 +1035,7 @@ export async function renderConstructionA4DocumentHtml(
         <div class="summary-left">
           <div class="legs-card">
             <div class="bold" style="margin-bottom:4px">${escHtml(s.arRcpLegsHeading)}</div>
-            <ul class="legs-list">${legsHtml}</ul>
+            ${p.legs.length > 0 ? `<ul class="legs-list">${legsHtml}</ul>` : `<div class="muted">-</div>`}
           </div>
           <div class="notice-box">${escHtml(s.arRcpVatNotice)}</div>
         </div>
@@ -1008,7 +1069,7 @@ export async function renderConstructionA4DocumentHtml(
       <tr><th>${escHtml(s.refDocLabel)}</th><td class="mono">${escHtml(req.referenceInvoiceNo || cn.originalTaxInvoiceNo || cn.originalReceiptNumber)}</td></tr>
       <tr><th>${escHtml(s.docDateLabel)}</th><td>${escHtml(docDate)}</td></tr>
       <tr><th>${escHtml(s.cnRefundMethodLabel)}</th><td>${escHtml(formatMethodLabel(cn.refundMethod, s))}</td></tr>
-      <tr><th>${escHtml(s.cnApproverLabel)}</th><td class="mono">${escHtml(cn.authorizedByManagerId)}</td></tr>
+      <tr><th>${escHtml(s.cnApproverLabel)}</th><td>${escHtml(req.approverName || cn.authorizedByManagerId)}</td></tr>
     `;
 
     const rowsHtml = cn.items
@@ -1059,6 +1120,18 @@ export async function renderConstructionA4DocumentHtml(
 
   const htmlLang = store.locale === 'lo' ? 'lo' : store.locale === 'en' ? 'en' : 'th';
   const branchText = formatBranchText(store.branchCode, s);
+  const resolveFontUrl = (fontPath: string): string => {
+    const resolved = resolveBackendAssetUrl(fontPath);
+    if (resolved && /^https?:\/\//i.test(resolved)) return resolved;
+    if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+      return `${window.location.origin}${fontPath}`;
+    }
+    return fontPath;
+  };
+  const laoFont400 = resolveFontUrl('/fonts/noto-sans-lao-400.woff2');
+  const laoFont700 = resolveFontUrl('/fonts/noto-sans-lao-700.woff2');
+  const thaiFont400 = resolveFontUrl('/fonts/noto-sans-thai-400.woff2');
+  const thaiFont700 = resolveFontUrl('/fonts/noto-sans-thai-700.woff2');
 
   return `<!DOCTYPE html>
 <html lang="${htmlLang}">
@@ -1067,8 +1140,36 @@ export async function renderConstructionA4DocumentHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escHtml(docNo)} — ${escHtml(docTitle)}</title>
   <style>
+    @font-face {
+      font-family: 'Noto Sans Lao';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('${escHtml(laoFont400)}') format('woff2');
+    }
+    @font-face {
+      font-family: 'Noto Sans Lao';
+      font-style: normal;
+      font-weight: 700;
+      font-display: swap;
+      src: url('${escHtml(laoFont700)}') format('woff2');
+    }
+    @font-face {
+      font-family: 'Noto Sans Thai';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('${escHtml(thaiFont400)}') format('woff2');
+    }
+    @font-face {
+      font-family: 'Noto Sans Thai';
+      font-style: normal;
+      font-weight: 700;
+      font-display: swap;
+      src: url('${escHtml(thaiFont700)}') format('woff2');
+    }
     @page { size: A4 portrait; margin: 12mm; }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
     body {
       margin: 0;
       padding: 16px;
@@ -1167,14 +1268,17 @@ export async function renderConstructionA4DocumentHtml(
     .meta-table td { text-align: right; padding: 2px 0; color: #0f172a; }
     .section-heading { font-size: 11px; font-weight: 700; color: #334155; margin: 4px 0 6px; }
     .doc-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+    .doc-table thead { display: table-header-group; }
+    .doc-table tr { break-inside: avoid; page-break-inside: avoid; }
     .doc-table th {
-      background: #0f172a;
-      color: #ffffff;
+      background: #e2e8f0;
+      color: #0f172a;
       font-size: 11px;
       font-weight: 700;
       padding: 6px 8px;
       text-align: left;
-      border: 1px solid #0f172a;
+      border: 1px solid #475569;
+      border-bottom: 2px solid #0f172a;
     }
     .doc-table td {
       padding: 6px 8px;
@@ -1189,6 +1293,8 @@ export async function renderConstructionA4DocumentHtml(
       align-items: flex-start;
       gap: 16px;
       margin-bottom: 14px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
     .summary-left { flex: 1; display: flex; flex-direction: column; gap: 8px; }
     .totals-table { width: 290px; border-collapse: collapse; flex-shrink: 0; }
@@ -1207,11 +1313,11 @@ export async function renderConstructionA4DocumentHtml(
     }
     .totals-table .grand-row th,
     .totals-table .grand-row td {
-      background: #0f766e;
-      color: #ffffff;
+      background: #f0fdfa;
+      color: #0f172a;
       font-size: 13px;
       font-weight: 800;
-      border-color: #0f766e;
+      border: 1.5px solid #0f766e;
     }
     .qr-box {
       display: inline-flex;
@@ -1240,12 +1346,16 @@ export async function renderConstructionA4DocumentHtml(
       padding: 7px 10px;
       font-size: 11px;
       margin-bottom: 14px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
     .sig-grid {
       margin-top: auto;
       padding-top: 20px;
       display: grid;
       gap: 18px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
     .sig-box { text-align: center; font-size: 11px; }
     .sig-line { border-bottom: 1px solid #64748b; height: 34px; margin-bottom: 5px; }
@@ -1316,12 +1426,20 @@ export async function renderConstructionA4DocumentHtml(
 export async function openConstructionA4PrintWindow(
   req: ConstructionA4RenderRequest
 ): Promise<boolean> {
-  const html = await renderConstructionA4DocumentHtml(req);
   if (typeof window === 'undefined') return false;
+  // Open popup synchronously inside user click gesture BEFORE async QR rendering to avoid popup blockers
   const printWin = window.open('', '_blank', 'width=960,height=840');
-  if (!printWin) return false;
-  printWin.document.open();
-  printWin.document.write(html);
-  printWin.document.close();
-  return true;
+  try {
+    const html = await renderConstructionA4DocumentHtml(req);
+    if (!printWin) return false;
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    return true;
+  } catch (err) {
+    if (printWin && !printWin.closed) {
+      printWin.close();
+    }
+    throw err;
+  }
 }

@@ -1,5 +1,5 @@
 /**
- * RUBE-STOCK-POS v3.1.1 Zero-Trust Isolated Staff Mobile Barcode Scanner LAN Server (Port 4175)
+ * RUBE-STOCK-POS v3.3 Zero-Trust Isolated Staff Mobile Barcode Scanner LAN Server (Port 4175)
  *
  * Security & Isolation Guarantees:
  * - Runs on a SEPARATE `https.Server` (Local Self-Signed X.509 v3) or `http.Server` bound to `0.0.0.0:4175`
@@ -8,8 +8,12 @@
  * - Explicitly rejects any POS/Admin `/api/*` path with HTTP 403 Forbidden.
  * - Paired staff phones can ONLY read catalog lookups and submit Pending Product Drafts;
  *   they can NEVER directly write to live SQLite prices, catalog items, or inventory ledgers.
+ * - Dynamically refreshes TLS secure context if LAN IPv4 changes (DHCP renewal / boot-before-Wi-Fi).
+ * - Authenticates `/staff-api/product-image/*` & `/staff-api/draft-image/*` via device header or
+ *   `HttpOnly; SameSite=Strict` cookie and strictly allowlists filenames.
  */
 
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
@@ -38,6 +42,9 @@ const STAFF_BUNDLE_JS_PATH = path.join(
   'staff-scanner',
   'staff-scanner-client.bundle.js'
 );
+
+const STAFF_DEVICE_COOKIE_NAME = 'rube_staff_token';
+const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 
 const FORBIDDEN_POS_PREFIXES = [
   '/api/bootstrap',
@@ -69,30 +76,131 @@ export interface StaffScannerServerDeps {
   productImagesDir: string;
   tlsCertFilePath: string;
   getProductImagesMap: () => Record<string, string>;
+  isWriteLockedByLowBattery?: (() => boolean) | undefined;
   onDraftSubmitted?: (() => void) | undefined;
+}
+
+interface CachedBundleAsset {
+  mtimeMs: number;
+  buf: Buffer;
+  etag: string;
+  versionHash: string;
+}
+
+function parseCookieHeader(cookieHeader: string | undefined): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!cookieHeader) return map;
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    if (k && v) {
+      try {
+        map.set(k, decodeURIComponent(v));
+      } catch {
+        map.set(k, v);
+      }
+    }
+  }
+  return map;
 }
 
 export class StaffMobileScannerServer {
   private readonly deps: StaffScannerServerDeps;
   private readonly pairRateBuckets = new Map<string, number[]>();
+  private readonly lookupRateBuckets = new Map<string, number[]>();
   private readonly draftRateBuckets = new Map<string, number[]>();
+  private readonly assetRateBuckets = new Map<string, number[]>();
   private server: http.Server | https.Server | null = null;
   private boundPort = 0;
   private boundProtocol: 'https' | 'http' = 'https';
   private boundCustomHost = '';
+  private boundSanSignature = '';
+  private lastTlsRefreshCheckMs = 0;
   private activeCert: LocalTlsCertificateBundle | null = null;
   private lastError: string | undefined = undefined;
+  private cachedBundle: CachedBundleAsset | null = null;
+  private lifecycleQueue: Promise<unknown> = Promise.resolve();
 
   constructor(deps: StaffScannerServerDeps) {
     this.deps = deps;
   }
 
+  private enqueueLifecycle<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.lifecycleQueue.then(task, task);
+    this.lifecycleQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
+
   public getActiveOutletId(): string {
-    return this.deps.outletId ?? 'OUTLET-HQ';
+    const cfgOutlet = this.deps.store.getConfig().defaultOutletId?.trim();
+    return cfgOutlet || this.deps.outletId || 'OUTLET-HQ';
+  }
+
+  private refreshTlsContextIfLanChanged(forceCheck = false): void {
+    if (!this.server || this.boundProtocol !== 'https') return;
+    const now = Date.now();
+    if (!forceCheck && now - this.lastTlsRefreshCheckMs < 30_000) return;
+    this.lastTlsRefreshCheckMs = now;
+
+    const customHost = this.deps.store.getConfig().customHostOverride.trim();
+    const lanIps = detectLanIpv4Addresses();
+    const allIps = customHost ? [...lanIps, customHost] : lanIps;
+    const extraDns = customHost ? [customHost] : [];
+    const nextSig = JSON.stringify({
+      ips: [...new Set(allIps)].sort(),
+      dns: [...new Set(extraDns)].sort(),
+    });
+    if (nextSig === this.boundSanSignature) return;
+
+    try {
+      const nextCert = ensurePersistedLocalTlsCert(this.deps.tlsCertFilePath, allIps, extraDns);
+      const httpsSrv = this.server as https.Server;
+      if (typeof httpsSrv.setSecureContext === 'function') {
+        httpsSrv.setSecureContext({
+          key: nextCert.keyPem,
+          cert: nextCert.certPem,
+        });
+      }
+      this.activeCert = nextCert;
+      this.boundCustomHost = customHost;
+      this.boundSanSignature = nextSig;
+    } catch {
+      // Non-fatal: retain existing working TLS context
+    }
+  }
+
+  private loadBundleAsset(): CachedBundleAsset | null {
+    try {
+      if (!fs.existsSync(STAFF_BUNDLE_JS_PATH)) {
+        this.cachedBundle = null;
+        return null;
+      }
+      const stat = fs.statSync(STAFF_BUNDLE_JS_PATH);
+      if (this.cachedBundle && this.cachedBundle.mtimeMs === stat.mtimeMs) {
+        return this.cachedBundle;
+      }
+      const buf = fs.readFileSync(STAFF_BUNDLE_JS_PATH);
+      const versionHash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
+      this.cachedBundle = {
+        mtimeMs: stat.mtimeMs,
+        buf,
+        etag: `"staff-spa-${versionHash}"`,
+        versionHash,
+      };
+      return this.cachedBundle;
+    } catch {
+      return null;
+    }
   }
 
   public getRuntimeStatus(cfg?: StaffScannerConfigDto): StaffScannerRuntimeStatusDto {
     const activeCfg = cfg ?? this.deps.store.getConfig();
+    this.refreshTlsContextIfLanChanged(false);
     const detectedLanIpv4s = detectLanIpv4Addresses();
     const activeHost =
       activeCfg.customHostOverride.trim() || detectedLanIpv4s[0] || '127.0.0.1';
@@ -124,48 +232,61 @@ export class StaffMobileScannerServer {
     };
   }
 
-  public async syncWithConfig(cfg: StaffScannerConfigDto): Promise<StaffScannerRuntimeStatusDto> {
-    if (!cfg.enabled) {
-      await this.stop();
-      this.lastError = undefined;
-      return this.getRuntimeStatus(cfg);
-    }
+  public syncWithConfig(cfg: StaffScannerConfigDto): Promise<StaffScannerRuntimeStatusDto> {
+    return this.enqueueLifecycle(async () => {
+      if (!cfg.enabled) {
+        await this.stopInternal();
+        this.lastError = undefined;
+        return this.getRuntimeStatus(cfg);
+      }
 
-    const desiredProto: 'https' | 'http' = cfg.useHttps ? 'https' : 'http';
-    const desiredCustomHost = cfg.customHostOverride.trim();
-    const certHostChanged = desiredProto === 'https' && this.boundCustomHost !== desiredCustomHost;
-    if (
-      this.server &&
-      this.boundPort === cfg.port &&
-      this.boundProtocol === desiredProto &&
-      !certHostChanged
-    ) {
-      return this.getRuntimeStatus(cfg);
-    }
+      const desiredProto: 'https' | 'http' = cfg.useHttps ? 'https' : 'http';
+      if (this.server && this.boundPort === cfg.port && this.boundProtocol === desiredProto) {
+        this.refreshTlsContextIfLanChanged(true);
+        return this.getRuntimeStatus(cfg);
+      }
 
-    await this.stop();
-    try {
-      await this.start(cfg.port, '0.0.0.0', cfg.useHttps);
-      this.lastError = undefined;
-    } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
-    }
-    return this.getRuntimeStatus(cfg);
+      await this.stopInternal();
+      try {
+        await this.startInternal(cfg.port, '0.0.0.0', cfg.useHttps);
+        this.lastError = undefined;
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : String(err);
+      }
+      return this.getRuntimeStatus(cfg);
+    });
   }
 
-  public async start(
+  public start(
     port = 4175,
     host = '0.0.0.0',
     useHttps = true
   ): Promise<{ port: number; protocol: 'https' | 'http' }> {
-    await this.stop();
+    return this.enqueueLifecycle(() => this.startInternal(port, host, useHttps));
+  }
+
+  public stop(): Promise<void> {
+    return this.enqueueLifecycle(() => this.stopInternal());
+  }
+
+  private async startInternal(
+    port = 4175,
+    host = '0.0.0.0',
+    useHttps = true
+  ): Promise<{ port: number; protocol: 'https' | 'http' }> {
+    await this.stopInternal();
     let srv: http.Server | https.Server;
     const customHost = this.deps.store.getConfig().customHostOverride.trim();
+    let sanSignature = '';
 
     if (useHttps) {
       const lanIps = detectLanIpv4Addresses();
       const allIps = customHost ? [...lanIps, customHost] : lanIps;
       const extraDns = customHost ? [customHost] : [];
+      sanSignature = JSON.stringify({
+        ips: [...new Set(allIps)].sort(),
+        dns: [...new Set(extraDns)].sort(),
+      });
       this.activeCert = ensurePersistedLocalTlsCert(this.deps.tlsCertFilePath, allIps, extraDns);
       srv = https.createServer(
         {
@@ -204,21 +325,25 @@ export class StaffMobileScannerServer {
         this.boundPort = typeof addr === 'object' && addr ? addr.port : port;
         this.boundProtocol = useHttps ? 'https' : 'http';
         this.boundCustomHost = customHost;
+        this.boundSanSignature = sanSignature;
+        this.lastTlsRefreshCheckMs = Date.now();
         resolve({ port: this.boundPort, protocol: this.boundProtocol });
       });
     });
   }
 
-  public async stop(): Promise<void> {
+  private async stopInternal(): Promise<void> {
     if (!this.server) {
       this.boundPort = 0;
       this.boundCustomHost = '';
+      this.boundSanSignature = '';
       return;
     }
     const closing = this.server;
     this.server = null;
     this.boundPort = 0;
     this.boundCustomHost = '';
+    this.boundSanSignature = '';
     await new Promise<void>((resolve) => {
       closing.close(() => resolve());
       if (typeof closing.closeAllConnections === 'function') {
@@ -227,13 +352,63 @@ export class StaffMobileScannerServer {
     });
   }
 
-  private sendJson(res: http.ServerResponse, statusCode: number, payload: unknown): void {
+  private buildDeviceCookieHeader(token: string | null): string {
+    const secureFlag = this.boundProtocol === 'https' ? '; Secure' : '';
+    if (!token) {
+      return `${STAFF_DEVICE_COOKIE_NAME}=; Path=/staff-api; Max-Age=0; HttpOnly; SameSite=Strict${secureFlag}`;
+    }
+    return `${STAFF_DEVICE_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/staff-api; Max-Age=2592000; HttpOnly; SameSite=Strict${secureFlag}`;
+  }
+
+  private extractDeviceTokenFromRequest(req: http.IncomingMessage): string {
+    if (typeof req.headers['x-staff-device-token'] === 'string' && req.headers['x-staff-device-token'].trim()) {
+      return req.headers['x-staff-device-token'].trim();
+    }
+    const cookieHeader = Array.isArray(req.headers.cookie) ? req.headers.cookie.join('; ') : req.headers.cookie;
+    const cookies = parseCookieHeader(cookieHeader);
+    return cookies.get(STAFF_DEVICE_COOKIE_NAME)?.trim() ?? '';
+  }
+
+  private sendJson(
+    res: http.ServerResponse,
+    statusCode: number,
+    payload: unknown,
+    extraHeaders?: Record<string, string | string[]>
+  ): void {
+    if (res.headersSent || res.writableEnded) return;
     res.writeHead(statusCode, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      ...(extraHeaders ?? {}),
     });
     res.end(JSON.stringify(payload));
+  }
+
+  private assertSafePostRequest(req: http.IncomingMessage): void {
+    const ctHeader = Array.isArray(req.headers['content-type'])
+      ? req.headers['content-type'][0]
+      : req.headers['content-type'];
+    if (!ctHeader || !ctHeader.toLowerCase().trim().startsWith('application/json')) {
+      throw new Error('HTTP 415 Unsupported Media Type: Content-Type must be application/json');
+    }
+    const secFetchSite = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
+    if (secFetchSite === 'cross-site') {
+      throw new Error('HTTP 403 Forbidden: Cross-site POST requests are blocked');
+    }
+    const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
+    if (originHeader && originHeader !== 'null') {
+      try {
+        const parsedOrigin = new URL(originHeader);
+        const reqHost = String(req.headers.host ?? '').trim().toLowerCase();
+        if (reqHost && parsedOrigin.host.toLowerCase() !== reqHost) {
+          throw new Error('HTTP 403 Forbidden: Foreign Origin is not permitted on Staff LAN server');
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('HTTP 403')) throw err;
+        throw new Error('HTTP 403 Forbidden: Malformed Origin header');
+      }
+    }
   }
 
   private async readJsonBody<T>(req: http.IncomingMessage, maxBytes = 2_600_000): Promise<T> {
@@ -272,6 +447,8 @@ export class StaffMobileScannerServer {
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const reqLocale = this.resolveStaffRequestLocale(req);
     try {
+      this.refreshTlsContextIfLanChanged(false);
+
       const method = (req.method ?? 'GET').toUpperCase();
       // Fixed loopback base: never pass untrusted req.headers.host into `new URL(...)`
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -280,7 +457,6 @@ export class StaffMobileScannerServer {
       const clientIp = req.socket.remoteAddress ?? 'unknown';
 
       // Zero-Trust boundary: explicitly block all POS/Admin API prefixes on LAN port 4175
-      // (blanket `/api` match as defense-in-depth; the explicit list documents known POS surfaces)
       if (
         lowerPath === '/api' ||
         lowerPath.startsWith('/api/') ||
@@ -295,25 +471,51 @@ export class StaffMobileScannerServer {
         return;
       }
 
-      // Offline bundled Lao/Thai fonts (pass __dirname so resolveOfflineFontFile locates dist/assets & @fontsource)
+      // Silence browser automatic `/favicon.ico` probe cleanly
+      if (method === 'GET' && pathname === '/favicon.ico') {
+        res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' });
+        res.end();
+        return;
+      }
+
+      // Offline bundled Lao/Thai fonts
       if (method === 'GET' && pathname.startsWith('/fonts/')) {
         if (tryServeOfflineFontAsset(pathname, res, __dirname)) return;
       }
 
-      // Offline compiled Staff Mobile Scanner JS asset (includes @zxing/library)
+      // Offline compiled Staff Mobile Scanner JS asset (in-memory cached + ETag + rate limited)
       if (method === 'GET' && pathname === '/staff-assets/staff-scanner.js') {
-        if (!fs.existsSync(STAFF_BUNDLE_JS_PATH)) {
+        if (!checkSlidingWindowBucketLimit(this.assetRateBuckets, clientIp, 60, { windowMs: 60_000 })) {
+          this.sendJson(res, 429, {
+            error: localizeServerMessage(
+              'HTTP 429 Too Many Requests: กรุณารอสักครู่แล้วลองใหม่',
+              reqLocale
+            ),
+          });
+          return;
+        }
+        const asset = this.loadBundleAsset();
+        if (!asset) {
           this.sendJson(res, 503, {
             error: 'Staff scanner client bundle not built yet. Run npm run build:staff.',
           });
           return;
         }
+        if (req.headers['if-none-match'] === asset.etag) {
+          res.writeHead(304, {
+            ETag: asset.etag,
+            'Cache-Control': 'public, max-age=3600',
+          });
+          res.end();
+          return;
+        }
         res.writeHead(200, {
           'Content-Type': 'application/javascript; charset=utf-8',
           'Cache-Control': 'public, max-age=3600',
+          ETag: asset.etag,
           'X-Content-Type-Options': 'nosniff',
         });
-        res.end(fs.readFileSync(STAFF_BUNDLE_JS_PATH));
+        res.end(asset.buf);
         return;
       }
 
@@ -321,9 +523,11 @@ export class StaffMobileScannerServer {
       if (method === 'GET' && (pathname === '/' || pathname === '/staff' || pathname === '/staff/')) {
         const identity = this.deps.ipc.getStoreIdentitySettings(this.getActiveOutletId());
         const fiscal = identity.fiscalConfig ?? this.deps.ipc.getFiscalConfig();
+        const asset = this.loadBundleAsset();
         const html = renderStaffScannerHtml({
           storeName: identity.storeName || 'RUBE POS',
           locale: fiscal.uiLocale,
+          assetVersion: asset?.versionHash,
         });
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -337,8 +541,22 @@ export class StaffMobileScannerServer {
         return;
       }
 
+      // Enforce JSON Content-Type + same-origin CSRF defense on all POST `/staff-api/*`
+      if (method === 'POST' && pathname.startsWith('/staff-api/')) {
+        this.assertSafePostRequest(req);
+      }
+
       // One-time Staff Device Pairing (rate-limited: max 10 attempts/min per IP)
       if (method === 'POST' && pathname === '/staff-api/pair') {
+        if (this.deps.isWriteLockedByLowBattery?.()) {
+          this.sendJson(res, 503, {
+            error: localizeServerMessage(
+              'HTTP 503 Service Unavailable: ระบบอยู่ในโหมดป้องกันไฟดับ (แบตเตอรี่ UPS ต่ำมาก)',
+              reqLocale
+            ),
+          });
+          return;
+        }
         if (!checkSlidingWindowBucketLimit(this.pairRateBuckets, clientIp, 10, { windowMs: 60_000 })) {
           this.sendJson(res, 429, {
             error: localizeServerMessage(
@@ -353,57 +571,100 @@ export class StaffMobileScannerServer {
           pairingCode: String(body.pairingCode ?? ''),
           deviceName: String(body.deviceName ?? 'Staff Phone'),
         });
-        this.sendJson(res, 200, { ok: true, ...paired });
+        this.sendJson(
+          res,
+          200,
+          { ok: true, ...paired },
+          { 'Set-Cookie': this.buildDeviceCookieHeader(paired.deviceToken) }
+        );
         return;
       }
 
-      // Product image preview for matched store items (sanitized filename only)
-      if (method === 'GET' && pathname.startsWith('/staff-api/product-image/')) {
-        let rawName = '';
-        try {
-          rawName = decodeURIComponent(pathname.slice('/staff-api/product-image/'.length));
-        } catch {
-          rawName = '';
-        }
-        if (!/^[A-Za-z0-9._-]+$/.test(rawName) || /^\.+$/.test(rawName)) {
-          this.sendJson(res, 400, { error: 'Invalid image filename' });
-          return;
-        }
-        const resolvedBase = path.resolve(this.deps.productImagesDir);
-        const fullPath = path.resolve(resolvedBase, rawName);
-        if (
-          !fullPath.startsWith(`${resolvedBase}${path.sep}`) ||
-          !fs.existsSync(fullPath) ||
-          !fs.statSync(fullPath).isFile()
-        ) {
-          this.sendJson(res, 404, { error: 'Image not found' });
-          return;
-        }
-        const ext = path.extname(fullPath).toLowerCase();
-        const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-        res.writeHead(200, {
-          'Content-Type': mime,
-          'Cache-Control': 'public, max-age=3600',
-          'X-Content-Type-Options': 'nosniff',
-        });
-        res.end(fs.readFileSync(fullPath));
-        return;
-      }
-
-      // All remaining `/staff-api/*` endpoints require a valid, non-revoked paired device token
+      // All remaining `/staff-api/*` endpoints (including product & draft images!) require a valid paired device
       if (pathname.startsWith('/staff-api/')) {
-        const rawToken =
-          typeof req.headers['x-staff-device-token'] === 'string'
-            ? req.headers['x-staff-device-token']
-            : '';
+        const rawToken = this.extractDeviceTokenFromRequest(req);
         const device = this.deps.store.verifyDeviceToken(rawToken);
         if (!device) {
-          this.sendJson(res, 401, {
-            error: localizeServerMessage(
-              'HTTP 401 Unauthorized: อุปกรณ์ยังไม่ได้จับคู่หรือถูกยกเลิกสิทธิ์แล้ว',
-              reqLocale
-            ),
+          this.sendJson(
+            res,
+            401,
+            {
+              error: localizeServerMessage(
+                'HTTP 401 Unauthorized: อุปกรณ์ยังไม่ได้จับคู่หรือถูกยกเลิกสิทธิ์แล้ว',
+                reqLocale
+              ),
+            },
+            { 'Set-Cookie': this.buildDeviceCookieHeader(null) }
+          );
+          return;
+        }
+
+        // Authenticated + allowlisted product image preview for matched store items
+        if (method === 'GET' && pathname.startsWith('/staff-api/product-image/')) {
+          let rawName = '';
+          try {
+            rawName = decodeURIComponent(pathname.slice('/staff-api/product-image/'.length));
+          } catch {
+            rawName = '';
+          }
+          if (!/^[A-Za-z0-9._-]+$/.test(rawName) || /^\.+$/.test(rawName)) {
+            this.sendJson(res, 400, { error: 'Invalid image filename' });
+            return;
+          }
+          const ext = path.extname(rawName).toLowerCase();
+          if (!ALLOWED_IMAGE_EXTS.has(ext)) {
+            this.sendJson(res, 404, { error: 'Image not found' });
+            return;
+          }
+          const allowedFilenames = new Set(Object.values(this.deps.getProductImagesMap()));
+          if (!allowedFilenames.has(rawName)) {
+            this.sendJson(res, 404, { error: 'Image not found' });
+            return;
+          }
+          const resolvedBase = path.resolve(this.deps.productImagesDir);
+          const fullPath = path.resolve(resolvedBase, rawName);
+          if (
+            !fullPath.startsWith(`${resolvedBase}${path.sep}`) ||
+            !fs.existsSync(fullPath) ||
+            !fs.statSync(fullPath).isFile()
+          ) {
+            this.sendJson(res, 404, { error: 'Image not found' });
+            return;
+          }
+          const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Cache-Control': 'private, max-age=3600',
+            'X-Content-Type-Options': 'nosniff',
           });
+          res.end(fs.readFileSync(fullPath));
+          return;
+        }
+
+        // Authenticated pending draft photo preview (device can only read its own pending drafts)
+        if (method === 'GET' && pathname.startsWith('/staff-api/draft-image/')) {
+          let draftId = '';
+          try {
+            draftId = decodeURIComponent(pathname.slice('/staff-api/draft-image/'.length));
+          } catch {
+            draftId = '';
+          }
+          const draft = draftId ? this.deps.store.getDraftById(draftId) : null;
+          if (!draft || draft.submittedByDeviceId !== device.deviceId) {
+            this.sendJson(res, 404, { error: 'Draft image not found' });
+            return;
+          }
+          const img = this.deps.store.readPendingDraftImage(draftId);
+          if (!img) {
+            this.sendJson(res, 404, { error: 'Draft image not found' });
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': img.mime,
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(img.buf);
           return;
         }
 
@@ -419,23 +680,42 @@ export class StaffMobileScannerServer {
               : fiscal.uiLocale === 'en'
                 ? ['pcs', 'bottle', 'pack', 'box', 'bag', 'kg']
                 : ['ชิ้น', 'ขวด', 'ซอง', 'แพ็ค', 'กล่อง', 'กก.'];
-          this.sendJson(res, 200, {
-            storeName: identity.storeName || 'RUBE POS',
-            outletId,
-            currencyCode: fiscal.currencyCode,
-            countryCode: fiscal.countryCode,
-            defaultLocale: fiscal.uiLocale,
-            enableOnlineLookup: cfg.enableOnlineOpenFoodFactsLookup,
-            masterDictionaryCount: this.deps.store.getMasterDictionaryCount(),
-            device,
-            categories,
-            unitPresets,
-            recentDrafts: this.deps.store.listDrafts({ deviceId: device.deviceId }).slice(0, 40),
-          });
+          this.sendJson(
+            res,
+            200,
+            {
+              storeName: identity.storeName || 'RUBE POS',
+              outletId,
+              currencyCode: fiscal.currencyCode,
+              countryCode: fiscal.countryCode,
+              defaultLocale: fiscal.uiLocale,
+              enableOnlineLookup: cfg.enableOnlineOpenFoodFactsLookup,
+              masterDictionaryCount: this.deps.store.getMasterDictionaryCount(),
+              device,
+              categories,
+              unitPresets,
+              recentDrafts: this.deps.store
+                .listDrafts({
+                  deviceId: device.deviceId,
+                  imageUrlPrefix: '/staff-api/draft-image/',
+                })
+                .slice(0, 40),
+            },
+            { 'Set-Cookie': this.buildDeviceCookieHeader(rawToken) }
+          );
           return;
         }
 
         if (method === 'GET' && pathname === '/staff-api/lookup') {
+          if (!checkSlidingWindowBucketLimit(this.lookupRateBuckets, device.deviceId, 60, { windowMs: 60_000 })) {
+            this.sendJson(res, 429, {
+              error: localizeServerMessage(
+                'HTTP 429 Too Many Requests: ค้นหาบาร์โค้ดถี่เกินไป กรุณารอสักครู่',
+                reqLocale
+              ),
+            });
+            return;
+          }
           const barcode = url.searchParams.get('barcode') ?? '';
           const lookup = await this.deps.store.lookupBarcode3Tier({
             barcode,
@@ -450,12 +730,26 @@ export class StaffMobileScannerServer {
 
         if (method === 'GET' && pathname === '/staff-api/my-drafts') {
           this.sendJson(res, 200, {
-            drafts: this.deps.store.listDrafts({ deviceId: device.deviceId }).slice(0, 50),
+            drafts: this.deps.store
+              .listDrafts({
+                deviceId: device.deviceId,
+                imageUrlPrefix: '/staff-api/draft-image/',
+              })
+              .slice(0, 50),
           });
           return;
         }
 
         if (method === 'POST' && pathname === '/staff-api/drafts') {
+          if (this.deps.isWriteLockedByLowBattery?.()) {
+            this.sendJson(res, 503, {
+              error: localizeServerMessage(
+                'HTTP 503 Service Unavailable: ระบบอยู่ในโหมดป้องกันไฟดับ (แบตเตอรี่ UPS ต่ำมาก)',
+                reqLocale
+              ),
+            });
+            return;
+          }
           if (!checkSlidingWindowBucketLimit(this.draftRateBuckets, device.deviceId, 45, { windowMs: 60_000 })) {
             this.sendJson(res, 429, {
               error: localizeServerMessage(
@@ -466,9 +760,11 @@ export class StaffMobileScannerServer {
             return;
           }
           const body = await this.readJsonBody<SubmitStaffDraftInput>(req, 2_600_000);
+          const validCategoryIds = new Set(this.deps.ipc.listCategories().map((c) => c.id));
           const draft = this.deps.store.submitDraft(device, {
             ...body,
             outletId: this.getActiveOutletId(),
+            validCategoryIds,
           });
           this.deps.onDraftSubmitted?.();
           this.sendJson(res, 201, { ok: true, draft });
@@ -478,8 +774,18 @@ export class StaffMobileScannerServer {
 
       this.sendJson(res, 404, { error: `Not Found: ${method} ${pathname}` });
     } catch (err) {
+      if (res.headersSent || res.writableEnded) return;
       const message = err instanceof Error ? err.message : String(err);
       const status = extractHttpStatusCodeFromErrorMessage(message);
+      if (status >= 500) {
+        this.sendJson(res, status, {
+          error: localizeServerMessage(
+            'HTTP 500 Internal Server Error: เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์ กรุณาลองใหม่อีกครั้ง',
+            reqLocale
+          ),
+        });
+        return;
+      }
       this.sendJson(res, status, { error: localizeServerMessage(message, reqLocale) });
     }
   }

@@ -852,7 +852,15 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
                       setStoreName(e.target.value);
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder={pick('เช่น คาเฟ่บ้านสวน', 'ເຊັ່ນ ຄາເຟ່ບ້ານສວນ', 'e.g. Garden Café')}
+                    placeholder={
+                      businessProfile === 'CONSTRUCTION'
+                        ? pick(
+                            'เช่น ร้านเจริญวัสดุก่อสร้าง',
+                            'ເຊັ່ນ ຮ້ານຈະເລີນວັດສະດຸກໍ່ສ້າງ',
+                            'e.g. Charoen Building Materials'
+                          )
+                        : pick('เช่น คาเฟ่บ้านสวน', 'ເຊັ່ນ ຄາເຟ່ບ້ານສວນ', 'e.g. Garden Café')
+                    }
                     className={inputClass}
                   />
                   <p className="mt-1 text-[11px] text-ink-muted">

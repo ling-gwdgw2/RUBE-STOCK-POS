@@ -23,8 +23,14 @@ import {
   foreignMinorToBaseLakMinor,
   formatForeignAmountForInput,
   formatFxTenderReceiptLine,
+  formatMinorAmountForInput,
   getFxRateForCurrency,
 } from '../../../../shared-contracts/src/currency.ts';
+import {
+  computeConstructionFinancialTotals,
+  convertSoldPackToBaseMilli,
+} from '../../../../shared-contracts/src/construction.ts';
+import { openConstructionA4PrintWindow } from '../utils/a4-construction-docs-printer.ts';
 import {
   posTransport,
   type SlipConfirmationModalDto,
@@ -61,6 +67,7 @@ import {
   buildCheckoutConstructionMetaFromDraft,
   ConstructionPosPanel,
   DEFAULT_CONSTRUCTION_POS_DRAFT,
+  tryParseNonNegativeMoneyToMinor,
   type ConstructionPosDraftState,
 } from './ConstructionPosPanel.tsx';
 import {
@@ -81,7 +88,10 @@ import {
   withManualCartLineQty,
   type PreBurstSlipSnapshot,
 } from './pos/pos-cart-helpers.ts';
-import { PosCartSidebar } from './pos/PosCartSidebar.tsx';
+import {
+  PosCartSidebar,
+  type LastCompletedSaleSummaryDto,
+} from './pos/PosCartSidebar.tsx';
 import { PosCatalogStudioGrid } from './pos/PosCatalogStudioGrid.tsx';
 import { PosCheckoutModal } from './pos/PosCheckoutModal.tsx';
 import { PosCompletedReceiptsView } from './pos/PosCompletedReceiptsView.tsx';
@@ -123,6 +133,8 @@ interface PosRegisterWorkspaceProps {
   ) => void;
   onRefreshState: () => Promise<void>;
   onToast: (msg: string, tone?: 'success' | 'warn' | 'error') => void;
+  constructionDraft?: ConstructionPosDraftState | undefined;
+  setConstructionDraft?: React.Dispatch<React.SetStateAction<ConstructionPosDraftState>> | undefined;
   pendingQuotationToLoad?: QuotationDto | null | undefined;
   onClearPendingQuotation?: (() => void) | undefined;
 }
@@ -158,6 +170,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   onRegisterSlipScannerHandlers,
   onRefreshState,
   onToast,
+  constructionDraft: controlledConstructionDraft,
+  setConstructionDraft: setControlledConstructionDraft,
   pendingQuotationToLoad,
   onClearPendingQuotation,
 }) => {
@@ -183,14 +197,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       : `VAT ${vatRatePercentLabel}%`;
 
   const defaultLayout =
-    bootstrap.profile === 'RETAIL' ? 'SCAN_LEDGER' : 'STUDIO_CARDS';
+    bootstrap.profile === 'RETAIL' || bootstrap.profile === 'CONSTRUCTION'
+      ? 'SCAN_LEDGER'
+      : 'STUDIO_CARDS';
   const [posSubView, setPosSubView] = useState<
     'STUDIO_CARDS' | 'SCAN_LEDGER' | 'HELD_BILLS' | 'QR_ORDERS' | 'ORDER_HISTORY'
   >(defaultLayout);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [scanMultiplier, setScanMultiplier] = useState<number>(1);
   const [localOrderType, setLocalOrderType] = useState<CheckoutOrderRequest['orderType']>(
-    bootstrap.profile === 'RETAIL' ? 'RETAIL' : 'TAKEAWAY'
+    bootstrap.profile === 'RETAIL' || bootstrap.profile === 'CONSTRUCTION' ? 'RETAIL' : 'TAKEAWAY'
   );
   const orderType = controlledOrderType ?? localOrderType;
   const setOrderType = setControlledOrderType ?? setLocalOrderType;
@@ -216,9 +232,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   // Active selected cart line for inline exact quantity editing
   const [editingCartKey, setEditingCartKey] = useState<string | null>(null);
   const [editingQtyInput, setEditingQtyInput] = useState<string>('');
-  const [constructionDraft, setConstructionDraft] = useState<ConstructionPosDraftState>(
+  const [localConstructionDraft, setLocalConstructionDraft] = useState<ConstructionPosDraftState>(
     DEFAULT_CONSTRUCTION_POS_DRAFT
   );
+  const constructionDraft = controlledConstructionDraft ?? localConstructionDraft;
+  const setConstructionDraft = setControlledConstructionDraft ?? setLocalConstructionDraft;
 
   // Server-Synced Held Bills (shared across POS terminals on the same SQLite Leader DB)
   const [heldBills, setHeldBills] = useState<HeldBillRecordDto[]>(
@@ -481,15 +499,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   const [processingCheckout, setProcessingCheckout] = useState(false);
 
   // Non-blocking Post-Checkout Change & Last Sale Banner (auto-dismisses when next customer item enters cart)
-  const [lastCompletedSaleSummary, setLastCompletedSaleSummary] = useState<{
-    receiptNumber: string;
-    abbTaxInvoiceNo: string;
-    totalSatang: number;
-    tenderedSatang?: number | undefined;
-    changeGivenSatang: number;
-    paymentLabel: string;
-    spoolStatus: string;
-  } | null>(null);
+  const [lastCompletedSaleSummary, setLastCompletedSaleSummary] =
+    useState<LastCompletedSaleSummaryDto | null>(null);
 
   // Void Authorization Modal state (Mandatory Reason + Stateless Manager PIN Override)
   const [voidAuthContext, setVoidAuthContext] = useState<{
@@ -544,7 +555,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     const profileChanged = prevProfileRef.current !== bootstrap.profile;
     prevProfileRef.current = bootstrap.profile;
     if (profileChanged) {
-      if (bootstrap.profile === 'RETAIL') {
+      if (bootstrap.profile === 'RETAIL' || bootstrap.profile === 'CONSTRUCTION') {
         setPosSubView('SCAN_LEDGER');
         if (!activeHeldBillMeta) setOrderType('RETAIL');
       } else if (bootstrap.profile === 'HOSPITALITY') {
@@ -556,7 +567,22 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     } else if (!activeHeldBillMeta && !allowedOrderTypes.some((o) => o.value === orderType)) {
       setOrderType(allowedOrderTypes[0]?.value ?? 'TAKEAWAY');
     }
-  }, [activeHeldBillMeta, allowedOrderTypes, bootstrap.profile, orderType, setOrderType]);
+    if (!bootstrap.featureFlags.enableGuestQrOrdering && posSubView === 'QR_ORDERS') {
+      setPosSubView(
+        bootstrap.profile === 'RETAIL' || bootstrap.profile === 'CONSTRUCTION'
+          ? 'SCAN_LEDGER'
+          : 'STUDIO_CARDS'
+      );
+    }
+  }, [
+    activeHeldBillMeta,
+    allowedOrderTypes,
+    bootstrap.featureFlags.enableGuestQrOrdering,
+    bootstrap.profile,
+    orderType,
+    posSubView,
+    setOrderType,
+  ]);
 
   const modifiersById = useMemo(() => {
     return new Map<string, ModifierDto>(bootstrap.modifiers.map((m) => [m.id, m]));
@@ -611,25 +637,34 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     });
   }, [bootstrap.catalogDetailed, bootstrap.profile, selectedCategoryId, searchQuery]);
 
-  // Derived Fixed-Point Cart Summary (Zero IEEE-754 float drift)
+  // Derived Fixed-Point Cart Summary (Zero IEEE-754 float drift + Multi-UOM + Construction Fees/Terms)
   const cartSummary = useMemo(() => {
-    let subtotalSatang = 0;
+    let merchandiseAndCuttingSubtotalSatang = 0;
+    let cuttingFeeTotalSatang = 0;
     const computedLines = cart.map((line) => {
       const mods = line.selectedModifierIds
         .map((id) => modifiersById.get(id))
         .filter((m): m is ModifierDto => m !== undefined);
       const modDeltaSatang = mods.reduce((s, m) => s + m.priceDeltaSatang, 0);
-      const effectiveUnitSatang = line.unitPriceSatang + modDeltaSatang;
+      const billingQtyMilli = line.uomPackId
+        ? (line.soldQtyMilli ?? Number(SCALE_MILLI))
+        : line.quantityMilli;
+      const billingUnitSatang = line.uomPackId
+        ? (line.soldUnitPriceSatang ?? line.unitPriceSatang)
+        : line.unitPriceSatang;
+      const effectiveUnitSatang = billingUnitSatang + modDeltaSatang;
       const baseLineSatang =
         line.overrideLineTotalSatang ??
         Number(
-          roundDivBigInt(BigInt(line.quantityMilli) * BigInt(line.unitPriceSatang), SCALE_MILLI)
+          roundDivBigInt(BigInt(billingQtyMilli) * BigInt(billingUnitSatang), SCALE_MILLI)
         );
       const modsSatang = Number(
-        roundDivBigInt(BigInt(line.quantityMilli) * BigInt(modDeltaSatang), SCALE_MILLI)
+        roundDivBigInt(BigInt(billingQtyMilli) * BigInt(modDeltaSatang), SCALE_MILLI)
       );
-      const lineTotalSatang = Math.max(0, baseLineSatang + modsSatang);
-      subtotalSatang += lineTotalSatang;
+      const cutFeeSatang = Math.max(0, line.cuttingFeeSatang ?? 0);
+      cuttingFeeTotalSatang += cutFeeSatang;
+      const lineTotalSatang = Math.max(0, baseLineSatang + modsSatang + cutFeeSatang);
+      merchandiseAndCuttingSubtotalSatang += lineTotalSatang;
       return {
         ...line,
         mods,
@@ -638,60 +673,129 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       };
     });
 
+    const isConstructionProfile = bootstrap.profile === 'CONSTRUCTION';
+    const deliveryFeeSatang = isConstructionProfile
+      ? tryParseNonNegativeMoneyToMinor(constructionDraft.deliveryFeeStr, currencyCode)
+      : 0;
+    const deliveryFeeTaxable = isConstructionProfile && constructionDraft.deliveryFeeTaxable;
+    const discountBaseSatang =
+      merchandiseAndCuttingSubtotalSatang + (deliveryFeeTaxable ? deliveryFeeSatang : 0);
+
     let discountSatang = 0;
     try {
       if (discountMode === 'BAHT') {
-        discountSatang = Math.min(subtotalSatang, Math.max(0, parseMoney(discountInput || '0')));
+        discountSatang = Math.min(discountBaseSatang, Math.max(0, parseMoney(discountInput || '0')));
       } else {
         const pctBps = Math.min(
           10_000,
           Math.max(0, parseDecimalStringToScaledInt(discountInput || '0', 2))
         );
         discountSatang = Number(
-          roundDivBigInt(BigInt(subtotalSatang) * BigInt(pctBps), SCALE_BASIS_POINTS)
+          roundDivBigInt(BigInt(discountBaseSatang) * BigInt(pctBps), SCALE_BASIS_POINTS)
         );
       }
     } catch {
       discountSatang = 0;
     }
 
-    const baseFinancials = computeOrderFinancialTotals({
-      subtotalSatang,
-      discountSatang,
-      vatRateBps: fiscal.vatRateBps,
-      taxMode,
-      currencyCode,
-      applyCashRounding: false,
-    });
-    const cashFinancials = computeOrderFinancialTotals({
-      subtotalSatang,
-      discountSatang,
-      vatRateBps: fiscal.vatRateBps,
-      taxMode,
-      currencyCode,
-      applyCashRounding: true,
-      cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
-    });
-    const totalItemUnitsCount = computedLines.reduce(
-      (acc, l) => acc + (l.isWeightedScale ? 1 : Math.max(1, Math.round(l.quantityMilli / 1000))),
-      0
-    );
+    const useConstructionTotals = isConstructionProfile && deliveryFeeSatang > 0;
+    const baseFinancials = useConstructionTotals
+      ? computeConstructionFinancialTotals({
+          merchandiseAndCutSubtotalSatang: merchandiseAndCuttingSubtotalSatang,
+          deliveryFeeSatang,
+          deliveryFeeTaxable,
+          discountSatang,
+          vatRateBps: fiscal.vatRateBps,
+          taxMode,
+          currencyCode,
+          applyCashRounding: false,
+        })
+      : computeOrderFinancialTotals({
+          subtotalSatang: merchandiseAndCuttingSubtotalSatang,
+          discountSatang,
+          vatRateBps: fiscal.vatRateBps,
+          taxMode,
+          currencyCode,
+          applyCashRounding: false,
+        });
+    const cashFinancials = useConstructionTotals
+      ? computeConstructionFinancialTotals({
+          merchandiseAndCutSubtotalSatang: merchandiseAndCuttingSubtotalSatang,
+          deliveryFeeSatang,
+          deliveryFeeTaxable,
+          discountSatang,
+          vatRateBps: fiscal.vatRateBps,
+          taxMode,
+          currencyCode,
+          applyCashRounding: true,
+          cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
+        })
+      : computeOrderFinancialTotals({
+          subtotalSatang: merchandiseAndCuttingSubtotalSatang,
+          discountSatang,
+          vatRateBps: fiscal.vatRateBps,
+          taxMode,
+          currencyCode,
+          applyCashRounding: true,
+          cashRoundingStepMajor: fiscal.cashRoundingStepMajor,
+        });
+
+    const paymentTermsMode = isConstructionProfile
+      ? constructionDraft.paymentTermsMode
+      : ('IMMEDIATE' as const);
+    const depositInputSatang =
+      paymentTermsMode === 'DEPOSIT'
+        ? tryParseNonNegativeMoneyToMinor(constructionDraft.immediatePaidStr, currencyCode)
+        : 0;
+    const payableNowSatang =
+      paymentTermsMode === 'CREDIT_AR'
+        ? 0
+        : paymentTermsMode === 'DEPOSIT'
+          ? depositInputSatang
+          : baseFinancials.totalSatang;
+    const cashPayableNowSatang =
+      paymentTermsMode === 'CREDIT_AR'
+        ? 0
+        : paymentTermsMode === 'DEPOSIT'
+          ? depositInputSatang
+          : cashFinancials.totalSatang;
+    const arBalanceSatang =
+      paymentTermsMode === 'IMMEDIATE'
+        ? 0
+        : Math.max(0, baseFinancials.totalSatang - payableNowSatang);
+
+    const totalItemUnitsCount = computedLines.reduce((acc, l) => {
+      const displayQty = l.uomPackId ? (l.soldQtyMilli ?? Number(SCALE_MILLI)) : l.quantityMilli;
+      return acc + (l.isWeightedScale ? 1 : Math.max(1, Math.round(displayQty / 1000)));
+    }, 0);
 
     return {
       lines: computedLines,
       totalItemUnitsCount,
       subtotalSatang: baseFinancials.subtotalSatang,
-      discountSatang: baseFinancials.discountSatang,
+      cuttingFeeTotalSatang,
+      deliveryFeeSatang,
+      deliveryFeeTaxable,
+      discountSatang: baseFinancials.effectiveDiscountSatang,
       netBeforeTaxSatang: baseFinancials.netBeforeTaxSatang,
       taxSatang: baseFinancials.taxSatang,
       totalSatang: baseFinancials.totalSatang,
+      paymentTermsMode,
+      payableNowSatang,
       cashPayableTotalSatang: cashFinancials.totalSatang,
+      cashPayableNowSatang,
       cashRoundingDiscountSatang: cashFinancials.cashRoundingDiscountSatang,
       cashNetBeforeTaxSatang: cashFinancials.netBeforeTaxSatang,
       cashTaxSatang: cashFinancials.taxSatang,
+      arBalanceSatang,
     };
   }, [
+    bootstrap.profile,
     cart,
+    constructionDraft.deliveryFeeStr,
+    constructionDraft.deliveryFeeTaxable,
+    constructionDraft.immediatePaidStr,
+    constructionDraft.paymentTermsMode,
     currencyCode,
     discountInput,
     discountMode,
@@ -818,11 +922,32 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     const linesSig = cartSummary.lines
       .map(
         (l) =>
-          `${l.cartKey}:${l.quantityMilli}:${l.unitPriceSatang}:${l.overrideLineTotalSatang ?? ''}:${l.selectedModifierIds.join('+')}`
+          `${l.cartKey}:${l.quantityMilli}:${l.unitPriceSatang}:${l.overrideLineTotalSatang ?? ''}:${l.selectedModifierIds.join('+')}:${l.uomPackId ?? ''}:${l.soldQtyMilli ?? ''}:${l.soldUnitPriceSatang ?? ''}:${l.cuttingFeeSatang ?? ''}:${l.cutInstructions ?? ''}:${l.serialOrLotTag ?? ''}:${l.tintFormulaCode ?? ''}:${l.warrantyUntilIso ?? ''}`
       )
       .join('|');
-    return `${outletId}|${taxMode}|${cartSummary.discountSatang}|${paymentTab}|${linesSig}`;
-  }, [cartSummary.discountSatang, cartSummary.lines, outletId, paymentTab, taxMode]);
+    const cSig =
+      bootstrap.profile === 'CONSTRUCTION'
+        ? `|${constructionDraft.customerId}|${constructionDraft.projectId}|${constructionDraft.requestedPriceTier}|${constructionDraft.deliveryFeeStr}|${constructionDraft.deliveryFeeTaxable}|${constructionDraft.paymentTermsMode}|${constructionDraft.immediatePaidStr}|${constructionDraft.documentType}|${constructionDraft.deliveryDispatchMode}|${constructionDraft.quotationId ?? ''}`
+        : '';
+    return `${outletId}|${taxMode}|${cartSummary.discountSatang}|${paymentTab}|${linesSig}${cSig}`;
+  }, [
+    bootstrap.profile,
+    cartSummary.discountSatang,
+    cartSummary.lines,
+    constructionDraft.customerId,
+    constructionDraft.deliveryDispatchMode,
+    constructionDraft.deliveryFeeStr,
+    constructionDraft.deliveryFeeTaxable,
+    constructionDraft.documentType,
+    constructionDraft.immediatePaidStr,
+    constructionDraft.paymentTermsMode,
+    constructionDraft.projectId,
+    constructionDraft.quotationId,
+    constructionDraft.requestedPriceTier,
+    outletId,
+    paymentTab,
+    taxMode,
+  ]);
 
   useEffect(() => {
     if (cartSignature !== cartCheckoutIdemSigRef.current) {
@@ -880,21 +1005,23 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           ? [...line.selectedModifierIds].sort()
           : [...validModIds].sort();
         const hasScaleOverride = line.overrideLineTotalSatang !== undefined;
+        const hasUomPack = Boolean(line.uomPackId);
         const nextUnitPriceSatang =
-          isVariantUnavailable || hasScaleOverride || isLockedLine || line.kdsDispatched
+          isVariantUnavailable || hasScaleOverride || hasUomPack || isLockedLine || line.kdsDispatched
             ? line.unitPriceSatang
             : variant.priceSatang;
         if (
           variant &&
           !isVariantUnavailable &&
           !hasScaleOverride &&
+          !hasUomPack &&
           !isLockedLine &&
           line.unitPriceSatang !== variant.priceSatang
         ) {
           repricedNames.push(variant.itemName);
         }
         const nextCartKey =
-          hasScaleOverride || line.scaleBadgeText || line.kdsDispatched || line.guestNote || line.cartKey
+          hasScaleOverride || hasUomPack || line.scaleBadgeText || line.kdsDispatched || line.guestNote || line.cartKey
             ? line.cartKey
             : `${line.variantId}::${finalModIds.join(',')}`;
 
@@ -913,7 +1040,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           itemName: variant?.itemName ?? line.itemName,
           variantName: variant?.variantName ?? line.variantName,
           sku: variant?.sku ?? line.sku,
-          unitName: variant?.unitName ?? line.unitName,
+          unitName: hasUomPack ? line.unitName : (variant?.unitName ?? line.unitName),
           quantityMilli: line.quantityMilli,
           unitPriceSatang: nextUnitPriceSatang,
           selectedModifierIds: finalModIds,
@@ -924,6 +1051,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             : {}),
           ...(line.kdsDispatched === true ? { kdsDispatched: true } : {}),
           ...(line.guestNote !== undefined ? { guestNote: line.guestNote } : {}),
+          ...(line.uomPackId !== undefined ? { uomPackId: line.uomPackId } : {}),
+          ...(line.soldUomName !== undefined ? { soldUomName: line.soldUomName } : {}),
+          ...(line.soldQtyMilli !== undefined ? { soldQtyMilli: line.soldQtyMilli } : {}),
+          ...(line.soldUnitPriceSatang !== undefined ? { soldUnitPriceSatang: line.soldUnitPriceSatang } : {}),
+          ...(line.conversionFactorMilli !== undefined ? { conversionFactorMilli: line.conversionFactorMilli } : {}),
+          ...(line.cutInstructions !== undefined ? { cutInstructions: line.cutInstructions } : {}),
+          ...(line.cuttingFeeSatang !== undefined ? { cuttingFeeSatang: line.cuttingFeeSatang } : {}),
+          ...(line.serialOrLotTag !== undefined ? { serialOrLotTag: line.serialOrLotTag } : {}),
+          ...(line.warrantyUntilIso !== undefined ? { warrantyUntilIso: line.warrantyUntilIso } : {}),
+          ...(line.tintFormulaCode !== undefined ? { tintFormulaCode: line.tintFormulaCode } : {}),
           heldLineLocked: isLockedLine,
           lockedMinQtyMilli: Math.max(1, line.lockedMinQtyMilli ?? line.quantityMilli),
           heldBillOriginId: held.id,
@@ -1066,6 +1203,118 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     ]
   );
 
+  const applyQuotationToPosCart = useCallback(
+    (q: QuotationDto) => {
+      setConstructionDraft({
+        ...DEFAULT_CONSTRUCTION_POS_DRAFT,
+        customerId: q.customerId ?? '',
+        customerNameOverride: !q.customerId ? (q.customerNameSnapshot ?? '') : '',
+        projectId: q.projectId ?? '',
+        requestedPriceTier: q.priceTierApplied,
+        deliveryFeeStr: formatMinorAmountForInput(q.deliveryFeeSatang, currencyCode),
+        deliveryFeeTaxable: q.deliveryFeeTaxable,
+        siteAddress: q.siteAddress,
+        quotationId: q.id,
+        quotationNumber: q.quoteNumber,
+      });
+      setTaxMode(q.taxMode);
+      setDiscountMode('BAHT');
+      setDiscountInput(formatMinorAmountForInput(q.discountSatang, currencyCode));
+      const convertedCart: CartItem[] = q.items.map((item, idx) => ({
+        cartKey: `${item.variantId}::QT-${q.id}-${idx}`,
+        variantId: item.variantId,
+        itemName: item.itemName,
+        variantName: item.variantName,
+        sku: item.sku,
+        unitName: item.soldUomName,
+        quantityMilli: item.baseQtyMilli,
+        unitPriceSatang: item.soldUnitPriceSatang,
+        selectedModifierIds: [],
+        isWeightedScale: false,
+        uomPackId: item.uomPackId,
+        soldUomName: item.soldUomName,
+        soldQtyMilli: item.soldQtyMilli,
+        soldUnitPriceSatang: item.soldUnitPriceSatang,
+        conversionFactorMilli: item.conversionFactorMilli,
+        cutInstructions: item.cutInstructions || undefined,
+        cuttingFeeSatang: item.cuttingFeeSatang || undefined,
+      }));
+      setCart(convertedCart);
+      setPosSubView(
+        bootstrap.profile === 'RETAIL' || bootstrap.profile === 'CONSTRUCTION'
+          ? 'SCAN_LEDGER'
+          : 'STUDIO_CARDS'
+      );
+      onToast(
+        pick(
+          `ดึงใบเสนอราคา ${q.quoteNumber} (${q.items.length} รายการ) เข้าตะกร้าขายแล้ว`,
+          `ດຶງໃບສະເໜີລາຄາ ${q.quoteNumber} ເຂົ້າກະຕ່າຂາຍແລ້ວ`,
+          `Loaded quotation ${q.quoteNumber} (${q.items.length} lines) into POS cart`
+        ),
+        'success'
+      );
+    },
+    [
+      bootstrap.profile,
+      currencyCode,
+      onToast,
+      pick,
+      setCart,
+      setConstructionDraft,
+      setDiscountInput,
+      setDiscountMode,
+      setTaxMode,
+    ]
+  );
+
+  useEffect(() => {
+    if (!pendingQuotationToLoad) return;
+    const q = pendingQuotationToLoad;
+    onClearPendingQuotation?.();
+    if (activeHeldBillMeta || cart.length > 0) {
+      setConfirmAction({
+        title: pick(
+          `แทนที่ตะกร้าปัจจุบันด้วยใบเสนอราคา ${q.quoteNumber}?`,
+          `ແທນທີ່ກະຕ່າປັດຈຸບັນດ້ວຍໃບສະເໜີລາຄາ ${q.quoteNumber}?`,
+          `Replace current cart with quotation ${q.quoteNumber}?`
+        ),
+        description: activeHeldBillMeta
+          ? pick(
+              `บิลพัก "${activeHeldBillMeta.referenceLabel}" จะถูกวางกลับเข้าคิวอย่างปลอดภัยก่อนโหลดใบเสนอราคา`,
+              `ບິນພັກ "${activeHeldBillMeta.referenceLabel}" ຈະຖືກວາງກັບຄືນຄິວຢ່າງປອດໄພກ່ອນໂຫຼດໃບສະເໜີລາຄາ`,
+              `Held bill "${activeHeldBillMeta.referenceLabel}" will be returned safely to the held queue first.`
+            )
+          : `${cartSummary.totalItemUnitsCount} ${t('pos.itemsUnit')} (${money(cartSummary.totalSatang)})`,
+        confirmLabel: pick('โหลดใบเสนอราคาเข้า POS', 'ໂຫຼດໃບສະເໜີລາຄາເຂົ້າ POS', 'Load Quotation'),
+        tone: 'primary',
+        onConfirm: async () => {
+          if (activeHeldBillMeta) {
+            await parkActiveHeldBillBackToQueue(activeHeldBillMeta);
+            setActiveHeldBillMeta(null);
+            setQueueOrTableLabel('');
+          }
+          applyQuotationToPosCart(q);
+        },
+      });
+      return;
+    }
+    applyQuotationToPosCart(q);
+  }, [
+    activeHeldBillMeta,
+    applyQuotationToPosCart,
+    cart.length,
+    cartSummary.totalItemUnitsCount,
+    cartSummary.totalSatang,
+    money,
+    onClearPendingQuotation,
+    parkActiveHeldBillBackToQueue,
+    pendingQuotationToLoad,
+    pick,
+    setActiveHeldBillMeta,
+    setQueueOrTableLabel,
+    t,
+  ]);
+
   const handleReleaseActiveHeldBill = useCallback(async () => {
     if (!activeHeldBillMeta || holdRecallInFlightRef.current) return;
     holdRecallInFlightRef.current = true;
@@ -1151,6 +1400,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           if (activeHeldBillMeta?.id === held.id) {
             setActiveHeldBillMeta(null);
             setCart([]);
+            setConstructionDraft(DEFAULT_CONSTRUCTION_POS_DRAFT);
             setQueueOrTableLabel('');
             setDiscountInput('0');
           }
@@ -1179,21 +1429,33 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   const handleRequestReduceOrRemoveCartLine = useCallback(
     (line: CartItem, nextQuantityMilli: number) => {
       const clampedNext = Math.max(0, nextQuantityMilli);
+      const nextBaseQtyMilli = line.uomPackId
+        ? clampedNext > 0
+          ? convertSoldPackToBaseMilli(
+              clampedNext,
+              line.conversionFactorMilli && line.conversionFactorMilli > 0
+                ? line.conversionFactorMilli
+                : Number(SCALE_MILLI)
+            )
+          : 0
+        : clampedNext;
       const minLocked = getLineLockedMinMilli(line);
-      if (minLocked <= 0 || clampedNext >= minLocked) {
+      if (minLocked <= 0 || nextBaseQtyMilli >= minLocked) {
         setCart((prev) => applyManualQtyToCartLines(prev, line, clampedNext, getLineLockedMinMilli));
         return;
       }
 
-      const curQtyLabel = line.isWeightedScale
-        ? formatMilliUnitsToQtyString(line.quantityMilli, line.unitName)
-        : `${Math.round(line.quantityMilli / 1000)} ${line.unitName}`;
+      const displayUom = line.uomPackId ? (line.soldUomName || line.unitName) : line.unitName;
+      const curDisplayQty = line.uomPackId ? (line.soldQtyMilli ?? Number(SCALE_MILLI)) : line.quantityMilli;
+      const curQtyLabel = line.isWeightedScale || curDisplayQty % 1000 !== 0
+        ? formatMilliUnitsToQtyString(curDisplayQty, displayUom)
+        : `${Math.round(curDisplayQty / 1000)} ${displayUom}`;
       const nextQtyLabel =
         clampedNext <= 0
           ? pick('ลบออกจากบิล', 'ລຶບອອກຈາກບິນ', 'Remove from bill')
-          : line.isWeightedScale
-            ? formatMilliUnitsToQtyString(clampedNext, line.unitName)
-            : `${Math.round(clampedNext / 1000)} ${line.unitName}`;
+          : line.isWeightedScale || clampedNext % 1000 !== 0
+            ? formatMilliUnitsToQtyString(clampedNext, displayUom)
+            : `${Math.round(clampedNext / 1000)} ${displayUom}`;
 
       setVoidAuthContext({
         summary: {
@@ -1214,7 +1476,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
               id: activeHeldBillMeta.id,
               expectedVersion: activeHeldBillMeta.version,
               targetCartKey: line.cartKey,
-              nextQuantityMilli: clampedNext,
+              nextQuantityMilli: nextBaseQtyMilli,
               voidReason: params.voidReason,
               voidedByUserId: params.voidedByUserId,
               ...(params.overrideToken ? { overrideToken: params.overrideToken } : {}),
@@ -1223,6 +1485,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             if (res.billVoidedCompletely || !res.heldBill) {
               setActiveHeldBillMeta(null);
               setCart([]);
+              setConstructionDraft(DEFAULT_CONSTRUCTION_POS_DRAFT);
               setQueueOrTableLabel('');
               setDiscountInput('0');
               await onRefreshState();
@@ -1575,13 +1838,13 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   const splitCashSatang = useMemo(() => {
     try {
       const parsed = parseMoney(splitCashBahtInput || '0');
-      return Math.max(0, Math.min(cartSummary.totalSatang, parsed));
+      return Math.max(0, Math.min(cartSummary.payableNowSatang, parsed));
     } catch {
       return 0;
     }
-  }, [cartSummary.totalSatang, parseMoney, splitCashBahtInput]);
+  }, [cartSummary.payableNowSatang, parseMoney, splitCashBahtInput]);
 
-  const splitRemainingSatang = Math.max(0, cartSummary.totalSatang - splitCashSatang);
+  const splitRemainingSatang = Math.max(0, cartSummary.payableNowSatang - splitCashSatang);
 
   const splitCashTenderedSatang = useMemo(() => {
     const trimmed = splitCashTenderedBahtInput.trim();
@@ -1606,23 +1869,28 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
   const loadPromptPayQr = useCallback(
     async (overrideAmountSatang?: number) => {
-      const effectiveTargetSatang = overrideAmountSatang ?? cartSummary.totalSatang;
+      const effectiveTargetSatang = overrideAmountSatang ?? cartSummary.payableNowSatang;
       if (cart.length === 0 || effectiveTargetSatang <= 0) {
         clearPromptPayQrState();
         return;
       }
       const reqSeq = ++qrReqSeqRef.current;
-      const qrSig = `${outletId}|${taxMode}|${cartSummary.discountSatang}|${cartSummary.totalSatang}|${effectiveTargetSatang}`;
+      const qrSig = `${outletId}|${taxMode}|${cartSummary.discountSatang}|${cartSummary.payableNowSatang}|${effectiveTargetSatang}`;
       lastQrSigRef.current = qrSig;
       setQrDataUrl(null);
       setQrPayloadText('');
       setQrCrcHex('');
       try {
+        const cMeta =
+          bootstrap.profile === 'CONSTRUCTION'
+            ? buildCheckoutConstructionMetaFromDraft(constructionDraft, currencyCode)
+            : undefined;
         const qr = await posTransport.generatePromptPayQr({
           outletId,
           taxMode,
           discountSatang: cartSummary.discountSatang,
           ...(overrideAmountSatang !== undefined ? { overrideAmountSatang } : {}),
+          ...(cMeta ? { constructionMeta: cMeta } : {}),
           lines: cart.map((l) => ({
             variantId: l.variantId,
             quantityMilli: l.quantityMilli,
@@ -1631,6 +1899,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             ...(l.overrideLineTotalSatang !== undefined
               ? { overrideLineTotalSatang: l.overrideLineTotalSatang }
               : {}),
+            ...(l.uomPackId !== undefined ? { uomPackId: l.uomPackId } : {}),
+            ...(l.soldQtyMilli !== undefined ? { soldQtyMilli: l.soldQtyMilli } : {}),
+            ...(l.soldUnitPriceSatang !== undefined
+              ? { soldUnitPriceSatang: l.soldUnitPriceSatang }
+              : {}),
+            ...(l.cuttingFeeSatang !== undefined ? { cuttingFeeSatang: l.cuttingFeeSatang } : {}),
           })),
         });
         if (reqSeq !== qrReqSeqRef.current) return;
@@ -1653,33 +1927,36 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       }
     },
     [
+      bootstrap.profile,
       cart,
       cartSummary.discountSatang,
-      cartSummary.totalSatang,
+      cartSummary.payableNowSatang,
       clearPromptPayQrState,
+      constructionDraft,
+      currencyCode,
       onToast,
       outletId,
       taxMode,
     ]
   );
 
-  // Reset stale slip verification & QR whenever bill total or split remainder changes while Checkout modal is open
+  // Reset stale slip verification & QR whenever payable total or split remainder changes while Checkout modal is open
   useEffect(() => {
     const prev = prevModalAmountsRef.current;
     if (
       checkoutModalOpen &&
       prev.open &&
-      (prev.total !== cartSummary.totalSatang || prev.splitRem !== splitRemainingSatang)
+      (prev.total !== cartSummary.payableNowSatang || prev.splitRem !== splitRemainingSatang)
     ) {
       setSlipVerificationModal(null);
       clearPromptPayQrState();
     }
     prevModalAmountsRef.current = {
       open: checkoutModalOpen,
-      total: cartSummary.totalSatang,
+      total: cartSummary.payableNowSatang,
       splitRem: splitRemainingSatang,
     };
-  }, [cartSummary.totalSatang, checkoutModalOpen, clearPromptPayQrState, splitRemainingSatang]);
+  }, [cartSummary.payableNowSatang, checkoutModalOpen, clearPromptPayQrState, splitRemainingSatang]);
 
   // Debounced (250ms) auto-regeneration of Split PromptPay QR when cash split amount changes
   useEffect(() => {
@@ -1688,11 +1965,11 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       paymentTab !== 'SPLIT' ||
       splitSecondMethod !== 'PROMPTPAY_QR' ||
       splitRemainingSatang <= 0 ||
-      cartSummary.totalSatang <= 0
+      cartSummary.payableNowSatang <= 0
     ) {
       return;
     }
-    const targetSig = `${outletId}|${taxMode}|${cartSummary.discountSatang}|${cartSummary.totalSatang}|${splitRemainingSatang}`;
+    const targetSig = `${outletId}|${taxMode}|${cartSummary.discountSatang}|${cartSummary.payableNowSatang}|${splitRemainingSatang}`;
     if (lastQrSigRef.current === targetSig) {
       return;
     }
@@ -1702,7 +1979,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     return () => window.clearTimeout(timer);
   }, [
     cartSummary.discountSatang,
-    cartSummary.totalSatang,
+    cartSummary.payableNowSatang,
     checkoutModalOpen,
     loadPromptPayQr,
     outletId,
@@ -1824,11 +2101,28 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         return;
       }
       clearPromptPayQrState();
+      if (
+        cartSummary.paymentTermsMode === 'DEPOSIT' &&
+        cartSummary.totalSatang > 0 &&
+        (cartSummary.payableNowSatang <= 0 || cartSummary.payableNowSatang >= cartSummary.totalSatang)
+      ) {
+        onToast(
+          pick(
+            'โหมดมัดจำ (DEPOSIT) ต้องกรอกยอดมัดจำวันนี้มากกว่า 0 และน้อยกว่ายอดรวมบิล',
+            'ໂໝດມັດຈຳ (DEPOSIT) ຕ້ອງປ້ອນຍອດມັດຈຳຫຼາຍກວ່າ 0 ແລະ ໜ້ອຍກວ່າຍອດລວມບິນ',
+            'DEPOSIT mode requires immediate deposit > 0 and < order total'
+          ),
+          'warn'
+        );
+        return;
+      }
+      const dueNowSatang = cartSummary.payableNowSatang;
+      const cashDueNowSatang = cartSummary.cashPayableNowSatang;
       const resolvedTab =
-        cartSummary.totalSatang <= 0 && (initialTab === 'PROMPTPAY_QR' || initialTab === 'SPLIT')
+        dueNowSatang <= 0 && (initialTab === 'PROMPTPAY_QR' || initialTab === 'SPLIT' || initialTab === 'CARD')
           ? 'CASH'
           : initialTab;
-      if (resolvedTab !== initialTab) {
+      if (resolvedTab !== initialTab && cartSummary.paymentTermsMode !== 'CREDIT_AR') {
         onToast(
           pick(
             `ยอดชำระสุทธิเป็น ${money(0)} กรุณารับชำระผ่านช่องทางเงินสด`,
@@ -1840,14 +2134,14 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       }
       setPaymentTab(resolvedTab);
       setCashTenderCurrency(isLaos ? 'LAK' : 'THB');
-      setCashTenderedBahtInput(moneyInput(cartSummary.cashPayableTotalSatang));
+      setCashTenderedBahtInput(moneyInput(cashDueNowSatang));
       const computedHalf =
-        cartSummary.totalSatang > 200
-          ? Math.floor(cartSummary.totalSatang / 200) * 100
-          : Math.floor(cartSummary.totalSatang / 2);
+        dueNowSatang > 200
+          ? Math.floor(dueNowSatang / 200) * 100
+          : Math.floor(dueNowSatang / 2);
       const initialSplitCash =
-        cartSummary.totalSatang > 100 ? Math.max(100, computedHalf) : computedHalf;
-      if (resolvedTab === 'SPLIT' || cartSummary.totalSatang > 200) {
+        dueNowSatang > 100 ? Math.max(100, computedHalf) : computedHalf;
+      if (resolvedTab === 'SPLIT' || dueNowSatang > 200) {
         setSplitCashBahtInput(moneyInput(initialSplitCash));
       }
       setSplitCashTenderedBahtInput('');
@@ -1856,23 +2150,26 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       setSlipVerificationModal(null);
       setCheckoutModalOpen(true);
 
-      if (resolvedTab === 'PROMPTPAY_QR' && cartSummary.totalSatang > 0) {
+      if (resolvedTab === 'PROMPTPAY_QR' && dueNowSatang > 0) {
         await loadPromptPayQr();
       } else if (
         resolvedTab === 'SPLIT' &&
         splitSecondMethod === 'PROMPTPAY_QR' &&
-        cartSummary.totalSatang > 0
+        dueNowSatang > 0
       ) {
-        const rem = Math.max(0, cartSummary.totalSatang - initialSplitCash);
+        const rem = Math.max(0, dueNowSatang - initialSplitCash);
         if (rem > 0) await loadPromptPayQr(rem);
       }
     },
     [
       cart.length,
-      cartSummary.cashPayableTotalSatang,
+      cartSummary.cashPayableNowSatang,
+      cartSummary.payableNowSatang,
+      cartSummary.paymentTermsMode,
       cartSummary.totalSatang,
       clearPromptPayQrState,
       getUnavailableCartWarning,
+      isLaos,
       loadPromptPayQr,
       money,
       moneyInput,
@@ -1970,12 +2267,18 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       const verifySeq = ++slipVerifySeqRef.current;
       setProcessingCheckout(true);
       try {
+        const cMeta =
+          bootstrap.profile === 'CONSTRUCTION'
+            ? buildCheckoutConstructionMetaFromDraft(constructionDraft, currencyCode)
+            : undefined;
         const modal = await posTransport.verifyBotSlipStep1({
+          outletId,
           miniQrRaw: rawQr,
           ...(isLaos ? { senderBankCode: laoSenderBankCode } : {}),
           taxMode,
           discountSatang: cartSummary.discountSatang,
           ...(overrideAmountSatang !== undefined ? { overrideAmountSatang } : {}),
+          ...(cMeta ? { constructionMeta: cMeta } : {}),
           lines: cart.map((l) => ({
             variantId: l.variantId,
             quantityMilli: l.quantityMilli,
@@ -1984,6 +2287,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             ...(l.overrideLineTotalSatang !== undefined
               ? { overrideLineTotalSatang: l.overrideLineTotalSatang }
               : {}),
+            ...(l.uomPackId !== undefined ? { uomPackId: l.uomPackId } : {}),
+            ...(l.soldQtyMilli !== undefined ? { soldQtyMilli: l.soldQtyMilli } : {}),
+            ...(l.soldUnitPriceSatang !== undefined
+              ? { soldUnitPriceSatang: l.soldUnitPriceSatang }
+              : {}),
+            ...(l.cuttingFeeSatang !== undefined ? { cuttingFeeSatang: l.cuttingFeeSatang } : {}),
           })),
         });
         // BUG-05: Ignore stale async verification response if user changed amount/tab or triggered a newer check
@@ -2005,7 +2314,20 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         }
       }
     },
-    [cart, cartSummary.discountSatang, isLaos, laoSenderBankCode, onToast, pick, slipMiniQrInput, taxMode]
+    [
+      bootstrap.profile,
+      cart,
+      cartSummary.discountSatang,
+      constructionDraft,
+      currencyCode,
+      isLaos,
+      laoSenderBankCode,
+      onToast,
+      outletId,
+      pick,
+      slipMiniQrInput,
+      taxMode,
+    ]
   );
 
   // Sync context-aware 2D scanner mode with App-level global scanner listener
@@ -2014,7 +2336,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       checkoutModalOpen &&
       !processingCheckout &&
       !slipVerificationModal?.valid &&
-      cartSummary.totalSatang > 0 &&
+      cartSummary.payableNowSatang > 0 &&
       (paymentTab === 'PROMPTPAY_QR' ||
         (paymentTab === 'SPLIT' &&
           splitSecondMethod === 'PROMPTPAY_QR' &&
@@ -2039,7 +2361,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       onScannerRoutingModeChange?.('POS_CART');
     };
   }, [
-    cartSummary.totalSatang,
+    cartSummary.payableNowSatang,
     checkoutModalOpen,
     confirmAction,
     customizingVariant,
@@ -2106,9 +2428,26 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         onToast(unavailableWarn, 'warn');
         return;
       }
+      const isCreditArCheckout = cartSummary.paymentTermsMode === 'CREDIT_AR';
       if (
+        cartSummary.paymentTermsMode === 'DEPOSIT' &&
+        cartSummary.totalSatang > 0 &&
+        (cartSummary.payableNowSatang <= 0 || cartSummary.payableNowSatang >= cartSummary.totalSatang)
+      ) {
+        onToast(
+          pick(
+            'โหมดมัดจำ (DEPOSIT) ต้องกรอกยอดมัดจำวันนี้มากกว่า 0 และน้อยกว่ายอดรวมบิล',
+            'ໂໝດມັດຈຳ (DEPOSIT) ຕ້ອງປ້ອນຍອດມັດຈຳຫຼາຍກວ່າ 0 ແລະ ໜ້ອຍກວ່າຍອດລວມບິນ',
+            'DEPOSIT mode requires immediate deposit > 0 and < order total'
+          ),
+          'warn'
+        );
+        return;
+      }
+      if (
+        !isCreditArCheckout &&
         (method === 'PROMPTPAY_QR' || method === 'CARD' || method === 'SPLIT') &&
-        cartSummary.totalSatang <= 0
+        cartSummary.payableNowSatang <= 0
       ) {
         onToast(
           pick(
@@ -2121,18 +2460,23 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         return;
       }
 
-      const requiredCashTotalSatang = cartSummary.cashPayableTotalSatang;
+      const requiredCashTotalSatang = cartSummary.cashPayableNowSatang;
       const useForeignCash =
+        !isCreditArCheckout &&
         method === 'CASH' &&
         !instantExactCash &&
         isLaos &&
         fiscal.fxRates.enabled &&
         (cashTenderCurrency === 'THB' || cashTenderCurrency === 'USD');
-      let tenderedSatang = method === 'CASH' ? requiredCashTotalSatang : cartSummary.totalSatang;
+      let tenderedSatang = isCreditArCheckout
+        ? 0
+        : method === 'CASH'
+          ? requiredCashTotalSatang
+          : cartSummary.payableNowSatang;
       let foreignTenderAmountSatang: number | undefined;
       let splitPaymentsPayload: SplitPaymentLegInput[] | undefined;
 
-      if (method === 'CASH') {
+      if (!isCreditArCheckout && method === 'CASH') {
         if (!instantExactCash) {
           if (useForeignCash) {
             try {
@@ -2168,7 +2512,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             return;
           }
         }
-      } else if (method === 'SPLIT') {
+      } else if (!isCreditArCheckout && method === 'SPLIT') {
         if (splitCashSatang <= 0 || splitRemainingSatang <= 0) {
           onToast(
             pick(
@@ -2228,15 +2572,27 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         if (l.mods.length > 0) {
           modParts.push(l.mods.map((m) => m.name).join(', '));
         }
+        if (l.cutInstructions && l.cutInstructions.trim().length > 0) {
+          modParts.push(l.cutInstructions.trim());
+        }
+        if (l.serialOrLotTag && l.serialOrLotTag.trim().length > 0) {
+          modParts.push(`S/N:${l.serialOrLotTag.trim()}`);
+        }
+        if (l.tintFormulaCode && l.tintFormulaCode.trim().length > 0) {
+          modParts.push(`Tint:${l.tintFormulaCode.trim()}`);
+        }
         if (l.guestNote && l.guestNote.trim().length > 0) {
           modParts.push(l.guestNote.trim());
         }
         const modifiersText = modParts.join(' · ');
+        const displayQty = l.uomPackId ? (l.soldQtyMilli ?? Number(SCALE_MILLI)) : l.quantityMilli;
+        const displayUom = l.uomPackId ? (l.soldUomName || l.unitName) : l.unitName;
         return {
           itemName: l.itemName,
-          qtyText: l.isWeightedScale
-            ? formatMilliUnitsToQtyString(l.quantityMilli, l.unitName)
-            : `${Math.round(l.quantityMilli / 1000)} ${l.unitName}`,
+          qtyText:
+            l.isWeightedScale || displayQty % 1000 !== 0
+              ? formatMilliUnitsToQtyString(displayQty, displayUom)
+              : `${Math.round(displayQty / 1000)} ${displayUom}`,
           totalText: money(l.lineTotalSatang),
           ...(modifiersText ? { modifiersText } : {}),
         };
@@ -2342,7 +2698,32 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
       const shouldKickDrawer =
         (bootstrap.printerConfig?.autoKickDrawerOnCash ?? true) &&
-        (method === 'CASH' || method === 'SPLIT');
+        (method === 'CASH' || method === 'SPLIT') &&
+        cartSummary.payableNowSatang > 0;
+
+      const authoritativeCanvasLines =
+        res.order.lines && res.order.lines.length > 0
+          ? res.order.lines.map((ol) => {
+              const extraParts: string[] = [];
+              if (ol.selectedModifiers.length > 0) {
+                extraParts.push(ol.selectedModifiers.map((m) => m.name).join(', '));
+              }
+              if (ol.cutInstructions) extraParts.push(ol.cutInstructions);
+              if (ol.serialOrLotTag) extraParts.push(`S/N:${ol.serialOrLotTag}`);
+              if (ol.tintFormulaCode) extraParts.push(`Tint:${ol.tintFormulaCode}`);
+              const qMilli = ol.soldQtyMilli ?? ol.quantityMilli;
+              const uom = ol.soldUomName || ol.unitName;
+              return {
+                itemName: ol.itemName,
+                qtyText:
+                  qMilli % 1000 !== 0
+                    ? formatMilliUnitsToQtyString(qMilli, uom)
+                    : `${Math.round(qMilli / 1000)} ${uom}`,
+                totalText: money(ol.lineTotalSatang),
+                ...(extraParts.length > 0 ? { modifiersText: extraParts.join(' · ') } : {}),
+              };
+            })
+          : cartSnapshotLines;
 
       let rasterPreviewUrl: string | undefined;
       let hardwareDispatched: boolean | undefined;
@@ -2356,7 +2737,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           createdAtIso: res.order.createdAt,
           cashierName: currentUser.displayName,
           taxMode,
-          lines: cartSnapshotLines,
+          lines: authoritativeCanvasLines,
           subtotalSatang: res.order.subtotalSatang ?? snapshotSubtotal,
           discountSatang:
             Math.max(0, (res.order.discountSatang ?? snapshotDiscount) - (res.order.cashRoundingDiscountSatang ?? 0)),
@@ -2400,15 +2781,20 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         ...(hardwareDispatched !== undefined ? { hardwareDispatched } : {}),
         ...(hardwareError ? { hardwareError } : {}),
       };
+      const wasFullTaxInvoice =
+        bootstrap.profile === 'CONSTRUCTION' &&
+        constructionDraft.documentType === 'FULL_TAX_INVOICE';
       setLastPrintedReceipt(receiptPreview);
       setLastCompletedSaleSummary({
+        salesOrderId: res.order.salesOrderId,
         receiptNumber: res.order.receiptNumber,
         abbTaxInvoiceNo: res.order.abbTaxInvoiceNo,
         totalSatang: res.order.totalSatang,
-        ...(method === 'CASH' ? { tenderedSatang } : {}),
+        ...(!isCreditArCheckout && method === 'CASH' ? { tenderedSatang } : {}),
         changeGivenSatang: res.order.changeGivenSatang ?? 0,
-        paymentLabel:
-          method === 'SPLIT'
+        paymentLabel: isCreditArCheckout
+          ? pick('เครดิตผู้รับเหมา (AR)', 'ເຄຣດິດຜູ້ຮັບເໝົາ (AR)', 'Contractor Credit AR')
+          : method === 'SPLIT'
             ? `${t('pos.splitTab')} (${t('pos.cashTab')} + ${splitSecondMethod === 'PROMPTPAY_QR' ? qrMethodLabel : t('pos.cardTab')})`
             : method === 'PROMPTPAY_QR'
               ? qrMethodLabel
@@ -2416,6 +2802,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
                 ? t('pos.cardTab')
                 : t('pos.cashTab'),
         spoolStatus: res.spoolResult.status,
+        isFullTaxInvoice: wasFullTaxInvoice,
       });
 
       cartCheckoutIdemKeyRef.current = null;
@@ -2463,6 +2850,55 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   instantExactCashCheckoutRef.current = () => {
     void executeFinalCheckout('CASH', undefined, true);
   };
+
+  const handlePrintLastA4Inv = useCallback(
+    async (salesOrderId: string) => {
+      const targetOrder = bootstrap.recentOrders.find((o) => o.salesOrderId === salesOrderId);
+      if (!targetOrder) {
+        onToast(
+          pick('กำลังโหลดข้อมูลใบกำกับภาษี กรุณาลองกดอีกครั้ง', 'ກຳລັງໂຫຼດຂໍ້ມູນໃບກຳກັບອາກອນ', 'Loading invoice data, please try again'),
+          'warn'
+        );
+        return;
+      }
+      const opened = await openConstructionA4PrintWindow({
+        formKind: 'INV',
+        store: {
+          storeName: bootstrap.storeSettings.storeName,
+          storeAddress: bootstrap.storeSettings.storeAddress || fiscal.storeAddress || '',
+          taxId: bootstrap.storeSettings.taxId,
+          branchCode: bootstrap.storeSettings.branchCode,
+          rdPosRegNo: bootstrap.storeSettings.rdPosRegNo,
+          countryCode,
+          currencyCode,
+          vatRateBps: fiscal.vatRateBps,
+          locale,
+        },
+        order: targetOrder,
+      });
+      if (!opened) {
+        onToast(
+          pick(
+            'เบราว์เซอร์บล็อกหน้าต่างพิมพ์ A4 กรุณาอนุญาตป๊อปอัป',
+            'ເບຣົາເຊີບລັອກໜ້າຕ່າງພິມ A4 ກະລຸນາອະນຸຍາດປັອບອັບ',
+            'A4 print window blocked by browser popup blocker'
+          ),
+          'warn'
+        );
+      }
+    },
+    [
+      bootstrap.recentOrders,
+      bootstrap.storeSettings,
+      countryCode,
+      currencyCode,
+      fiscal.storeAddress,
+      fiscal.vatRateBps,
+      locale,
+      onToast,
+      pick,
+    ]
+  );
 
   const handleAuthorizedVoidOrder = async (params: {
     salesOrderId: string;
@@ -2524,14 +2960,23 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             createdAtIso: matched.createdAt,
             cashierName: matched.cashierName,
             taxMode: matched.taxMode,
-            lines: matched.lines.map((l) => ({
-              itemName: l.itemName,
-              qtyText: formatMilliUnitsToQtyString(l.quantityMilli, l.unitName),
-              totalText: money(l.lineTotalSatang),
-              ...(l.modifiers.length > 0
-                ? { modifiersText: l.modifiers.map((m) => m.name).join(', ') }
-                : {}),
-            })),
+            lines: matched.lines.map((l) => {
+              const extraParts: string[] = [];
+              if (l.modifiers.length > 0) {
+                extraParts.push(l.modifiers.map((m) => m.name).join(', '));
+              }
+              if (l.cutInstructions) extraParts.push(l.cutInstructions);
+              if (l.serialOrLotTag) extraParts.push(`S/N:${l.serialOrLotTag}`);
+              if (l.tintFormulaCode) extraParts.push(`Tint:${l.tintFormulaCode}`);
+              const qMilli = l.soldQtyMilli ?? l.quantityMilli;
+              const uom = l.soldUomName || l.unitName;
+              return {
+                itemName: l.itemName,
+                qtyText: formatMilliUnitsToQtyString(qMilli, uom),
+                totalText: money(l.lineTotalSatang),
+                ...(extraParts.length > 0 ? { modifiersText: extraParts.join(' · ') } : {}),
+              };
+            }),
             subtotalSatang: matched.subtotalSatang,
             discountSatang: Math.max(
               0,
@@ -2584,12 +3029,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     if (nextCurr === 'THB' || nextCurr === 'USD') {
       const rate = getFxRateForCurrency(fiscal.fxRates, nextCurr);
       const reqForeign = baseLakMinorToRequiredForeignMinor(
-        cartSummary.cashPayableTotalSatang,
+        cartSummary.cashPayableNowSatang,
         rate
       );
       setCashTenderedBahtInput(formatForeignAmountForInput(reqForeign, nextCurr));
     } else {
-      setCashTenderedBahtInput(moneyInput(cartSummary.cashPayableTotalSatang));
+      setCashTenderedBahtInput(moneyInput(cartSummary.cashPayableNowSatang));
     }
     setCashNumpadPristine(true);
   };
@@ -2598,12 +3043,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     if (key === 'EXACT') {
       if (activeForeignCurrency) {
         const reqForeign = baseLakMinorToRequiredForeignMinor(
-          cartSummary.cashPayableTotalSatang,
+          cartSummary.cashPayableNowSatang,
           activeFxRateWholeLak
         );
         setCashTenderedBahtInput(formatForeignAmountForInput(reqForeign, activeForeignCurrency));
       } else {
-        setCashTenderedBahtInput(moneyInput(cartSummary.cashPayableTotalSatang));
+        setCashTenderedBahtInput(moneyInput(cartSummary.cashPayableNowSatang));
       }
       setCashNumpadPristine(false);
       return;
@@ -2689,15 +3134,16 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
     [bootstrap.categories]
   );
 
-  const posVisibleTabIds = useMemo(
-    () =>
-      (
-        bootstrap.profile !== 'HOSPITALITY'
-          ? ['STUDIO_CARDS', 'SCAN_LEDGER', 'HELD_BILLS', 'QR_ORDERS', 'ORDER_HISTORY']
-          : ['STUDIO_CARDS', 'HELD_BILLS', 'QR_ORDERS', 'ORDER_HISTORY']
-      ) as ReadonlyArray<'STUDIO_CARDS' | 'SCAN_LEDGER' | 'HELD_BILLS' | 'QR_ORDERS' | 'ORDER_HISTORY'>,
-    [bootstrap.profile]
-  );
+  const posVisibleTabIds = useMemo(() => {
+    const list: Array<'STUDIO_CARDS' | 'SCAN_LEDGER' | 'HELD_BILLS' | 'QR_ORDERS' | 'ORDER_HISTORY'> = [
+      'STUDIO_CARDS',
+    ];
+    if (bootstrap.profile !== 'HOSPITALITY') list.push('SCAN_LEDGER');
+    list.push('HELD_BILLS');
+    if (bootstrap.featureFlags.enableGuestQrOrdering) list.push('QR_ORDERS');
+    list.push('ORDER_HISTORY');
+    return list;
+  }, [bootstrap.featureFlags.enableGuestQrOrdering, bootstrap.profile]);
 
   const isSellingCatalogView = posSubView === 'STUDIO_CARDS' || posSubView === 'SCAN_LEDGER';
 
@@ -2779,28 +3225,30 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
               )}
             </button>
 
-            <button
-              id="pos-tab-QR_ORDERS"
-              type="button"
-              role="tab"
-              aria-selected={posSubView === 'QR_ORDERS'}
-              aria-controls="pos-panel-QR_ORDERS"
-              tabIndex={posSubView === 'QR_ORDERS' ? 0 : -1}
-              onClick={() => setPosSubView('QR_ORDERS')}
-              className={`relative flex h-11 items-center gap-2 px-3 font-google-display text-[14px] font-semibold tracking-[0.15px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'QR_ORDERS' ? 'text-primary' : 'text-ink-muted hover:text-ink'
-                }`}
-            >
-              <QrCode className="h-4 w-4" aria-hidden="true" />
-              <span>{pick('ออเดอร์ QR', 'ອໍເດີ QR', 'QR Orders')}</span>
-              {pendingQrOrdersCount + pendingServiceCallsCount > 0 && (
-                <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums-google">
-                  {pendingQrOrdersCount + pendingServiceCallsCount}
-                </span>
-              )}
-              {posSubView === 'QR_ORDERS' && (
-                <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
-              )}
-            </button>
+            {bootstrap.featureFlags.enableGuestQrOrdering && (
+              <button
+                id="pos-tab-QR_ORDERS"
+                type="button"
+                role="tab"
+                aria-selected={posSubView === 'QR_ORDERS'}
+                aria-controls="pos-panel-QR_ORDERS"
+                tabIndex={posSubView === 'QR_ORDERS' ? 0 : -1}
+                onClick={() => setPosSubView('QR_ORDERS')}
+                className={`relative flex h-11 items-center gap-2 px-3 font-google-display text-[14px] font-semibold tracking-[0.15px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${posSubView === 'QR_ORDERS' ? 'text-primary' : 'text-ink-muted hover:text-ink'
+                  }`}
+              >
+                <QrCode className="h-4 w-4" aria-hidden="true" />
+                <span>{pick('ออเดอร์ QR', 'ອໍເດີ QR', 'QR Orders')}</span>
+                {pendingQrOrdersCount + pendingServiceCallsCount > 0 && (
+                  <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums-google">
+                    {pendingQrOrdersCount + pendingServiceCallsCount}
+                  </span>
+                )}
+                {posSubView === 'QR_ORDERS' && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full bg-primary" />
+                )}
+              </button>
+            )}
 
             <button
               id="pos-tab-ORDER_HISTORY"
@@ -2833,8 +3281,6 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             cartTotalSatang={cartSummary.totalSatang}
             draft={constructionDraft}
             setDraft={setConstructionDraft}
-            pendingQuotationToLoad={pendingQuotationToLoad}
-            onClearPendingQuotation={onClearPendingQuotation}
             onToast={onToast}
           />
         )}
@@ -3003,7 +3449,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         {/* ================================================================== */}
         {/* SUB-VIEW 3B: LOCAL LAN QR TABLE ORDERING INBOX                      */}
         {/* ================================================================== */}
-        {posSubView === 'QR_ORDERS' && (
+        {bootstrap.featureFlags.enableGuestQrOrdering && posSubView === 'QR_ORDERS' && (
           <QrOrderingInboxPanel
             outletId={outletId}
             bootstrap={bootstrap}
@@ -3035,6 +3481,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           handleReprintOrder={handleReprintOrder}
           orderHistoryQuery={orderHistoryQuery}
           orderStatusFilter={orderStatusFilter}
+          onToast={onToast}
           posSubView={posSubView}
           qrMethodLabel={qrMethodLabel}
           setOrderHistoryQuery={setOrderHistoryQuery}
@@ -3073,6 +3520,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           isLaos={isLaos}
           lastCompletedSaleSummary={lastCompletedSaleSummary}
           lastPrintedReceipt={lastPrintedReceipt}
+          onPrintLastA4Inv={(id) => void handlePrintLastA4Inv(id)}
+          onResetConstructionDraft={() => setConstructionDraft(DEFAULT_CONSTRUCTION_POS_DRAFT)}
           onToast={onToast}
           openCheckoutModal={openCheckoutModal}
           orderRefMeta={orderRefMeta}

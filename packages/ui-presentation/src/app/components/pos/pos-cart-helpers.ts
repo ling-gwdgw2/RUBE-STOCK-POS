@@ -3,6 +3,8 @@
  * Extracted from PosRegisterWorkspace.tsx (Stage R4).
  */
 
+import { convertSoldPackToBaseMilli } from '../../../../../shared-contracts/src/construction.ts';
+import { SCALE_MILLI } from '../../../../../shared-contracts/src/fixed-point.ts';
 import type { HeldBillCartLineDto } from '../../../../../shared-contracts/src/ipc-commands.ts';
 import type { CartItem } from '../../types.ts';
 
@@ -102,11 +104,29 @@ export function restoreSlipInputSnapshotDom(snap: PreBurstSlipSnapshot): void {
   }
 }
 
-export function withManualCartLineQty(line: CartItem, nextQuantityMilli: number): CartItem {
+export function getCartLineDisplayQtyMilli(line: CartItem): number {
+  return line.uomPackId ? (line.soldQtyMilli ?? Number(SCALE_MILLI)) : line.quantityMilli;
+}
+
+export function withManualCartLineQty(line: CartItem, nextDisplayOrBaseQtyMilli: number): CartItem {
   const { overrideLineTotalSatang: _omitOv, scaleBadgeText: _omitSb, ...rest } = line;
+  if (line.uomPackId) {
+    const factor = line.conversionFactorMilli && line.conversionFactorMilli > 0
+      ? line.conversionFactorMilli
+      : Number(SCALE_MILLI);
+    return {
+      ...rest,
+      soldQtyMilli: nextDisplayOrBaseQtyMilli,
+      quantityMilli:
+        nextDisplayOrBaseQtyMilli > 0
+          ? convertSoldPackToBaseMilli(nextDisplayOrBaseQtyMilli, factor)
+          : 0,
+    };
+  }
   return {
     ...rest,
-    quantityMilli: nextQuantityMilli,
+    quantityMilli: nextDisplayOrBaseQtyMilli,
+    ...(rest.soldQtyMilli !== undefined ? { soldQtyMilli: nextDisplayOrBaseQtyMilli } : {}),
   };
 }
 

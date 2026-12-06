@@ -6,6 +6,8 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  assertNonNegativeSafeInt,
+  computeNewMovingAverageCost,
   type BasisPoints,
   type MilliUnit,
   type Satang,
@@ -504,6 +506,23 @@ export class CatalogModifiersDomain {
         .prepare(`SELECT id, item_id AS itemId FROM item_variants WHERE id = ?`)
         .get(variantId) as { id: string; itemId: string } | undefined;
 
+      if (barcode) {
+        const packConflict = db
+          .prepare(
+            `SELECT p.id, p.uom_name AS uomName, v.sku
+             FROM variant_uom_packs p
+             JOIN item_variants v ON v.id = p.variant_id
+             WHERE UPPER(TRIM(p.barcode)) = UPPER(?) AND p.active = 1
+             LIMIT 1`
+          )
+          .get(barcode) as { id: string; uomName: string; sku: string } | undefined;
+        if (packConflict) {
+          throw new Error(
+            `HTTP 409 Barcode '${barcode}' is already assigned to UOM pack '${packConflict.uomName}' on SKU ${packConflict.sku}`
+          );
+        }
+      }
+
       const resolvedItemId = existingVariant?.itemId ?? itemId;
       const activeInt = input.active === false ? 0 : 1;
 
@@ -553,15 +572,33 @@ export class CatalogModifiersDomain {
       );
 
       const existingInv = db
-        .prepare(`SELECT id, in_stock_milli FROM inventory_levels WHERE outlet_id = ? AND variant_id = ?`)
-        .get(outletId, variantId) as { id: string; in_stock_milli: number } | undefined;
+        .prepare(
+          `SELECT id, in_stock_milli, average_cost_micro_baht FROM inventory_levels WHERE outlet_id = ? AND variant_id = ?`
+        )
+        .get(outletId, variantId) as
+        | { id: string; in_stock_milli: number; average_cost_micro_baht: number }
+        | undefined;
 
       const lowStockMilli = input.lowStockThresholdMilli ?? 10_000;
       const optimalStockMilli = input.optimalStockMilli ?? 200_000;
+      const receiveDelta =
+        input.receiveStockDeltaMilli !== undefined
+          ? assertNonNegativeSafeInt(input.receiveStockDeltaMilli, 'receiveStockDeltaMilli')
+          : 0;
+      const receiveUnitCost =
+        input.receiveStockUnitCostMicroBaht !== undefined
+          ? assertNonNegativeSafeInt(
+              input.receiveStockUnitCostMicroBaht,
+              'receiveStockUnitCostMicroBaht'
+            )
+          : input.defaultPurchaseCostMicroBaht;
 
       if (!existingInv) {
-        const initStock = Math.max(0, input.initialStockMilli ?? 0);
-        const initMac = input.defaultPurchaseCostMicroBaht;
+        const initStock = Math.max(
+          0,
+          receiveDelta > 0 ? receiveDelta : (input.initialStockMilli ?? 0)
+        );
+        const initMac = receiveDelta > 0 ? receiveUnitCost : input.defaultPurchaseCostMicroBaht;
         db.prepare(
           `INSERT INTO inventory_levels (
              id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht, optimal_stock_milli, low_stock_threshold_milli
@@ -582,7 +619,7 @@ export class CatalogModifiersDomain {
                id, outlet_id, variant_id, transaction_type, quantity_change_milli,
                stock_before_milli, stock_after_milli, unit_cost_micro_baht,
                reference_type, reference_id, performed_by
-             ) VALUES (?, ?, ?, 'PO_RECEIVE', ?, 0, ?, ?, 'CATALOG_OPENING_STOCK', ?, ?)`
+             ) VALUES (?, ?, ?, 'PO_RECEIVE', ?, 0, ?, ?, ?, ?, ?)`
           ).run(
             `TX-OPEN-${variantId}-${randomUUID().slice(0, 8)}`,
             outletId,
@@ -590,10 +627,49 @@ export class CatalogModifiersDomain {
             initStock,
             initStock,
             initMac,
-            variantId,
+            receiveDelta > 0
+              ? (input.receiveStockReferenceType ?? 'STAFF_MOBILE_DRAFT')
+              : 'CATALOG_OPENING_STOCK',
+            receiveDelta > 0 ? (input.receiveStockReferenceId ?? variantId) : variantId,
             input.performedByUserId ?? 'USR-OWNER-01'
           );
         }
+      } else if (receiveDelta > 0) {
+        const stockBefore = Number(existingInv.in_stock_milli);
+        const macBefore = Number(existingInv.average_cost_micro_baht);
+        const stockAfter = stockBefore + receiveDelta;
+        const macAfter = computeNewMovingAverageCost(
+          stockBefore,
+          macBefore,
+          receiveDelta,
+          receiveUnitCost
+        );
+        db.prepare(
+          `UPDATE inventory_levels
+           SET in_stock_milli = ?, average_cost_micro_baht = ?,
+               low_stock_threshold_milli = ?, optimal_stock_milli = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE outlet_id = ? AND variant_id = ?`
+        ).run(stockAfter, macAfter, lowStockMilli, optimalStockMilli, outletId, variantId);
+
+        db.prepare(
+          `INSERT INTO inventory_transactions (
+             id, outlet_id, variant_id, transaction_type, quantity_change_milli,
+             stock_before_milli, stock_after_milli, unit_cost_micro_baht,
+             reference_type, reference_id, performed_by
+           ) VALUES (?, ?, ?, 'PO_RECEIVE', ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          `TX-RCV-${variantId}-${randomUUID().slice(0, 8)}`,
+          outletId,
+          variantId,
+          receiveDelta,
+          stockBefore,
+          stockAfter,
+          receiveUnitCost,
+          input.receiveStockReferenceType ?? 'STAFF_MOBILE_DRAFT',
+          input.receiveStockReferenceId ?? variantId,
+          input.performedByUserId ?? 'USR-OWNER-01'
+        );
       } else {
         if (Number(existingInv.in_stock_milli) <= 0) {
           db.prepare(
@@ -743,7 +819,10 @@ export class CatalogModifiersDomain {
         countRef(`SELECT count(*) AS cnt FROM purchase_order_items WHERE variant_id = ?`) +
         countRef(`SELECT count(*) AS cnt FROM transfer_order_items WHERE variant_id = ?`) +
         countRef(`SELECT count(*) AS cnt FROM inventory_count_items WHERE variant_id = ?`) +
-        countRef(`SELECT count(*) AS cnt FROM stock_adjustment_items WHERE variant_id = ?`);
+        countRef(`SELECT count(*) AS cnt FROM stock_adjustment_items WHERE variant_id = ?`) +
+        countRef(`SELECT count(*) AS cnt FROM quotation_items WHERE variant_id = ?`) +
+        countRef(`SELECT count(*) AS cnt FROM delivery_order_items WHERE variant_id = ?`) +
+        countRef(`SELECT count(*) AS cnt FROM sales_return_items WHERE variant_id = ?`);
 
       if (totalRefs === 0) {
         mode = 'HARD_DELETED';

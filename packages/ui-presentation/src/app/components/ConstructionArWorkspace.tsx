@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -14,8 +14,13 @@ import {
   Search,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
-import { formatMoney, parseMoneyInputToMinor } from '../../../../shared-contracts/src/currency.ts';
+import {
+  formatDateInTimeZoneYyyyMmDd,
+  formatMinorAmountForInput,
+  getStoreTimeZone,
+} from '../../../../shared-contracts/src/currency.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type {
@@ -35,7 +40,13 @@ import {
   openConstructionA4PrintWindow,
   type ConstructionA4StoreInfo,
 } from '../utils/a4-construction-docs-printer.ts';
-import { handleTabListKeyDown, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { tryParseNonNegativeMoneyToMinor } from './ConstructionPosPanel.tsx';
+import {
+  ConfirmDialog,
+  handleTabListKeyDown,
+  ModalDialog,
+  UI_INTERACTION,
+} from './ui/UiPrimitives.tsx';
 
 type ArSubTab = 'CUSTOMERS' | 'INVOICES_PAYMENTS' | 'STATEMENTS' | 'AGING';
 
@@ -68,9 +79,13 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
   onRefresh,
   onNotify,
 }) => {
+  const uid = useId();
   const { pick, money, fiscal, locale, countryCode, currencyCode } = useI18n();
   const [subTab, setSubTab] = useState<ArSubTab>('CUSTOMERS');
   const [loading, setLoading] = useState(false);
+  const [confirmStatementOpen, setConfirmStatementOpen] = useState(false);
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [stmtSearch, setStmtSearch] = useState('');
 
   const [customers, setCustomers] = useState<CustomerDto[]>([]);
   const [projects, setProjects] = useState<CustomerProjectDto[]>([]);
@@ -134,8 +149,10 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
   const [stmtDueDate, setStmtDueDate] = useState('');
   const [stmtNotes, setStmtNotes] = useState('');
 
-  // Aging date
-  const [agingDate, setAgingDate] = useState(() => new Date().toISOString().slice(0, 10));
+  // Aging date (store fiscal timezone)
+  const [agingDate, setAgingDate] = useState(() =>
+    formatDateInTimeZoneYyyyMmDd(new Date(), getStoreTimeZone(countryCode))
+  );
 
   const canViewAging = activeUser.role === 'OWNER' || activeUser.role === 'MANAGER';
 
@@ -154,6 +171,19 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     [bootstrap.storeSettings, countryCode, currencyCode, fiscal.storeAddress, fiscal.vatRateBps, locale]
   );
 
+  const loadAgingOnly = useCallback(
+    async (targetDate: string) => {
+      if (!canViewAging) return;
+      try {
+        const agingRes = await posTransport.getArAgingReport(activeOutletId, targetDate);
+        setAgingReport(agingRes.aging);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [activeOutletId, canViewAging, onNotify]
+  );
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
@@ -169,20 +199,20 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       setInvoices(invRes.invoices);
       setPayments(payRes.payments);
       setStatements(stmtRes.statements);
-      if (canViewAging) {
-        const agingRes = await posTransport.getArAgingReport(activeOutletId, agingDate);
-        setAgingReport(agingRes.aging);
-      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
       setLoading(false);
     }
-  }, [activeOutletId, agingDate, canViewAging, onNotify]);
+  }, [activeOutletId, onNotify]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    void loadAgingOnly(agingDate);
+  }, [agingDate, loadAgingOnly]);
 
   useEffect(() => {
     if (!selectedCustomerId) {
@@ -218,12 +248,40 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
   );
 
   const filteredInvoices = useMemo(() => {
+    const q = invoiceSearch.trim().toLowerCase();
     return invoices.filter((inv) => {
       if (invoiceCustomerFilter && inv.customerId !== invoiceCustomerFilter) return false;
       if (openInvoicesOnly && (inv.status === 'PAID' || inv.status === 'VOIDED')) return false;
-      return true;
+      if (!q) return true;
+      return (
+        inv.invoiceNumber.toLowerCase().includes(q) ||
+        inv.receiptNumber.toLowerCase().includes(q) ||
+        inv.customerName.toLowerCase().includes(q) ||
+        (inv.projectName || '').toLowerCase().includes(q)
+      );
     });
-  }, [invoiceCustomerFilter, invoices, openInvoicesOnly]);
+  }, [invoiceCustomerFilter, invoiceSearch, invoices, openInvoicesOnly]);
+
+  const filteredStatements = useMemo(() => {
+    const q = stmtSearch.trim().toLowerCase();
+    if (!q) return statements;
+    return statements.filter(
+      (s) =>
+        s.statementNumber.toLowerCase().includes(q) ||
+        s.customerName.toLowerCase().includes(q) ||
+        (s.projectName || '').toLowerCase().includes(q)
+    );
+  }, [statements, stmtSearch]);
+
+  const formatInvoiceStatus = useCallback(
+    (s: ArInvoiceDto['status']) => {
+      if (s === 'OPEN') return pick('ค้างชำระ', 'ຄ້າງຊຳລະ', 'Open');
+      if (s === 'PARTIAL') return pick('ชำระบางส่วน', 'ຊຳລະບາງສ່ວນ', 'Partial');
+      if (s === 'PAID') return pick('ชำระครบแล้ว', 'ຊຳລະຄົບແລ້ວ', 'Paid');
+      return pick('ยกเลิก', 'ຍົກເລີກ', 'Voided');
+    },
+    [pick]
+  );
 
   const openNewCustomerModal = () => {
     setEditingCustomerId(undefined);
@@ -237,7 +295,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     setCustBillingAddr('');
     setCustSiteAddr('');
     setCustCreditEnabled(activeUser.role !== 'CASHIER');
-    setCustCreditLimitStr(activeUser.role === 'CASHIER' ? '0' : '100000');
+    setCustCreditLimitStr(
+      activeUser.role === 'CASHIER' ? '0' : currencyCode === 'LAK' ? '50000000' : '100000'
+    );
     setCustCreditDaysStr('30');
     setCustNotes('');
     setCustOverridePin('');
@@ -256,7 +316,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     setCustBillingAddr(c.billingAddress);
     setCustSiteAddr(c.defaultSiteAddress);
     setCustCreditEnabled(c.creditEnabled);
-    setCustCreditLimitStr(String(Math.floor(c.creditLimitSatang / 100)));
+    setCustCreditLimitStr(formatMinorAmountForInput(c.creditLimitSatang, currencyCode));
     setCustCreditDaysStr(String(c.paymentTermDays));
     setCustNotes(c.notes);
     setCustOverridePin('');
@@ -287,7 +347,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
         billingAddress: custBillingAddr.trim(),
         defaultSiteAddress: custSiteAddr.trim(),
         creditEnabled: custCreditEnabled,
-        creditLimitSatang: parseMoneyInputToMinor(custCreditLimitStr || '0', currencyCode),
+        creditLimitSatang: tryParseNonNegativeMoneyToMinor(custCreditLimitStr, currencyCode),
         paymentTermDays: parsePositiveInt(custCreditDaysStr, 30),
         notes: custNotes.trim(),
         overrideToken,
@@ -382,16 +442,14 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     const nextAlloc: Record<string, string> = {};
     let totalBal = 0;
     for (const inv of selected) {
-      nextAlloc[inv.id] = currencyCode === 'LAK'
-        ? String(Math.floor(inv.balanceSatang / 100))
-        : (inv.balanceSatang / 100).toFixed(2);
+      nextAlloc[inv.id] = formatMinorAmountForInput(inv.balanceSatang, currencyCode);
       totalBal += inv.balanceSatang;
     }
     setAllocMapStr(nextAlloc);
     setPayLegs([
       {
         paymentMethod: 'BANK_TRANSFER',
-        amountStr: currencyCode === 'LAK' ? String(Math.floor(totalBal / 100)) : (totalBal / 100).toFixed(2),
+        amountStr: formatMinorAmountForInput(totalBal, currencyCode),
         ref: '',
       },
     ]);
@@ -410,42 +468,61 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
 
   const paymentSummaryMath = useMemo(() => {
     const allocTotal = selectedInvoicesForPayment.reduce(
-      (acc, inv) => acc + parseMoneyInputToMinor(allocMapStr[inv.id] || '0', currencyCode),
+      (acc, inv) => acc + tryParseNonNegativeMoneyToMinor(allocMapStr[inv.id], currencyCode),
       0
     );
     const legsTotal = payLegs.reduce(
-      (acc, l) => acc + parseMoneyInputToMinor(l.amountStr || '0', currencyCode),
+      (acc, l) => acc + tryParseNonNegativeMoneyToMinor(l.amountStr, currencyCode),
       0
     );
-    const whtSatang = parseMoneyInputToMinor(whtAmountStr || '0', currencyCode);
-    const discSatang = parseMoneyInputToMinor(settlementDiscStr || '0', currencyCode);
+    const whtSatang = tryParseNonNegativeMoneyToMinor(whtAmountStr, currencyCode);
+    const discSatang = tryParseNonNegativeMoneyToMinor(settlementDiscStr, currencyCode);
     const totalSources = legsTotal + whtSatang + discSatang;
+    const preVatAllocatedSatang = selectedInvoicesForPayment.reduce((acc, inv) => {
+      const alloc = tryParseNonNegativeMoneyToMinor(allocMapStr[inv.id], currencyCode);
+      if (alloc <= 0) return acc;
+      if (
+        inv.orderTotalSatang &&
+        inv.orderTotalSatang > 0 &&
+        inv.orderNetBeforeTaxSatang !== undefined
+      ) {
+        return acc + Math.round((alloc * inv.orderNetBeforeTaxSatang) / inv.orderTotalSatang);
+      }
+      if (inv.taxMode === 'NONE' || fiscal.vatRateBps <= 0) {
+        return acc + alloc;
+      }
+      return acc + Math.round((alloc * 10_000) / (10_000 + fiscal.vatRateBps));
+    }, 0);
     return {
       allocTotal,
       legsTotal,
       whtSatang,
       discSatang,
       totalSources,
+      preVatAllocatedSatang,
       delta: totalSources - allocTotal,
     };
-  }, [allocMapStr, currencyCode, payLegs, selectedInvoicesForPayment, settlementDiscStr, whtAmountStr]);
+  }, [allocMapStr, currencyCode, fiscal.vatRateBps, payLegs, selectedInvoicesForPayment, settlementDiscStr, whtAmountStr]);
 
   const applyQuickWht3Percent = () => {
     const allocTotal = paymentSummaryMath.allocTotal;
     if (allocTotal <= 0) return;
-    // WHT 3% on pre-VAT base approximation or direct 3% of allocated amount; editable by cashier
-    const wht = Math.round((allocTotal * 3) / 100);
-    const remainingCash = Math.max(0, allocTotal - wht - paymentSummaryMath.discSatang);
-    setWhtAmountStr(currencyCode === 'LAK' ? String(Math.floor(wht / 100)) : (wht / 100).toFixed(2));
+    const rawWht = Math.round((paymentSummaryMath.preVatAllocatedSatang * 3) / 100);
+    const wht = currencyCode === 'LAK' ? Math.round(rawWht / 100) * 100 : rawWht;
+    const otherLegsTotal = payLegs
+      .slice(1)
+      .reduce((acc, l) => acc + tryParseNonNegativeMoneyToMinor(l.amountStr, currencyCode), 0);
+    const remainingForFirstLeg = Math.max(
+      0,
+      allocTotal - wht - paymentSummaryMath.discSatang - otherLegsTotal
+    );
+    setWhtAmountStr(formatMinorAmountForInput(wht, currencyCode));
     setPayLegs((prev) => {
       const first = prev[0] ?? { paymentMethod: 'BANK_TRANSFER' as const, amountStr: '0', ref: '' };
       return [
         {
           ...first,
-          amountStr:
-            currencyCode === 'LAK'
-              ? String(Math.floor(remainingCash / 100))
-              : (remainingCash / 100).toFixed(2),
+          amountStr: formatMinorAmountForInput(remainingForFirstLeg, currencyCode),
         },
         ...prev.slice(1),
       ];
@@ -477,7 +554,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       const legs: ArPaymentLegInput[] = payLegs
         .map((l) => ({
           paymentMethod: l.paymentMethod,
-          amountSatang: parseMoneyInputToMinor(l.amountStr || '0', currencyCode),
+          amountSatang: tryParseNonNegativeMoneyToMinor(l.amountStr, currencyCode),
           ...(l.ref.trim() ? { slipTransRefRaw: l.ref.trim() } : {}),
         }))
         .filter((l) => l.amountSatang > 0);
@@ -485,7 +562,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       const allocations = selectedInvoicesForPayment
         .map((inv) => ({
           arInvoiceId: inv.id,
-          allocatedSatang: parseMoneyInputToMinor(allocMapStr[inv.id] || '0', currencyCode),
+          allocatedSatang: tryParseNonNegativeMoneyToMinor(allocMapStr[inv.id], currencyCode),
         }))
         .filter((a) => a.allocatedSatang > 0);
 
@@ -502,7 +579,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       });
       setPayModalOpen(false);
       setSelectedInvoiceIds([]);
-      await Promise.all([loadData(), onRefresh()]);
+      await Promise.all([loadData(), loadAgingOnly(agingDate), onRefresh()]);
       onNotify(
         pick(
           `ออกใบรับชำระหนี้ ${res.payment.arReceiptNumber} เรียบร้อยแล้ว`,
@@ -542,7 +619,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       setReverseTargetPayment(null);
       setReverseReason('');
       setReversePin('');
-      await Promise.all([loadData(), onRefresh()]);
+      await Promise.all([loadData(), loadAgingOnly(agingDate), onRefresh()]);
       onNotify(
         pick(
           `บันทึกใบกลับรายการ ${res.reversal.arReceiptNumber} เรียบร้อยแล้ว`,
@@ -655,7 +732,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       'TotalBalance',
       'OpenInvoices',
     ];
-    const fmtCsv = (s: number) => formatMoney(s, currencyCode).replace(/,/g, '');
+    const fmtCsv = (s: number) => formatMinorAmountForInput(s, currencyCode);
     const lines = [
       header.join(','),
       ...agingReport.rows.map((r) =>
@@ -725,7 +802,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
         <button
           type="button"
           disabled={loading}
-          onClick={() => void loadData()}
+          onClick={() => void Promise.all([loadData(), loadAgingOnly(agingDate)])}
           className={`inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -791,6 +868,8 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               type="button"
               role="tab"
               aria-selected={selected}
+              aria-controls={`construction-ar-panel-${id}`}
+              tabIndex={selected ? 0 : -1}
               onClick={() => setSubTab(id)}
               className={`relative shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-t-lg transition-colors ${
                 selected
@@ -798,7 +877,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                   : 'text-ink-muted hover:text-ink'
               } ${UI_INTERACTION.focusButton}`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-4 h-4" aria-hidden="true" />
               <span>{label}</span>
             </button>
           );
@@ -807,7 +886,12 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
 
       {/* TAB 1: CUSTOMERS & MULTI-SITE PROJECTS */}
       {subTab === 'CUSTOMERS' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div
+          role="tabpanel"
+          id="construction-ar-panel-CUSTOMERS"
+          aria-labelledby="construction-ar-tab-CUSTOMERS"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4"
+        >
           <div className="lg:col-span-7 rube-card-elevated rounded-xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="relative flex-1 min-w-[200px]">
@@ -862,8 +946,16 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                       return (
                         <tr
                           key={c.id}
+                          tabIndex={0}
+                          aria-selected={active}
                           onClick={() => setSelectedCustomerId(c.id)}
-                          className={`cursor-pointer transition-colors ${
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setSelectedCustomerId(c.id);
+                            }
+                          }}
+                          className={`cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
                             active ? 'bg-primary/10' : 'hover:bg-surface-1/80'
                           }`}
                         >
@@ -1053,11 +1145,28 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
 
       {/* TAB 2: AR INVOICES & MULTI-INVOICE RECEIPTS */}
       {subTab === 'INVOICES_PAYMENTS' && (
-        <div className="space-y-4">
+        <div
+          role="tabpanel"
+          id="construction-ar-panel-INVOICES_PAYMENTS"
+          aria-labelledby="construction-ar-tab-INVOICES_PAYMENTS"
+          className="space-y-4"
+        >
           <div className="rube-card-elevated rounded-xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                  <input
+                    type="search"
+                    aria-label={pick('ค้นหาใบแจ้งหนี้ AR', 'ຄົ້ນຫາໃບແຈ້ງໜີ້ AR', 'Search AR invoices')}
+                    value={invoiceSearch}
+                    onChange={(e) => setInvoiceSearch(e.target.value)}
+                    placeholder={pick('ค้นหาเลข AR / บิล / ลูกค้า...', 'ຄົ້ນຫາ AR / ບິນ...', 'Search AR / receipt...')}
+                    className={`h-9 w-48 rounded-lg border border-hairline bg-surface-1 pl-8 pr-2.5 text-xs ${UI_INTERACTION.focusControl}`}
+                  />
+                </div>
                 <select
+                  aria-label={pick('กรองตามลูกค้า', 'ກັ່ນຕອງຕາມລູກຄ້າ', 'Filter by customer')}
                   value={invoiceCustomerFilter}
                   onChange={(e) => {
                     setInvoiceCustomerFilter(e.target.value);
@@ -1169,7 +1278,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                                     : 'bg-amber-100 text-amber-800'
                               }`}
                             >
-                              {inv.status}
+                              {formatInvoiceStatus(inv.status)}
                             </span>
                           </td>
                         </tr>
@@ -1256,7 +1365,12 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
 
       {/* TAB 3: BILLING STATEMENTS (BL) */}
       {subTab === 'STATEMENTS' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div
+          role="tabpanel"
+          id="construction-ar-panel-STATEMENTS"
+          aria-labelledby="construction-ar-tab-STATEMENTS"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4"
+        >
           <div className="lg:col-span-4 rube-card-elevated rounded-xl p-4 space-y-3">
             <h2 className="font-google-display text-sm font-bold text-ink">
               {pick('ออกใบวางบิลรวมใหม่ (BL)', 'ອອກໃບວາງບິນລວມໃໝ່ (BL)', 'Create Billing Statement (BL)')}
@@ -1324,7 +1438,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               <button
                 type="button"
                 disabled={loading || !stmtCustomerId}
-                onClick={() => void handleCreateStatement()}
+                onClick={() => setConfirmStatementOpen(true)}
                 className={`w-full h-9 rounded-full bg-primary text-xs font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
               >
                 {pick('สร้างใบวางบิลรวม (BL)', 'ສ້າງໃບວາງບິນລວມ (BL)', 'Generate Billing Statement')}
@@ -1333,9 +1447,22 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
           </div>
 
           <div className="lg:col-span-8 rube-card-elevated rounded-xl p-4 space-y-3">
-            <h2 className="font-google-display text-sm font-bold text-ink">
-              {pick('รายการใบวางบิลที่ออกแล้ว', 'ລາຍການໃບວາງບິນທີ່ອອກແລ້ວ', 'Issued Billing Statements')}
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-google-display text-sm font-bold text-ink">
+                {pick('รายการใบวางบิลที่ออกแล้ว', 'ລາຍການໃບວາງບິນທີ່ອອກແລ້ວ', 'Issued Billing Statements')}
+              </h2>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label={pick('ค้นหาใบวางบิล', 'ຄົ້ນຫາໃບວາງບິນ', 'Search billing statements')}
+                  value={stmtSearch}
+                  onChange={(e) => setStmtSearch(e.target.value)}
+                  placeholder={pick('ค้นหา BL / ลูกค้า...', 'ຄົ້ນຫາ BL / ລູກຄ້າ...', 'Search BL / customer...')}
+                  className={`h-8 w-48 rounded-lg border border-hairline bg-surface-1 pl-8 pr-2.5 text-xs ${UI_INTERACTION.focusControl}`}
+                />
+              </div>
+            </div>
             <div className="overflow-auto max-h-[420px] rounded-lg border border-hairline">
               <table className="w-full text-xs text-left border-collapse">
                 <thead className="sticky top-0 bg-surface-1 text-ink-muted border-b border-hairline">
@@ -1348,14 +1475,14 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline/70">
-                  {statements.length === 0 ? (
+                  {filteredStatements.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="px-3 py-8 text-center text-ink-muted">
-                        {pick('ยังไม่มีใบวางบิลรวม', 'ຍັງບໍ່ມີໃບວາງບິນລວມ', 'No billing statements issued yet')}
+                        {pick('ไม่พบใบวางบิลรวม', 'ບໍ່ພົບໃບວາງບິນລວມ', 'No billing statements found')}
                       </td>
                     </tr>
                   ) : (
-                    statements.map((st) => (
+                    filteredStatements.map((st) => (
                       <tr key={st.id}>
                         <td className="px-3 py-2 font-mono font-semibold text-ink">
                           {st.statementNumber}
@@ -1391,7 +1518,12 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
 
       {/* TAB 4: AR AGING REPORT */}
       {subTab === 'AGING' && (
-        <div className="rube-card-elevated rounded-xl p-4 space-y-4">
+        <div
+          role="tabpanel"
+          id="construction-ar-panel-AGING"
+          aria-labelledby="construction-ar-tab-AGING"
+          className="rube-card-elevated rounded-xl p-4 space-y-4"
+        >
           {!canViewAging ? (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
               {pick(
@@ -1427,7 +1559,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
 
               {agingReport && (
                 <>
-                  <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 text-xs">
                     {(
                       [
                         [pick('ยังไม่ครบกำหนด', 'ຍັງບໍ່ຄົບກຳນົດ', 'Current'), agingReport.totalCurrentNotDueSatang, 'text-emerald-700'],
@@ -1505,20 +1637,33 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       {/* CUSTOMER CREATE / EDIT MODAL */}
       <ModalDialog
         open={customerModalOpen}
+        canDismiss={!loading}
         onClose={() => setCustomerModalOpen(false)}
         ariaLabel={pick('ข้อมูลลูกค้าผู้รับเหมา', 'ຂໍ້ມູນລູກຄ້າຜູ້ຮັບເໝົາ', 'Customer Form')}
         maxWidthClass="max-w-2xl"
       >
-        <div className="p-5 space-y-4">
+        <div className="shrink-0 border-b border-hairline px-5 py-3.5 flex items-center justify-between gap-2">
           <h1 className="font-google-display text-base font-bold text-ink">
             {editingCustomerId
               ? pick('แก้ไขข้อมูลลูกค้า / ผู้รับเหมา', 'ແກ້ໄຂຂໍ້ມູນລູກຄ້າ / ຜູ້ຮັບເໝົາ', 'Edit Customer / Contractor')
               : pick('เพิ่มลูกค้า / ผู้รับเหมาใหม่', 'ເພີ່ມລູກຄ້າ / ຜູ້ຮັບເໝົາໃໝ່', 'New Customer / Contractor')}
           </h1>
+          <button
+            type="button"
+            disabled={loading}
+            aria-label={pick('ปิด', 'ປິດ', 'Close')}
+            onClick={() => setCustomerModalOpen(false)}
+            className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block font-semibold mb-1">{pick('รหัสลูกค้า', 'ລະຫັດລູກຄ້າ', 'Customer Code')}</label>
+              <label htmlFor={`${uid}-c-code`} className="block font-semibold mb-1">{pick('รหัสลูกค้า', 'ລະຫັດລູກຄ້າ', 'Customer Code')}</label>
               <input
+                id={`${uid}-c-code`}
                 type="text"
                 value={custCode}
                 onChange={(e) => setCustCode(e.target.value)}
@@ -1527,8 +1672,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('ชื่อลูกค้า / บริษัท *', 'ຊື່ລູກຄ້າ / ບໍລິສັດ *', 'Customer / Company Name *')}</label>
+              <label htmlFor={`${uid}-c-name`} className="block font-semibold mb-1">{pick('ชื่อลูกค้า / บริษัท *', 'ຊື່ລູກຄ້າ / ບໍລິສັດ *', 'Customer / Company Name *')}</label>
               <input
+                id={`${uid}-c-name`}
                 type="text"
                 value={custName}
                 onChange={(e) => setCustName(e.target.value)}
@@ -1536,8 +1682,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('ชื่อผู้ติดต่อ / โฟร์แมน', 'ຊື່ຜູ້ຕິດຕໍ່ / ໂຟແມນ', 'Contact Person')}</label>
+              <label htmlFor={`${uid}-c-contact`} className="block font-semibold mb-1">{pick('ชื่อผู้ติดต่อ / โฟร์แมน', 'ຊື່ຜູ້ຕິດຕໍ່ / ໂຟແມນ', 'Contact Person')}</label>
               <input
+                id={`${uid}-c-contact`}
                 type="text"
                 value={custContactPerson}
                 onChange={(e) => setCustContactPerson(e.target.value)}
@@ -1545,20 +1692,22 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('ระดับราคา (Price Tier)', 'ລະດັບລາຄາ (Price Tier)', 'Price Tier')}</label>
+              <label htmlFor={`${uid}-c-tier`} className="block font-semibold mb-1">{pick('ระดับราคา (Price Tier)', 'ລະດັບລາຄາ (Price Tier)', 'Price Tier')}</label>
               <select
+                id={`${uid}-c-tier`}
                 value={custTier}
                 onChange={(e) => setCustTier(e.target.value as CustomerPriceTier)}
                 className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusSelect}`}
               >
-                <option value="RETAIL">RETAIL</option>
-                <option value="CONTRACTOR">CONTRACTOR</option>
-                <option value="WHOLESALE">WHOLESALE</option>
+                <option value="RETAIL">{pick('เรทปลีก (RETAIL)', 'ລາຄາປີກ (RETAIL)', 'RETAIL')}</option>
+                <option value="CONTRACTOR">{pick('เรทช่าง (CONTRACTOR)', 'ລາຄາຊ່າງ (CONTRACTOR)', 'CONTRACTOR')}</option>
+                <option value="WHOLESALE">{pick('เรทส่ง (WHOLESALE)', 'ລາຄາສົ່ງ (WHOLESALE)', 'WHOLESALE')}</option>
               </select>
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('เลขประจำตัวผู้เสียภาษี (13 หลัก)', 'ເລກຜູ້ເສຍອາກອນ', 'Tax ID')}</label>
+              <label htmlFor={`${uid}-c-taxid`} className="block font-semibold mb-1">{pick('เลขประจำตัวผู้เสียภาษี (13 หลัก)', 'ເລກຜູ້ເສຍອາກອນ', 'Tax ID')}</label>
               <input
+                id={`${uid}-c-taxid`}
                 type="text"
                 value={custTaxId}
                 onChange={(e) => setCustTaxId(e.target.value)}
@@ -1566,8 +1715,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('รหัสสาขา (5 หลัก)', 'ລະຫັດສາຂາ', 'Branch Code')}</label>
+              <label htmlFor={`${uid}-c-branch`} className="block font-semibold mb-1">{pick('รหัสสาขา (5 หลัก)', 'ລະຫັດສາຂາ', 'Branch Code')}</label>
               <input
+                id={`${uid}-c-branch`}
                 type="text"
                 value={custBranch}
                 onChange={(e) => setCustBranch(e.target.value)}
@@ -1575,8 +1725,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{pick('เบอร์โทรศัพท์', 'ເບີໂທລະສັບ', 'Phone')}</label>
+              <label htmlFor={`${uid}-c-phone`} className="block font-semibold mb-1">{pick('เบอร์โทรศัพท์', 'ເບີໂທລະສັບ', 'Phone')}</label>
               <input
+                id={`${uid}-c-phone`}
                 type="text"
                 value={custPhone}
                 onChange={(e) => setCustPhone(e.target.value)}
@@ -1596,22 +1747,26 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
             {custCreditEnabled && (
               <>
                 <div>
-                  <label className="block font-semibold mb-1">
+                  <label htmlFor={`${uid}-c-limit`} className="block font-semibold mb-1">
                     {pick('วงเงินเครดิต', 'ວົງເງິນເຄຣດິດ', 'Credit Limit')} ({currencyCode})
                   </label>
                   <input
+                    id={`${uid}-c-limit`}
                     type="text"
+                    inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
                     value={custCreditLimitStr}
                     onChange={(e) => setCustCreditLimitStr(e.target.value)}
                     className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono ${UI_INTERACTION.focusControl}`}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">
+                  <label htmlFor={`${uid}-c-days`} className="block font-semibold mb-1">
                     {pick('ระยะเวลาเครดิต (วัน)', 'ໄລຍະເວລາເຄຣດິດ (ວັນ)', 'Credit Term (Days)')}
                   </label>
                   <input
+                    id={`${uid}-c-days`}
                     type="text"
+                    inputMode="numeric"
                     value={custCreditDaysStr}
                     onChange={(e) => setCustCreditDaysStr(e.target.value)}
                     className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 font-mono ${UI_INTERACTION.focusControl}`}
@@ -1620,8 +1775,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               </>
             )}
             <div className="sm:col-span-2">
-              <label className="block font-semibold mb-1">{pick('ที่อยู่ออกใบกำกับภาษี', 'ທີ່ຢູ່ອອກໃບກຳກັບອາກອນ', 'Billing Address')}</label>
+              <label htmlFor={`${uid}-c-baddr`} className="block font-semibold mb-1">{pick('ที่อยู่ออกใบกำกับภาษี', 'ທີ່ຢູ່ອອກໃບກຳກັບອາກອນ', 'Billing Address')}</label>
               <input
+                id={`${uid}-c-baddr`}
                 type="text"
                 value={custBillingAddr}
                 onChange={(e) => setCustBillingAddr(e.target.value)}
@@ -1629,24 +1785,36 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-semibold mb-1">{pick('ที่อยู่จัดส่งเริ่มต้น', 'ທີ່ຢູ່ຈັດສົ່ງເລີ່ມຕົ້ນ', 'Default Delivery Site')}</label>
+              <label htmlFor={`${uid}-c-saddr`} className="block font-semibold mb-1">{pick('ที่อยู่จัดส่งเริ่มต้น', 'ທີ່ຢູ່ຈັດສົ່ງເລີ່ມຕົ້ນ', 'Default Delivery Site')}</label>
               <input
+                id={`${uid}-c-saddr`}
                 type="text"
                 value={custSiteAddr}
                 onChange={(e) => setCustSiteAddr(e.target.value)}
                 className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusControl}`}
               />
             </div>
-            {activeUser.role === 'CASHIER' && (custCreditEnabled || custTier !== 'RETAIL') && (
+            <div className="sm:col-span-2">
+              <label htmlFor={`${uid}-c-notes`} className="block font-semibold mb-1">{pick('หมายเหตุลูกค้า', 'ໝາຍເຫດລູກຄ້າ', 'Customer Notes')}</label>
+              <input
+                id={`${uid}-c-notes`}
+                type="text"
+                value={custNotes}
+                onChange={(e) => setCustNotes(e.target.value)}
+                className={`w-full h-9 rounded-lg border border-hairline bg-surface-1 px-3 ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+            {activeUser.role === 'CASHIER' && (custCreditEnabled || custTier !== 'RETAIL' || Boolean(editingCustomerId)) && (
               <div className="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-                <label className="block font-semibold text-amber-900 mb-1">
+                <label htmlFor={`${uid}-c-pin`} className="block font-semibold text-amber-900 mb-1">
                   {pick(
-                    'รหัส PIN ผู้จัดการ (จำเป็นเมื่อ Cashier เปิดเครดิตหรือตั้งเรทช่าง/ขายส่ง)',
+                    'รหัส PIN ผู้จัดการ (จำเป็นเมื่อ Cashier เปิด/แก้เครดิตหรือตั้งเรทช่าง/ขายส่ง)',
                     'ລະຫັດ PIN ຜູ້ຈັດການ (ຈຳເປັນສຳລັບ Cashier)',
-                    'Manager PIN Override (required for Cashier)'
+                    'Manager PIN Override (required for Cashier credit/tier changes)'
                   )}
                 </label>
                 <input
+                  id={`${uid}-c-pin`}
                   type="password"
                   value={custOverridePin}
                   onChange={(e) => setCustOverridePin(e.target.value)}
@@ -1656,36 +1824,38 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               </div>
             )}
           </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-hairline">
-            <button
-              type="button"
-              onClick={() => setCustomerModalOpen(false)}
-              className={`h-9 rounded-full border border-hairline px-4 text-xs font-semibold ${UI_INTERACTION.focusButton}`}
-            >
-              {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void handleSaveCustomer()}
-              className={`h-9 rounded-full bg-primary px-5 text-xs font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-            >
-              {pick('บันทึกข้อมูล', 'ບັນທຶກຂໍ້ມູນ', 'Save')}
-            </button>
-          </div>
+        </div>
+        <div className="shrink-0 border-t border-hairline bg-surface-1/60 px-5 py-3 flex justify-end gap-2 text-xs">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setCustomerModalOpen(false)}
+            className={`h-9 rounded-full border border-hairline bg-canvas px-4 font-semibold ${UI_INTERACTION.focusButton}`}
+          >
+            {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleSaveCustomer()}
+            className={`h-9 rounded-full bg-primary px-5 font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+          >
+            {pick('บันทึกข้อมูล', 'ບັນທຶກຂໍ້ມູນ', 'Save')}
+          </button>
         </div>
       </ModalDialog>
 
       {/* MULTI-INVOICE SPLIT + WHT AR PAYMENT MODAL */}
       <ModalDialog
         open={payModalOpen}
+        canDismiss={!loading}
         onClose={() => setPayModalOpen(false)}
         ariaLabel={pick('รับชำระหนี้ลูกหนี้ AR', 'ຮັບຊຳລະໜີ້ລູກໜີ້ AR', 'Collect AR Payment')}
         maxWidthClass="max-w-3xl"
       >
-        <div className="p-5 space-y-4 text-xs">
+        <div className="shrink-0 border-b border-hairline px-5 py-3.5 flex items-center justify-between gap-2">
           <h1 className="font-google-display text-base font-bold text-ink flex items-center gap-2">
-            <CheckCircle2 className="w-5 h-5 text-primary" />
+            <CheckCircle2 className="w-5 h-5 text-primary" aria-hidden="true" />
             <span>
               {pick(
                 'รับชำระหนี้หลายบิล (Split Payment + หัก ณ ที่จ่าย WHT)',
@@ -1694,7 +1864,17 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               )}
             </span>
           </h1>
-
+          <button
+            type="button"
+            disabled={loading}
+            aria-label={pick('ปิด', 'ປິດ', 'Close')}
+            onClick={() => setPayModalOpen(false)}
+            className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4 text-xs">
           {/* Allocations */}
           <div className="space-y-1.5">
             <div className="font-semibold text-ink">
@@ -1711,6 +1891,8 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                   </div>
                   <input
                     type="text"
+                    inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
+                    aria-label={`${pick('ยอดจัดสรร', 'ຍອດຈັດສັນ', 'Allocation')} ${inv.invoiceNumber}`}
                     value={allocMapStr[inv.id] ?? '0'}
                     onChange={(e) => setAllocMapStr((prev) => ({ ...prev, [inv.id]: e.target.value }))}
                     className={`w-36 h-8 rounded-lg border border-hairline bg-surface-1 px-2.5 text-right font-mono ${UI_INTERACTION.focusControl}`}
@@ -1731,7 +1913,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                 onClick={() =>
                   setPayLegs((prev) => [...prev, { paymentMethod: 'CASH', amountStr: '0', ref: '' }])
                 }
-                className="text-primary font-semibold hover:underline"
+                className={`text-primary font-semibold hover:underline ${UI_INTERACTION.focusButton}`}
               >
                 + {pick('เพิ่มช่องทาง', 'ເພີ່ມຊ່ອງທາງ', 'Add Leg')}
               </button>
@@ -1739,6 +1921,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
             {payLegs.map((leg, idx) => (
               <div key={idx} className="grid grid-cols-12 gap-2">
                 <select
+                  aria-label={`${pick('ช่องทางรับเงิน', 'ຊ່ອງທາງຮັບເງິນ', 'Payment method')} #${idx + 1}`}
                   value={leg.paymentMethod}
                   onChange={(e) =>
                     setPayLegs((prev) =>
@@ -1753,11 +1936,13 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                 >
                   <option value="BANK_TRANSFER">{pick('โอนเงินธนาคาร', 'ໂອນເງິນທະນາຄານ', 'Bank Transfer')}</option>
                   <option value="CASH">{pick('เงินสด (เข้าลิ้นชักกะ)', 'ເງິນສົດ (ເຂົ້າກະ)', 'Cash (Shift PAID_IN)')}</option>
-                  <option value="PROMPTPAY_QR">QR / PromptPay</option>
+                  <option value="PROMPTPAY_QR">{countryCode === 'LA' ? 'LAOQR / OnePay' : 'Thai QR / PromptPay'}</option>
                   <option value="CARD">{pick('บัตรเครดิต/เดบิต', 'ບັດ', 'Card')}</option>
                 </select>
                 <input
                   type="text"
+                  inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
+                  aria-label={`${pick('จำนวนเงิน', 'ຈຳນວນເງິນ', 'Amount')} #${idx + 1}`}
                   value={leg.amountStr}
                   onChange={(e) =>
                     setPayLegs((prev) =>
@@ -1769,6 +1954,7 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                 />
                 <input
                   type="text"
+                  aria-label={`${pick('เลขอ้างอิงสลิป', 'ເລກອ້າງອີງ', 'Slip reference')} #${idx + 1}`}
                   value={leg.ref}
                   onChange={(e) =>
                     setPayLegs((prev) =>
@@ -1781,8 +1967,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
                 {payLegs.length > 1 && (
                   <button
                     type="button"
+                    aria-label={pick(`ลบช่องทางที่ ${idx + 1}`, `ລຶບຊ່ອງທາງທີ ${idx + 1}`, `Remove leg ${idx + 1}`)}
                     onClick={() => setPayLegs((prev) => prev.filter((_, i) => i !== idx))}
-                    className="col-span-1 text-danger font-bold"
+                    className={`col-span-1 text-danger font-bold ${UI_INTERACTION.focusButton}`}
                   >
                     ×
                   </button>
@@ -1795,40 +1982,47 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="font-semibold">{pick('ภาษีหัก ณ ที่จ่าย (WHT)', 'WHT', 'WHT Deducted')}</label>
+                <label htmlFor={`${uid}-p-wht`} className="font-semibold">{pick('ภาษีหัก ณ ที่จ่าย (WHT)', 'WHT', 'WHT Deducted')}</label>
                 <button
                   type="button"
                   onClick={applyQuickWht3Percent}
-                  className="text-[11px] text-primary font-semibold hover:underline"
+                  className={`text-[11px] text-primary font-semibold hover:underline ${UI_INTERACTION.focusButton}`}
                 >
-                  3%
+                  {pick('คำนวณ 3% ก่อน VAT', 'ຄຳນວນ 3% ກ່ອນ VAT', '3% Pre-VAT')}
                 </button>
               </div>
               <input
+                id={`${uid}-p-wht`}
                 type="text"
+                inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
                 value={whtAmountStr}
                 onChange={(e) => setWhtAmountStr(e.target.value)}
                 className={`w-full h-8 rounded-lg border border-hairline bg-surface-1 px-2.5 text-right font-mono ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${uid}-p-cert`} className="block font-semibold mb-1">
                 {pick('เลขที่ใบรับรอง WHT', 'ເລກທີໃບຮັບຮອງ WHT', 'WHT Cert Ref')}
+                {paymentSummaryMath.whtSatang > 0 ? ' *' : ''}
               </label>
               <input
+                id={`${uid}-p-cert`}
                 type="text"
+                required={paymentSummaryMath.whtSatang > 0}
                 value={whtCertRef}
                 onChange={(e) => setWhtCertRef(e.target.value)}
-                placeholder="WHT-69/001"
+                placeholder="WHT-50T-001"
                 className={`w-full h-8 rounded-lg border border-hairline bg-surface-1 px-2.5 font-mono ${UI_INTERACTION.focusControl}`}
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${uid}-p-disc`} className="block font-semibold mb-1">
                 {pick('ส่วนลดปิดยอดชำระ', 'ສ່ວນຫຼຸດປິດຍອດ', 'Settlement Discount')}
               </label>
               <input
+                id={`${uid}-p-disc`}
                 type="text"
+                inputMode={currencyCode === 'LAK' ? 'numeric' : 'decimal'}
                 value={settlementDiscStr}
                 onChange={(e) => setSettlementDiscStr(e.target.value)}
                 className={`w-full h-8 rounded-lg border border-hairline bg-surface-1 px-2.5 text-right font-mono ${UI_INTERACTION.focusControl}`}
@@ -1836,11 +2030,24 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
             </div>
           </div>
 
+          <div>
+            <label htmlFor={`${uid}-p-notes`} className="block font-semibold mb-1">
+              {pick('หมายเหตุการรับชำระ', 'ໝາຍເຫດການຮັບຊຳລະ', 'Payment Notes')}
+            </label>
+            <input
+              id={`${uid}-p-notes`}
+              type="text"
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+              className={`w-full h-8 rounded-lg border border-hairline bg-surface-1 px-2.5 ${UI_INTERACTION.focusControl}`}
+            />
+          </div>
+
           {/* Conservation Check */}
           <div
             className={`rounded-lg border p-3 flex flex-wrap items-center justify-between gap-2 ${
               paymentSummaryMath.delta === 0
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                ? 'border-success/35 bg-success-soft text-ink'
                 : 'border-amber-300 bg-amber-50 text-amber-900'
             }`}
           >
@@ -1854,52 +2061,77 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
             </div>
           </div>
 
-          {activeUser.role === 'CASHIER' && paymentSummaryMath.discSatang > 0 && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5">
-              <label className="block font-semibold text-amber-900 mb-1">
-                {pick('PIN ผู้จัดการ (สำหรับส่วนลดปิดยอด)', 'PIN ຜູ້ຈັດການ', 'Manager PIN (for settlement discount)')}
-              </label>
-              <input
-                type="password"
-                value={payOverridePin}
-                onChange={(e) => setPayOverridePin(e.target.value)}
-                className="w-44 h-8 rounded border border-amber-400 bg-white px-2.5 font-mono"
-              />
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-hairline">
-            <button
-              type="button"
-              onClick={() => setPayModalOpen(false)}
-              className={`h-9 rounded-full border border-hairline px-4 font-semibold ${UI_INTERACTION.focusButton}`}
-            >
-              {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={loading || paymentSummaryMath.delta !== 0 || paymentSummaryMath.allocTotal <= 0}
-              onClick={() => void handleSubmitArPayment()}
-              className={`h-9 rounded-full bg-primary px-5 font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
-            >
-              {pick('ยืนยันออกใบรับชำระ (AR-RCP)', 'ຢືນຢັນອອກໃບຮັບຊຳລະ (AR-RCP)', 'Confirm & Issue AR-RCP')}
-            </button>
-          </div>
+          {activeUser.role === 'CASHIER' &&
+            (paymentSummaryMath.discSatang > 0 ||
+              paymentSummaryMath.legsTotal === 0 ||
+              paymentSummaryMath.whtSatang > 0) && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5">
+                <label htmlFor={`${uid}-p-pin`} className="block font-semibold text-amber-900 mb-1">
+                  {pick(
+                    'PIN ผู้จัดการ (จำเป็นเมื่อมีส่วนลดปิดยอด, WHT > 3% หรือปิดหนี้แบบไม่รับเงิน)',
+                    'PIN ຜູ້ຈັດການ (ສຳລັບສ່ວນຫຼຸດ / WHT > 3% / ບໍ່ຮັບເງິນ)',
+                    'Manager PIN (required for settlement discount, WHT > 3%, or zero-cash settlement)'
+                  )}
+                </label>
+                <input
+                  id={`${uid}-p-pin`}
+                  type="password"
+                  value={payOverridePin}
+                  onChange={(e) => setPayOverridePin(e.target.value)}
+                  className={`w-44 h-8 rounded border border-amber-400 bg-white px-2.5 font-mono ${UI_INTERACTION.focusControl}`}
+                />
+              </div>
+            )}
+        </div>
+        <div className="shrink-0 border-t border-hairline bg-surface-1/60 px-5 py-3 flex justify-end gap-2 text-xs">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setPayModalOpen(false)}
+            className={`h-9 rounded-full border border-hairline bg-canvas px-4 font-semibold ${UI_INTERACTION.focusButton}`}
+          >
+            {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={
+              loading ||
+              paymentSummaryMath.delta !== 0 ||
+              paymentSummaryMath.allocTotal <= 0 ||
+              (paymentSummaryMath.whtSatang > 0 && !whtCertRef.trim())
+            }
+            onClick={() => void handleSubmitArPayment()}
+            className={`h-9 rounded-full bg-primary px-5 font-semibold text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+          >
+            {pick('ยืนยันออกใบรับชำระ (AR-RCP)', 'ຢືນຢັນອອກໃບຮັບຊຳລະ (AR-RCP)', 'Confirm & Issue AR-RCP')}
+          </button>
         </div>
       </ModalDialog>
 
       {/* REVERSE AR PAYMENT MODAL */}
       <ModalDialog
         open={Boolean(reverseTargetPayment)}
+        canDismiss={!loading}
         onClose={() => setReverseTargetPayment(null)}
         ariaLabel={pick('กลับรายการใบรับชำระหนี้', 'ກັບລາຍການໃບຮັບຊຳລະໜີ້', 'Reverse AR Receipt')}
         maxWidthClass="max-w-md"
       >
-        <div className="p-5 space-y-3 text-xs">
+        <div className="shrink-0 border-b border-hairline px-5 py-3.5 flex items-center justify-between gap-2">
           <h1 className="font-google-display text-base font-bold text-danger">
             {pick('กลับรายการใบรับชำระหนี้', 'ກັບລາຍການໃບຮັບຊຳລະໜີ້', 'Reverse AR Receipt')}{' '}
             <span className="font-mono">{reverseTargetPayment?.arReceiptNumber}</span>
           </h1>
+          <button
+            type="button"
+            disabled={loading}
+            aria-label={pick('ปิด', 'ປິດ', 'Close')}
+            onClick={() => setReverseTargetPayment(null)}
+            className={`flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink ${UI_INTERACTION.focusButton}`}
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3 text-xs">
           <p className="text-ink-muted">
             {pick(
               'ระบบจะบันทึกเอกสาร REVERSAL แบบ Immutable และคืนยอดหนี้กลับเข้าใบแจ้งหนี้ต้นทาง (รวมทั้งบันทึก PAID_OUT หากมีเงินสดเข้ากะ)',
@@ -1908,8 +2140,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
             )}
           </p>
           <div>
-            <label className="block font-semibold mb-1">{pick('เหตุผล *', 'ເຫດຜົນ *', 'Reason *')}</label>
+            <label htmlFor={`${uid}-rev-reason`} className="block font-semibold mb-1">{pick('เหตุผล *', 'ເຫດຜົນ *', 'Reason *')}</label>
             <input
+              id={`${uid}-rev-reason`}
               type="text"
               value={reverseReason}
               onChange={(e) => setReverseReason(e.target.value)}
@@ -1918,8 +2151,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
           </div>
           {activeUser.role === 'CASHIER' && (
             <div>
-              <label className="block font-semibold mb-1">{pick('รหัส PIN ผู้จัดการ *', 'ລະຫັດ PIN ຜູ້ຈັດການ *', 'Manager PIN *')}</label>
+              <label htmlFor={`${uid}-rev-pin`} className="block font-semibold mb-1">{pick('รหัส PIN ผู้จัดการ *', 'ລະຫັດ PIN ຜູ້ຈັດການ *', 'Manager PIN *')}</label>
               <input
+                id={`${uid}-rev-pin`}
                 type="password"
                 value={reversePin}
                 onChange={(e) => setReversePin(e.target.value)}
@@ -1927,25 +2161,44 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
               />
             </div>
           )}
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setReverseTargetPayment(null)}
-              className="h-9 rounded-full border border-hairline px-4 font-semibold"
-            >
-              {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void handleConfirmReversePayment()}
-              className="h-9 rounded-full bg-danger px-5 font-semibold text-white"
-            >
-              {pick('ยืนยันกลับรายการ', 'ຢືນຢັນກັບລາຍການ', 'Confirm Reversal')}
-            </button>
-          </div>
+        </div>
+        <div className="shrink-0 border-t border-hairline bg-surface-1/60 px-5 py-3 flex justify-end gap-2 text-xs">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setReverseTargetPayment(null)}
+            className={`h-9 rounded-full border border-hairline bg-canvas px-4 font-semibold ${UI_INTERACTION.focusButton}`}
+          >
+            {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleConfirmReversePayment()}
+            className={`h-9 rounded-full bg-danger px-5 font-semibold text-white hover:opacity-90 ${UI_INTERACTION.focusButtonPrimary}`}
+          >
+            {pick('ยืนยันกลับรายการ', 'ຢືນຢັນກັບລາຍການ', 'Confirm Reversal')}
+          </button>
         </div>
       </ModalDialog>
+
+      <ConfirmDialog
+        open={confirmStatementOpen}
+        title={pick('ยืนยันออกใบวางบิลรวม (BL)?', 'ຢືນຢັນອອກໃບວາງບິນລວມ (BL)?', 'Generate Billing Statement (BL)?')}
+        description={pick(
+          'ระบบจะรวบรวมใบแจ้งหนี้ AR ที่ค้างชำระทั้งหมดของลูกค้ารายนี้ลงใบวางบิลรวม (BL)',
+          'ລະບົບຈະລວບລວມໃບແຈ້ງໜີ້ AR ທີ່ຄ້າງຊຳລະຂອງລູກຄ້ານີ້ລົງໃບວາງບິນລວມ',
+          'All open AR invoices for the selected customer/project will be consolidated into a Billing Statement (BL).'
+        )}
+        confirmLabel={pick('สร้างใบวางบิลรวม', 'ສ້າງໃບວາງບິນລວມ', 'Create Statement')}
+        tone="primary"
+        busy={loading}
+        onCancel={() => setConfirmStatementOpen(false)}
+        onConfirm={() => {
+          setConfirmStatementOpen(false);
+          void handleCreateStatement();
+        }}
+      />
     </div>
   );
 };

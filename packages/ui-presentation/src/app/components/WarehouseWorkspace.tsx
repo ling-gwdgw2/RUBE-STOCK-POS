@@ -26,6 +26,7 @@ import type {
   ComponentRole,
   GuestMenuBadgeId,
   StaffUserDto,
+  VariantUomPackDto,
 } from '../types.ts';
 import { compressImageFileToDataUrl } from '../utils/image-helper.ts';
 import {
@@ -68,6 +69,8 @@ interface WarehouseWorkspaceProps {
   outletId?: string;
   bootstrap: BootstrapPayload;
   currentUser: StaffUserDto;
+  pendingStaffDraftsCount?: number | undefined;
+  onPendingStaffDraftsCountChange?: ((count: number) => void) | undefined;
   onRefreshState: () => Promise<void>;
   onToast: (msg: string, tone?: 'success' | 'warn' | 'error') => void;
 }
@@ -76,6 +79,8 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   outletId = 'OUTLET-HQ',
   bootstrap,
   currentUser,
+  pendingStaffDraftsCount,
+  onPendingStaffDraftsCountChange,
   onRefreshState,
   onToast,
 }) => {
@@ -186,11 +191,12 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   // Purchase Order Builder
   const [poSupplierId, setPoSupplierId] = useState(bootstrap.suppliers[0]?.id ?? 'SUP-001');
   const [poLines, setPoLines] = useState<
-    Array<{ variantId: string; qtyInput: string; unitCostBahtInput: string }>
+    Array<{ variantId: string; uomPackId?: string | undefined; qtyInput: string; unitCostBahtInput: string }>
   >([
     { variantId: 'VAR-RET-002', qtyInput: '15.000', unitCostBahtInput: '125.0000' },
     { variantId: 'VAR-RAW-TEA', qtyInput: '5.000', unitCostBahtInput: '0.3200' },
   ]);
+  const [constructionUomPacks, setConstructionUomPacks] = useState<VariantUomPackDto[]>([]);
   const [poLandedCosts, setPoLandedCosts] = useState<
     Array<{
       costType: 'FREIGHT' | 'CUSTOMS_DUTY' | 'INSURANCE' | 'HANDLING' | 'OTHER';
@@ -396,6 +402,12 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   useEffect(() => {
     if (subTab === 'PO_LANDED') {
       void posTransport.listPoHistory(outletId).then((r) => setPoHistory(r.purchaseOrders));
+      if (bootstrap.profile === 'CONSTRUCTION') {
+        void posTransport
+          .listVariantUomPacks()
+          .then((r) => setConstructionUomPacks(r.uomPacks))
+          .catch(() => setConstructionUomPacks([]));
+      }
     } else if (subTab === 'STOCKTAKE_TRANSFER') {
       void posTransport.listTransfers().then((r) => {
         setTransfersList(r.transfers);
@@ -898,6 +910,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       const costMicro = parseDecimalStringToScaledInt(l.unitCostBahtInput, 6);
       return {
         variantId: l.variantId,
+        ...(l.uomPackId ? { uomPackId: l.uomPackId } : {}),
         orderedQtyMilli: qtyMilli,
         receivedQtyMilli: qtyMilli,
         baseUnitCostMicroBaht: costMicro,
@@ -1171,7 +1184,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
     );
   });
 
-  const pendingMobileDraftsCount = bootstrap.staffPendingDraftsCount ?? 0;
+  const pendingMobileDraftsCount = pendingStaffDraftsCount ?? bootstrap.staffPendingDraftsCount ?? 0;
 
   const visibleWarehouseTabs = [
     { id: 'CATALOG' as const, label: t('wms.tab.catalog'), icon: Boxes, visible: true, badge: undefined as number | undefined },
@@ -1415,6 +1428,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       <WarehousePurchaseOrderTab
         bootstrap={bootstrap}
         busy={busy}
+        constructionUomPacks={constructionUomPacks}
         currencyCode={currencyCode}
         handlePreviewPo={handlePreviewPo}
         handleReceivePo={handleReceivePo}
@@ -1494,6 +1508,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         <WarehouseStaffDraftsTab
           bootstrap={bootstrap}
           currentUser={currentUser}
+          onPendingCountChange={onPendingStaffDraftsCountChange}
           onRefreshState={onRefreshState}
           onToast={onToast}
         />

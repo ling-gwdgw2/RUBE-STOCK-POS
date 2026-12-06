@@ -6,9 +6,12 @@ import {
   ChefHat,
   Clock,
   Flame,
+  HardHat,
+  PackageCheck,
   Radio,
   RefreshCw,
   Sparkles,
+  Truck,
 } from 'lucide-react';
 import { formatMilliUnitsToQtyString } from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport } from '../api/pos-transport.ts';
@@ -99,6 +102,11 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
     initialTickets.reduce((maxSeq, t) => Math.max(maxSeq, t.sequenceId), 0)
   );
 
+  // Reset station filter when switching between Construction Yard and Restaurant KDS profiles
+  useEffect(() => {
+    setStationFilter('ALL');
+  }, [isConstructionYard]);
+
   useEffect(() => {
     if (includeServed) return;
     if (
@@ -170,11 +178,17 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
               playKitchenServiceBellChime();
             }
             onToast(
-              pick(
-                `มีออเดอร์ใหม่เข้าสถานี: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`,
-                `ມີອໍເດີ້ໃໝ່ເຂົ້າສະຖານີ: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`,
-                `New order(s) arrived: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`
-              ),
+              isConstructionYard
+                ? pick(
+                    `มีใบเบิกวัสดุใหม่เข้าลาน: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`,
+                    `ມີໃບເບີກວັດສະດຸໃໝ່ເຂົ້າລານ: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`,
+                    `New yard picking ticket(s) arrived: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`
+                  )
+                : pick(
+                    `มีออเดอร์ใหม่เข้าสถานี: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`,
+                    `ມີອໍເດີ້ໃໝ່ເຂົ້າສະຖານີ: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`,
+                    `New order(s) arrived: ${relevantToStation.map((t) => t.queueNumber).join(', ')}`
+                  ),
               'success'
             );
           }
@@ -242,11 +256,23 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
       await reloadTickets(includeServed, true);
       await onRefreshBootstrap();
       onToast(
-        pick(
-          `อัปเดตออเดอร์ ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) → ${newStatus}`,
-          `ອັບເດດອໍເດີ້ ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) → ${newStatus}`,
-          `Updated order ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) -> ${newStatus}`
-        ),
+        isConstructionYard
+          ? pick(
+              `อัปเดตใบเบิก ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) → ${
+                newStatus === 'PREPARING' ? 'กำลังจัดของ' : newStatus === 'READY' ? 'พร้อมขึ้นรถ' : 'จ่ายของแล้ว'
+              }`,
+              `ອັບເດດໃບເບີກ ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) → ${
+                newStatus === 'PREPARING' ? 'ກຳລັງຈັດເຄື່ອງ' : newStatus === 'READY' ? 'ພ້ອມຂຶ້ນລົດ' : 'ຈ່າຍເຄື່ອງແລ້ວ'
+              }`,
+              `Updated yard ticket ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) -> ${
+                newStatus === 'PREPARING' ? 'PICKING' : newStatus === 'READY' ? 'READY' : 'DISPATCHED'
+              }`
+            )
+          : pick(
+              `อัปเดตออเดอร์ ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) → ${newStatus}`,
+              `ອັບເດດອໍເດີ້ ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) → ${newStatus}`,
+              `Updated order ${ticket.queueNumber} (#SEQ ${ticket.sequenceId}) -> ${newStatus}`
+            ),
         'success'
       );
     } catch (err) {
@@ -283,7 +309,11 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
         <div className="bg-hero px-6 py-7 text-white flex flex-wrap items-center justify-between gap-6">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-[0.5px] text-white/75">
-              <ChefHat className="h-4 w-4 text-primary" />
+              {isConstructionYard ? (
+                <HardHat className="h-4 w-4 text-primary" aria-hidden="true" />
+              ) : (
+                <ChefHat className="h-4 w-4 text-primary" aria-hidden="true" />
+              )}
               <span>
                 {isConstructionYard
                   ? `Yard Picking Display · Live Auto-Sync (${outletId})`
@@ -327,7 +357,9 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
           <div className="flex flex-wrap items-center gap-6">
             <div>
               <div className="text-xs text-white/70">
-                {pick('รอเข้าคิว (Queued)', 'ລໍຖ້າຄິວ (Queued)', 'Queued')}
+                {isConstructionYard
+                  ? pick('รอจัดของ (Queued)', 'ລໍຈັດເຄື່ອງ (Queued)', 'Queued')
+                  : pick('รอเข้าคิว (Queued)', 'ລໍຖ້າຄິວ (Queued)', 'Queued')}
               </div>
               <div className="font-google-display text-[36px] font-normal leading-[44px] tracking-[-0.25px] text-white tabular-nums-google">
                 {queuedCount}
@@ -336,7 +368,9 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
             <div className="h-10 w-[1px] bg-white/20" />
             <div>
               <div className="text-xs text-white/70">
-                {pick('กำลังทำ (Preparing)', 'ກຳລັງເຮັດ (Preparing)', 'Preparing')}
+                {isConstructionYard
+                  ? pick('กำลังจัดของ (Picking)', 'ກຳລັງຈັດເຄື່ອງ (Picking)', 'Picking')
+                  : pick('กำลังทำ (Preparing)', 'ກຳລັງເຮັດ (Preparing)', 'Preparing')}
               </div>
               <div className="font-google-display text-[36px] font-normal leading-[44px] tracking-[-0.25px] text-primary tabular-nums-google">
                 {preparingCount}
@@ -345,7 +379,9 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
             <div className="h-10 w-[1px] bg-white/20" />
             <div>
               <div className="text-xs text-white/70">
-                {pick('พร้อมเสิร์ฟ (Ready)', 'ພ້ອມເສີບ (Ready)', 'Ready')}
+                {isConstructionYard
+                  ? pick('พร้อมขึ้นรถ (Ready)', 'ພ້ອມຂຶ້ນລົດ (Ready)', 'Ready to Load')
+                  : pick('พร้อมเสิร์ฟ (Ready)', 'ພ້ອມເສີບ (Ready)', 'Ready')}
               </div>
               <div className="font-google-display text-[36px] font-normal leading-[44px] tracking-[-0.25px] text-white tabular-nums-google">
                 {readyCount}
@@ -359,7 +395,11 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
           <div
             className="flex items-center gap-1 overflow-x-auto"
             role="tablist"
-            aria-label={pick('สถานีครัว', 'ສະຖານີຄົວ', 'Kitchen Stations')}
+            aria-label={
+              isConstructionYard
+                ? pick('โซนลานวัสดุก่อสร้าง', 'ໂຊນລານວັດສະດຸກໍ່ສ້າງ', 'Yard Picking Zones')
+                : pick('สถานีครัว', 'ສະຖານີຄົວ', 'Kitchen Stations')
+            }
           >
             {(isConstructionYard
               ? ['ALL', 'YARD_CEMENT_SAND', 'YARD_STEEL_PIPE', 'YARD_PAINT_HARDWARE', 'YARD_TIMBER_ROOF', 'YARD_MAIN']
@@ -453,7 +493,9 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                 }}
                 className="accent-primary focus-visible:ring-2 focus-visible:ring-primary"
               />
-              {pick('แสดงที่เสิร์ฟแล้ว', 'ສະແດງທີ່ເສີບແລ້ວ', 'Show Served')}
+              {isConstructionYard
+                ? pick('แสดงที่จ่ายของแล้ว', 'ສະແດງທີ່ຈ່າຍເຄື່ອງແລ້ວ', 'Show Dispatched')
+                : pick('แสดงที่เสิร์ฟแล้ว', 'ສະແດງທີ່ເສີບແລ້ວ', 'Show Served')}
             </label>
 
             <button
@@ -480,11 +522,17 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
               : pick('ไม่มีออเดอร์ค้างในครัวขณะนี้', 'ບໍ່ມີອໍເດີ້ຄ້າງໃນຄົວຂະນະນີ້', 'No active kitchen orders')}
           </p>
           <p className="text-sm text-ink-muted mt-1">
-            {pick(
-              'หน้าจอกำลังรอรับออเดอร์ใหม่อัตโนมัติ — เมื่อแคชเชียร์ปิดบิลจะมีเสียงกระดิ่งแจ้งเตือนทันที',
-              'ໜ້າຈໍກຳລັງລໍຮັບອໍເດີ້ໃໝ່ອັດຕະໂນມັດ — ເມື່ອແຄັດເຊຍປິດບິນຈະມີສຽງກະດິ່ງແຈ້ງເຕືອນທັນທີ',
-              'Listening for new tickets automatically — service bell will chime when orders arrive'
-            )}
+            {isConstructionYard
+              ? pick(
+                  'หน้าจอกำลังรอใบเบิกวัสดุใหม่อัตโนมัติ — เมื่อหน้าร้านเปิดบิลส่งของจะมีเสียงกระดิ่งแจ้งเตือนทันที',
+                  'ໜ້າຈໍກຳລັງລໍໃບເບີກວັດສະດຸໃໝ່ອັດຕະໂນມັດ — ເມື່ອໜ້າຮ້ານເປີດບິນສົ່ງເຄື່ອງຈະມີສຽງແຈ້ງເຕືອນທັນທີ',
+                  'Listening for new yard picking tickets automatically — bell will chime when orders dispatch'
+                )
+              : pick(
+                  'หน้าจอกำลังรอรับออเดอร์ใหม่อัตโนมัติ — เมื่อแคชเชียร์ปิดบิลจะมีเสียงกระดิ่งแจ้งเตือนทันที',
+                  'ໜ້າຈໍກຳລັງລໍຮັບອໍເດີ້ໃໝ່ອັດຕະໂນມັດ — ເມື່ອແຄັດເຊຍປິດບິນຈະມີສຽງກະດິ່ງແຈ້ງເຕືອນທັນທີ',
+                  'Listening for new tickets automatically — service bell will chime when orders arrive'
+                )}
           </p>
         </div>
       ) : (
@@ -571,7 +619,15 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                               : 'text-primary-hover'
                         }`}
                       >
-                        {ticket.status}
+                        {isConstructionYard
+                          ? ticket.status === 'QUEUED'
+                            ? pick('รอจัดของ', 'ລໍຈັດເຄື່ອງ', 'QUEUED')
+                            : ticket.status === 'PREPARING'
+                              ? pick('กำลังจัดของ', 'ກຳລັງຈັດເຄື່ອງ', 'PICKING')
+                              : ticket.status === 'READY'
+                                ? pick('พร้อมขึ้นรถ', 'ພ້ອມຂຶ້ນລົດ', 'READY')
+                                : pick('จ่ายของแล้ว', 'ຈ່າຍເຄື່ອງແລ້ວ', 'DISPATCHED')
+                          : ticket.status}
                       </div>
                     </div>
                   </div>
@@ -607,8 +663,16 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                       onClick={() => void handleBump(ticket, 'PREPARING')}
                       className={`flex h-[48px] w-full items-center justify-center gap-2 rounded-[48px] border border-primary bg-canvas px-5 font-google-display text-sm font-medium tracking-[0.5px] text-primary hover:bg-primary-soft hover:text-primary-dark ${UI_INTERACTION.focusButtonPrimary}`}
                     >
-                      <Flame className="h-4 w-4" />
-                      <span>{pick('เริ่มทำออเดอร์ (Prepare)', 'ເລີ່ມເຮັດອໍເດີ້ (Prepare)', 'Start Preparing')}</span>
+                      {isConstructionYard ? (
+                        <PackageCheck className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Flame className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isConstructionYard
+                          ? pick('เริ่มจัดวัสดุ (Picking)', 'ເລີ່ມຈັດວັດສະດຸ (Picking)', 'Start Picking')
+                          : pick('เริ่มทำออเดอร์ (Prepare)', 'ເລີ່ມເຮັດອໍເດີ້ (Prepare)', 'Start Preparing')}
+                      </span>
                     </button>
                   )}
                   {ticket.status === 'PREPARING' && (
@@ -618,8 +682,12 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                       onClick={() => void handleBump(ticket, 'READY')}
                       className={`flex h-[48px] w-full items-center justify-center gap-2 rounded-[48px] bg-primary px-5 font-google-display text-sm font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
                     >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>{pick('ทำเสร็จพร้อมเสิร์ฟ (Ready)', 'ເຮັດສຳເລັດພ້ອມເສີບ (Ready)', 'Mark Ready')}</span>
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        {isConstructionYard
+                          ? pick('จัดครบพร้อมขึ้นรถ (Ready)', 'ຈັດຄົບພ້ອມຂຶ້ນລົດ (Ready)', 'Ready to Load')
+                          : pick('ทำเสร็จพร้อมเสิร์ฟ (Ready)', 'ເຮັດສຳເລັດພ້ອມເສີບ (Ready)', 'Mark Ready')}
+                      </span>
                     </button>
                   )}
                   {ticket.status === 'READY' && (
@@ -629,13 +697,23 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
                       onClick={() => void handleBump(ticket, 'SERVED')}
                       className={`flex h-[48px] w-full items-center justify-center gap-2 rounded-[48px] bg-ink px-5 font-google-display text-sm font-medium tracking-[0.5px] text-white hover:bg-hero ${UI_INTERACTION.focusButtonPrimary}`}
                     >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>{pick('ส่งมอบลูกค้าแล้ว (Served)', 'ສົ່ງມອບລູກຄ້າແລ້ວ (Served)', 'Mark Served')}</span>
+                      {isConstructionYard ? (
+                        <Truck className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isConstructionYard
+                          ? pick('ปล่อยรถ/ส่งมอบวัสดุแล้ว', 'ປ່ອຍລົດ/ສົ່ງມອບວັດສະດຸແລ້ວ', 'Mark Dispatched')
+                          : pick('ส่งมอบลูกค้าแล้ว (Served)', 'ສົ່ງມອບລູກຄ້າແລ້ວ (Served)', 'Mark Served')}
+                      </span>
                     </button>
                   )}
                   {ticket.status === 'SERVED' && (
                     <div className="text-center py-2 text-xs font-medium text-ink-muted">
-                      {pick('ส่งมอบลูกค้าเรียบร้อยแล้ว', 'ສົ່ງມອບລູກຄ້າຮຽບຮ້ອຍແລ້ວ', 'Served to customer')}
+                      {isConstructionYard
+                        ? pick('ส่งมอบวัสดุขึ้นรถเรียบร้อยแล้ว', 'ສົ່ງມອບວັດສະດຸຂຶ້ນລົດຮຽບຮ້ອຍແລ້ວ', 'Dispatched to vehicle')
+                        : pick('ส่งมอบลูกค้าเรียบร้อยแล้ว', 'ສົ່ງມອບລູກຄ້າຮຽບຮ້ອຍແລ້ວ', 'Served to customer')}
                     </div>
                   )}
                 </div>

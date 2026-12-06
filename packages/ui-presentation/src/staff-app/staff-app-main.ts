@@ -1,14 +1,22 @@
 /**
- * RUBE-STOCK-POS v3.1.1 Offline Staff Mobile Barcode Scanner & Product Intake SPA (`staff-app-main.ts`)
+ * RUBE-STOCK-POS v3.3 Offline Staff Mobile Barcode Scanner & Product Intake SPA (`staff-app-main.ts`)
  *
  * Compiled via `scripts/build-staff-scanner-bundle.mjs` into an offline IIFE bundle.
- * Zero `parseFloat`: uses fixed-point integer parsers from `shared-contracts/src/fixed-point.ts`.
+ * Zero `parseFloat`: uses fixed-point integer parsers from `shared-contracts/src/currency.ts`
+ * & `shared-contracts/src/fixed-point.ts`.
  */
 
+import {
+  formatMicroUnitCostForInput,
+  formatMinorAmountForInput,
+  formatMoney,
+  parseMoneyInputToMinor,
+} from '../../../shared-contracts/src/currency.ts';
 import { parseDecimalStringToScaledInt } from '../../../shared-contracts/src/fixed-point.ts';
-import type {
-  BarcodeLookupResultDto,
-  StaffProductDraftDto,
+import {
+  normalizeBarcodeKey,
+  type BarcodeLookupResultDto,
+  type StaffProductDraftDto,
 } from '../../../shared-contracts/src/staff-scanner.ts';
 import {
   createVideoBarcodeScannerSession,
@@ -40,6 +48,12 @@ const TOKEN_STORAGE_KEY = 'rube_staff_device_token_v1';
 const LANG_STORAGE_KEY = 'rube_staff_scanner_lang_v1';
 const STAFF_NAME_STORAGE_KEY = 'rube_staff_scanner_name_v1';
 
+const UNIT_PRESETS_BY_LANG: Record<UiLang, readonly string[]> = {
+  lo: ['ອັນ', 'ຕຸກ', 'ຊອງ', 'ແພັກ', 'ກ່ອງ', 'ກກ.'],
+  th: ['ชิ้น', 'ขวด', 'ซอง', 'แพ็ค', 'กล่อง', 'กก.'],
+  en: ['pcs', 'bottle', 'pack', 'box', 'bag', 'kg'],
+};
+
 const I18N: Record<UiLang, Record<string, string>> = {
   th: {
     title: 'สแกน & เพิ่มสินค้า',
@@ -50,33 +64,53 @@ const I18N: Record<UiLang, Record<string, string>> = {
     deviceNameLabel: 'ชื่อมือถือ / ชื่อพนักงาน',
     deviceNamePlaceholder: 'เช่น มือถือแอน (จัดสต็อก)',
     pairBtn: 'เชื่อมต่อกับร้าน',
+    reconnectTitle: 'ไม่สามารถเชื่อมต่อเครื่อง POS ผ่าน Wi-Fi',
+    reconnectDesc: 'มือถือจับคู่ไว้แล้ว แต่ติดต่อเซิร์ฟเวอร์ POS ไม่ได้ กรุณาตรวจว่าต่อ Wi-Fi วงเดียวกับร้านและเปิดพอร์ตสแกนไว้',
+    retryConnectBtn: 'ลองเชื่อมต่ออีกครั้ง',
     tabScan: 'สแกน & กรอกสินค้า',
     tabDrafts: 'ที่ส่งแล้ว',
     liveScanBtn: 'เปิดกล้องสแกนสด',
     stopScanBtn: 'ปิดกล้อง',
+    torchOnBtn: 'ไฟฉาย',
+    torchOffBtn: 'ปิดไฟฉาย',
     photoScanBtn: 'ถ่ายรูปสแกน 1 แชะ',
+    photoScanning: 'กำลังอ่านบาร์โค้ด...',
     lookupBtn: 'ค้นหา',
+    lookingUp: 'กำลังค้น...',
     barcodeLabel: 'รหัสบาร์โค้ด *',
     barcodePlaceholder: 'สแกนหรือพิมพ์รหัสบาร์โค้ด...',
     itemNameLabel: 'ชื่อสินค้า *',
     itemNamePlaceholder: 'เช่น น้ำดื่มคริสตัล 600 มล.',
     categoryLabel: 'หมวดหมู่ *',
+    noCategoriesNotice: 'ยังไม่มีหมวดหมู่สินค้าในระบบ POS กรุณาให้เจ้าของร้านสร้างอย่างน้อย 1 หมวดหมู่ก่อนส่งรายการ',
     unitLabel: 'หน่วยนับ *',
     priceLabel: 'ราคาขาย *',
     costLabel: 'ราคาทุน *',
     qtyLabel: 'จำนวนรับเข้าสต็อก *',
+    qtyHintUpdate: 'กรอก 0 ได้หากแก้แค่ข้อมูล/รูป',
     photoLabel: 'รูปถ่ายสินค้า *',
+    photoLabelOptional: 'รูปถ่ายสินค้า (เปลี่ยนรูปได้)',
     takePhotoBtn: 'ถ่ายรูป / เลือกรูปสินค้า',
     retakePhotoBtn: 'เปลี่ยนรูปสินค้า',
+    removePhotoBtn: 'ลบรูป',
+    compressingPhoto: 'กำลังย่อขนาดรูป...',
     notesLabel: 'หมายเหตุ (ถ้ามี)',
     notesPlaceholder: 'เช่น ล็อตใหม่ วางชั้น B2',
     submitNewBtn: 'ส่งรายการร่าง (สินค้าใหม่)',
     submitUpdateBtn: 'ส่งรายการร่าง (อัปเดต/รับเพิ่ม)',
     submitting: 'กำลังส่งรายการ...',
     clearBtn: 'ล้างฟอร์ม',
+    refreshBtn: 'รีเฟรช',
+    editResubmitBtn: 'แก้ไขและส่งใหม่',
     cameraHintHttps: 'วางบาร์โค้ดให้อยู่ในกรอบกลาง กล้องจะอ่านอัตโนมัติ',
     cameraBlockedHttp: 'โหมด HTTP ใช้ปุ่ม "ถ่ายรูปสแกน 1 แชะ" หรือเปิดผ่าน HTTPS เพื่อสแกนกล้องสด',
+    cameraPermissionDenied: 'เบราว์เซอร์ไม่ได้รับอนุญาตให้ใช้กล้อง กรุณาอนุญาตสิทธิ์กล้องในการตั้งค่าเบราว์เซอร์',
+    cameraNotFound: 'ไม่พบกล้องบนอุปกรณ์นี้ กรุณาใช้ปุ่ม "ถ่ายรูปสแกน 1 แชะ" หรือพิมพ์เลขเอง',
+    cameraGenericError: 'ไม่สามารถเปิดกล้องสดได้ กรุณาลองใหม่หรือใช้ปุ่ม "ถ่ายรูปสแกน 1 แชะ"',
+    photoDecodeError: 'ไม่สามารถเปิดหรือบีบอัดรูปนี้ได้ (หากถ่ายเป็น HEIC กรุณาตั้งค่ากล้องเป็น JPEG)',
+    requestTimeout: 'หมดเวลาเชื่อมต่อเซิร์ฟเวอร์ POS กรุณาตรวจสอบ Wi-Fi แล้วลองใหม่',
     foundLocalTitle: 'พบสินค้านี้ในร้านแล้ว (โหมดอัปเดต/รับเพิ่ม)',
+    foundUomPackPrefix: 'บาร์โค้ดแพ็ก UOM',
     foundMasterTitle: 'ดึงชื่อสินค้าอัตโนมัติจากฐานข้อมูลออฟไลน์แล้ว',
     foundOffTitle: 'ดึงชื่อสินค้าอัตโนมัติจากออนไลน์ (Open Food Facts) แล้ว',
     notFoundTitle: 'ยังไม่พบในระบบ — กรอกข้อมูลสินค้าใหม่ได้เลย',
@@ -92,6 +126,7 @@ const I18N: Record<UiLang, Record<string, string>> = {
     invalidPrice: 'กรุณากรอกราคาขายให้ถูกต้อง (มากกว่า 0)',
     invalidCost: 'กรุณากรอกราคาทุนให้ถูกต้อง (0 ขึ้นไป)',
     invalidQty: 'กรุณากรอกจำนวนรับเข้าให้ถูกต้อง (มากกว่า 0)',
+    invalidQtyUpdate: 'กรุณากรอกจำนวนรับเข้าให้ถูกต้อง (0 ขึ้นไป)',
     barcodeRequired: 'กรุณาสแกนหรือกรอกบาร์โค้ดก่อน',
     nameRequired: 'กรุณากรอกชื่อสินค้า',
     catRequired: 'กรุณาเลือกหมวดหมู่สินค้า',
@@ -107,33 +142,53 @@ const I18N: Record<UiLang, Record<string, string>> = {
     deviceNameLabel: 'ຊື່ມືຖື / ຊື່ພະນັກງານ',
     deviceNamePlaceholder: 'ເຊັ່ນ ມືຖືນາງນ້ອຍ',
     pairBtn: 'ເຊື່ອມຕໍ່ກັບຮ້ານ',
+    reconnectTitle: 'ບໍ່ສາມາດເຊື່ອມຕໍ່ເຄື່ອງ POS ຜ່ານ Wi-Fi',
+    reconnectDesc: 'ມືຖືຈັບຄູ່ໄວ້ແລ້ວ ແຕ່ຕິດຕໍ່ເຊີບເວີ POS ບໍ່ໄດ້ ກະລຸນາກວດວ່າຕໍ່ Wi-Fi ວົງດຽວກັບຮ້ານ',
+    retryConnectBtn: 'ລອງເຊື່ອມຕໍ່ໃໝ່',
     tabScan: 'ສະແກນ & ປ້ອນສິນຄ້າ',
     tabDrafts: 'ທີ່ສົ່ງແລ້ວ',
     liveScanBtn: 'ເປີດກ້ອງສະແກນສົດ',
     stopScanBtn: 'ປິດກ້ອງ',
+    torchOnBtn: 'ໄຟສາຍ',
+    torchOffBtn: 'ປິດໄຟສາຍ',
     photoScanBtn: 'ຖ່າຍຮູບສະແກນ 1 ແຊະ',
+    photoScanning: 'ກຳລັງອ່ານບາໂຄດ...',
     lookupBtn: 'ຄົ້ນຫາ',
+    lookingUp: 'ກຳລັງຄົ້ນ...',
     barcodeLabel: 'ລະຫັດບາໂຄດ *',
     barcodePlaceholder: 'ສະແກນ ຫຼື ພິມລະຫັດບາໂຄດ...',
     itemNameLabel: 'ຊື່ສິນຄ້າ *',
     itemNamePlaceholder: 'ເຊັ່ນ ນ້ຳດື່ມ 600 ມລ.',
     categoryLabel: 'ໝວດໝູ່ *',
+    noCategoriesNotice: 'ຍັງບໍ່ມີໝວດໝູ່ສິນຄ້າໃນ POS ກະລຸນາໃຫ້ເຈົ້າຂອງຮ້ານສ້າງຢ່າງໜ້ອຍ 1 ໝວດໝູ່ກ່ອນ',
     unitLabel: 'ໜ່ວຍນັບ *',
     priceLabel: 'ລາຄາຂາຍ *',
     costLabel: 'ລາຄາທຶນ *',
     qtyLabel: 'ຈຳນວນຮັບເຂົ້າສະຕັອກ *',
+    qtyHintUpdate: 'ປ້ອນ 0 ໄດ້ຖ້າແກ້ແຄ່ຂໍ້ມູນ/ຮູບ',
     photoLabel: 'ຮູບຖ່າຍສິນຄ້າ *',
+    photoLabelOptional: 'ຮູບຖ່າຍສິນຄ້າ (ປ່ຽນຮູບໄດ້)',
     takePhotoBtn: 'ຖ່າຍຮູບ / ເລືອກຮູບສິນຄ້າ',
     retakePhotoBtn: 'ປ່ຽນຮູບສິນຄ້າ',
+    removePhotoBtn: 'ລຶບຮູບ',
+    compressingPhoto: 'ກຳລັງຫຍໍ້ຂະໜາດຮູບ...',
     notesLabel: 'ໝາຍເຫດ (ຖ້າມີ)',
     notesPlaceholder: 'ເຊັ່ນ ລັອດໃໝ່ ຊັ້ນ B2',
     submitNewBtn: 'ສົ່ງລາຍການຮ່າງ (ສິນຄ້າໃໝ່)',
     submitUpdateBtn: 'ສົ່ງລາຍການຮ່າງ (ອັບເດດ/ຮັບເພີ່ມ)',
     submitting: 'ກຳລັງສົ່ງລາຍການ...',
     clearBtn: 'ລ້າງຟອມ',
+    refreshBtn: 'ໂຫຼດໃໝ່',
+    editResubmitBtn: 'ແກ້ໄຂ ແລະ ສົ່ງໃໝ່',
     cameraHintHttps: 'ວາງບາໂຄດໃຫ້ຢູ່ໃນກອບກາງ ກ້ອງຈະອ່ານອັດຕະໂນມັດ',
     cameraBlockedHttp: 'ໂໝດ HTTP ໃຫ້ໃຊ້ປຸ່ມ "ຖ່າຍຮູບສະແກນ 1 ແຊະ" ຫຼື ເປີດຜ່ານ HTTPS ເພື່ອສະແກນສົດ',
+    cameraPermissionDenied: 'ເບຣົາເຊີບໍ່ໄດ້ຮັບອະນຸຍາດໃຫ້ໃຊ້ກ້ອງ ກະລຸນາອະນຸຍາດສິດກ້ອງໃນການຕັ້ງຄ່າ',
+    cameraNotFound: 'ບໍ່ພົບກ້ອງໃນອຸປະກອນນີ້ ກະລຸນາໃຊ້ປຸ່ມ "ຖ່າຍຮູບສະແກນ 1 ແຊະ"',
+    cameraGenericError: 'ບໍ່ສາມາດເປີດກ້ອງສົດໄດ້ ກະລຸນາລອງໃໝ່ ຫຼື ໃຊ້ປຸ່ມ "ຖ່າຍຮູບສະແກນ 1 ແຊະ"',
+    photoDecodeError: 'ບໍ່ສາມາດເປີດ ຫຼື ບີບອັດຮູບນີ້ໄດ້ (ຖ້າເປັນ HEIC ກະລຸນາຕັ້ງຄ່າກ້ອງເປັນ JPEG)',
+    requestTimeout: 'ໝົດເວລາເຊື່ອມຕໍ່ເຊີບເວີ POS ກະລຸນາກວດສອບ Wi-Fi ແລ້ວລອງໃໝ່',
     foundLocalTitle: 'ພົບສິນຄ້ານີ້ໃນຮ້ານແລ້ວ (ໂໝດອັບເດດ/ຮັບເພີ່ມ)',
+    foundUomPackPrefix: 'ບາໂຄດແພັກ UOM',
     foundMasterTitle: 'ດຶງຊື່ສິນຄ້າອັດຕະໂນມັດຈາກຖານຂໍ້ມູນອອບໄລນ໌ແລ້ວ',
     foundOffTitle: 'ດຶງຊື່ສິນຄ້າອັດຕະໂນມັດຈາກອອນໄລນ໌ແລ້ວ',
     notFoundTitle: 'ຍັງບໍ່ພົບໃນລະບົບ — ປ້ອນຂໍ້ມູນສິນຄ້າໃໝ່ໄດ້ເລີຍ',
@@ -149,6 +204,7 @@ const I18N: Record<UiLang, Record<string, string>> = {
     invalidPrice: 'ກະລຸນາປ້ອນລາຄາຂາຍໃຫ້ຖືກຕ້ອງ (> 0)',
     invalidCost: 'ກະລຸນາປ້ອນລາຄາທຶນໃຫ້ຖືກຕ້ອງ (>= 0)',
     invalidQty: 'ກະລຸນາປ້ອນຈຳນວນຮັບເຂົ້າໃຫ້ຖືກຕ້ອງ (> 0)',
+    invalidQtyUpdate: 'ກະລຸນາປ້ອນຈຳນວນຮັບເຂົ້າໃຫ້ຖືກຕ້ອງ (>= 0)',
     barcodeRequired: 'ກະລຸນາສະແກນ ຫຼື ປ້ອນບາໂຄດກ່ອນ',
     nameRequired: 'ກະລຸນາປ້ອນຊື່ສິນຄ້າ',
     catRequired: 'ກະລຸນາເລືອກໝວດໝູ່ສິນຄ້າ',
@@ -164,33 +220,53 @@ const I18N: Record<UiLang, Record<string, string>> = {
     deviceNameLabel: 'Phone / Staff Name',
     deviceNamePlaceholder: 'e.g. Ann Stock Phone',
     pairBtn: 'Connect to Store',
+    reconnectTitle: 'Cannot Reach POS Over Store Wi-Fi',
+    reconnectDesc: 'This phone is still paired, but the POS server did not respond. Check your store Wi-Fi and make sure the Staff Scanner server is running.',
+    retryConnectBtn: 'Retry Connection',
     tabScan: 'Scan & Form',
     tabDrafts: 'Submitted',
     liveScanBtn: 'Start Live Scanner',
     stopScanBtn: 'Stop Camera',
+    torchOnBtn: 'Torch',
+    torchOffBtn: 'Torch Off',
     photoScanBtn: 'Photo-Snap Scan',
+    photoScanning: 'Decoding barcode...',
     lookupBtn: 'Lookup',
+    lookingUp: 'Searching...',
     barcodeLabel: 'Barcode *',
     barcodePlaceholder: 'Scan or type barcode...',
     itemNameLabel: 'Product Name *',
     itemNamePlaceholder: 'e.g. Crystal Water 600ml',
     categoryLabel: 'Category *',
+    noCategoriesNotice: 'No product categories exist on POS yet. Ask the store owner to create at least one category first.',
     unitLabel: 'Unit *',
     priceLabel: 'Selling Price *',
     costLabel: 'Unit Cost *',
     qtyLabel: 'Incoming Stock Qty *',
+    qtyHintUpdate: '0 allowed for metadata/photo updates',
     photoLabel: 'Product Photo *',
+    photoLabelOptional: 'Product Photo (optional update)',
     takePhotoBtn: 'Take / Choose Photo',
     retakePhotoBtn: 'Change Photo',
+    removePhotoBtn: 'Remove',
+    compressingPhoto: 'Optimizing photo...',
     notesLabel: 'Notes (optional)',
     notesPlaceholder: 'e.g. New batch, shelf B2',
     submitNewBtn: 'Submit New Product Draft',
     submitUpdateBtn: 'Submit Update / Restock Draft',
     submitting: 'Submitting...',
     clearBtn: 'Reset',
+    refreshBtn: 'Refresh',
+    editResubmitBtn: 'Edit & Resubmit',
     cameraHintHttps: 'Align barcode inside the center reticle for auto-scan',
     cameraBlockedHttp: 'HTTP mode: use "Photo-Snap Scan" or switch to Local HTTPS for live camera.',
+    cameraPermissionDenied: 'Camera access was denied. Please grant camera permission in browser settings.',
+    cameraNotFound: 'No camera detected on this device. Use "Photo-Snap Scan" or type the barcode manually.',
+    cameraGenericError: 'Unable to open live camera. Please retry or use "Photo-Snap Scan".',
+    photoDecodeError: 'Unable to decode or compress this photo (if HEIC, switch camera format to JPEG).',
+    requestTimeout: 'POS server request timed out. Check your store Wi-Fi and retry.',
     foundLocalTitle: 'Existing store product found (Update / Restock mode)',
+    foundUomPackPrefix: 'UOM Pack Barcode',
     foundMasterTitle: 'Auto-filled from Offline Master Dictionary',
     foundOffTitle: 'Auto-filled from Open Food Facts',
     notFoundTitle: 'New barcode — fill in details below',
@@ -206,6 +282,7 @@ const I18N: Record<UiLang, Record<string, string>> = {
     invalidPrice: 'Please enter a valid selling price (> 0).',
     invalidCost: 'Please enter a valid unit cost (>= 0).',
     invalidQty: 'Please enter a valid incoming stock quantity (> 0).',
+    invalidQtyUpdate: 'Please enter a valid incoming stock quantity (>= 0).',
     barcodeRequired: 'Please scan or enter a barcode first.',
     nameRequired: 'Please enter a product name.',
     catRequired: 'Please select a category.',
@@ -226,34 +303,6 @@ function getInitialLang(): UiLang {
   return 'th';
 }
 
-function formatMoneyMinor(satang: number, currencyCode: 'THB' | 'LAK'): string {
-  const safe = Math.trunc(Number(satang) || 0);
-  const sign = safe < 0 ? '-' : '';
-  const abs = Math.abs(safe);
-  const whole = Math.floor(abs / 100);
-  const frac = abs % 100;
-  const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  if (currencyCode === 'LAK') return `${sign}${wholeStr} ₭`;
-  return `${sign}฿${wholeStr}.${String(frac).padStart(2, '0')}`;
-}
-
-function formatMinorForInput(satang: number, currencyCode: 'THB' | 'LAK'): string {
-  const safe = Math.max(0, Math.trunc(Number(satang) || 0));
-  const whole = Math.floor(safe / 100);
-  const frac = safe % 100;
-  if (currencyCode === 'LAK') return String(whole);
-  return `${whole}.${String(frac).padStart(2, '0')}`;
-}
-
-function formatMicroForInput(microBaht: number, currencyCode: 'THB' | 'LAK'): string {
-  const safe = Math.max(0, Math.trunc(Number(microBaht) || 0));
-  const whole = Math.floor(safe / 1_000_000);
-  const frac = safe % 1_000_000;
-  if (currencyCode === 'LAK') return String(whole);
-  const frac2 = String(Math.floor(frac / 10_000)).padStart(2, '0');
-  return `${whole}.${frac2}`;
-}
-
 function formatMilliForDisplay(milli: number): string {
   const safe = Math.trunc(Number(milli) || 0);
   const whole = Math.floor(Math.abs(safe) / 1000);
@@ -261,6 +310,11 @@ function formatMilliForDisplay(milli: number): string {
   const sign = safe < 0 ? '-' : '';
   if (frac === 0) return `${sign}${whole}`;
   return `${sign}${whole}.${String(frac).padStart(3, '0').replace(/0+$/, '')}`;
+}
+
+function generateClientSubmissionKey(): string {
+  const rand = Math.floor(Math.random() * 0xffffffff).toString(36);
+  return `sub-${Date.now().toString(36)}-${rand}`;
 }
 
 let sharedBeepAudioCtx: AudioContext | null = null;
@@ -299,30 +353,49 @@ function playBeep(): void {
   }
 }
 
-async function compressPhotoFileToJpegDataUrl(file: File): Promise<string> {
+const MAX_COMPRESSED_DATA_URL_LEN = 1_600_000;
+
+async function compressPhotoFileToJpegDataUrl(file: File, errorMsg: string): Promise<string> {
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image load failed'));
+      el.onerror = () => reject(new Error(errorMsg));
       el.src = objectUrl;
     });
-    const maxEdge = 900;
     const natW = img.naturalWidth || img.width;
     const natH = img.naturalHeight || img.height;
-    const scale = Math.min(1, maxEdge / Math.max(natW, natH, 1));
-    const w = Math.max(32, Math.round(natW * scale));
-    const h = Math.max(32, Math.round(natH * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas unavailable');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    return canvas.toDataURL('image/jpeg', 0.78);
+    if (natW <= 0 || natH <= 0) {
+      throw new Error(errorMsg);
+    }
+
+    const attempts: ReadonlyArray<readonly [number, number]> = [
+      [900, 0.78],
+      [760, 0.68],
+      [640, 0.58],
+      [520, 0.48],
+    ];
+
+    let lastDataUrl = '';
+    for (const [maxEdge, quality] of attempts) {
+      const scale = Math.min(1, maxEdge / Math.max(natW, natH));
+      const w = Math.max(1, Math.round(natW * scale));
+      const h = Math.max(1, Math.round(natH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error(errorMsg);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      lastDataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (lastDataUrl.length <= MAX_COMPRESSED_DATA_URL_LEN) {
+        return lastDataUrl;
+      }
+    }
+    return lastDataUrl;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -349,15 +422,41 @@ function bootStaffScannerApp(): void {
     token = '';
   }
 
+  // Capture `?pair=` once and clean it from browser address bar / history immediately.
+  const initialParams = new URLSearchParams(window.location.search);
+  let savedPairCode = (initialParams.get('pair') || '').trim().toUpperCase();
+  if (savedPairCode && typeof window.history?.replaceState === 'function') {
+    try {
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch {
+      // ignore
+    }
+  }
+  let savedPairDeviceName = (() => {
+    try {
+      return window.localStorage.getItem(STAFF_NAME_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  })();
+
   let session: StaffSessionPayload | null = null;
+  let sessionLoadFailedNetwork = false;
   let activeTab: 'SCAN' | 'DRAFTS' = 'SCAN';
   let currentLookup: BarcodeLookupResultDto | null = null;
   let capturedPhotoDataUrl: string | null = null;
   let existingImagePreviewUrl: string | null = null;
+  let pendingSubmissionKey: string = generateClientSubmissionKey();
   let cameraStream: MediaStream | null = null;
+  let cameraTrack: MediaStreamTrack | null = null;
+  let torchSupported = false;
+  let torchEnabled = false;
+  let cameraStartEpoch = 0;
   let scannerTimer: number | null = null;
   let scannerSession: VideoBarcodeScannerSession | null = null;
   let scanningBusy = false;
+  let lookupSeq = 0;
+  let lookupAbortController: AbortController | null = null;
   let bannerMsg: { text: string; tone: 'success' | 'error' | 'info' } | null = null;
   let savedFormValues: {
     barcode: string;
@@ -370,7 +469,21 @@ function bootStaffScannerApp(): void {
     notes: string;
   } | null = null;
 
+  const tr = (key: string): string => I18N[lang][key] ?? I18N.en[key] ?? key;
+
+  const isLookupMatchingBarcode = (rawBarcode: string): boolean => {
+    if (!currentLookup) return false;
+    const a = normalizeBarcodeKey(currentLookup.barcode).toUpperCase();
+    const b = normalizeBarcodeKey(rawBarcode).toUpperCase();
+    return Boolean(a && b && a === b);
+  };
+
   const captureFormValues = () => {
+    const pairCodeEl = document.getElementById('pairCodeInput') as HTMLInputElement | null;
+    const pairDevEl = document.getElementById('deviceNameInput') as HTMLInputElement | null;
+    if (pairCodeEl) savedPairCode = pairCodeEl.value;
+    if (pairDevEl) savedPairDeviceName = pairDevEl.value;
+
     const barcodeEl = document.getElementById('barcodeInput') as HTMLInputElement | null;
     if (!barcodeEl) return;
     savedFormValues = {
@@ -389,11 +502,13 @@ function bootStaffScannerApp(): void {
     if (!savedFormValues) return;
     const setVal = (id: string, val: string) => {
       const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
-      if (el && val !== '') el.value = val;
+      if (el) el.value = val;
     };
     setVal('barcodeInput', savedFormValues.barcode);
     setVal('itemNameInput', savedFormValues.itemName);
-    setVal('categorySelect', savedFormValues.categoryId);
+    if (savedFormValues.categoryId) {
+      setVal('categorySelect', savedFormValues.categoryId);
+    }
     setVal('unitInput', savedFormValues.unitName);
     setVal('priceInput', savedFormValues.price);
     setVal('costInput', savedFormValues.cost);
@@ -401,25 +516,39 @@ function bootStaffScannerApp(): void {
     setVal('notesInput', savedFormValues.notes);
   };
 
-  const tr = (key: string): string => I18N[lang][key] ?? I18N.en[key] ?? key;
-
-  const showBanner = (text: string, tone: 'success' | 'error' | 'info') => {
+  const showBanner = (text: string, tone: 'success' | 'error' | 'info', scrollIntoView = true) => {
     bannerMsg = { text, tone };
     const el = document.getElementById('statusBanner');
     if (el) {
       el.className = `banner banner-${tone}`;
       el.textContent = text;
       el.style.display = 'block';
+      if (scrollIntoView && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     }
   };
 
   const clearBanner = () => {
     bannerMsg = null;
     const el = document.getElementById('statusBanner');
-    if (el) el.style.display = 'none';
+    if (el) {
+      el.style.display = 'none';
+      el.textContent = '';
+    }
+  };
+
+  const updateTorchButton = () => {
+    const torchBtn = document.getElementById('torchToggleBtn') as HTMLButtonElement | null;
+    if (!torchBtn) return;
+    torchBtn.style.display = torchSupported && cameraStream ? 'inline-flex' : 'none';
+    torchBtn.className = `camera-torch-btn${torchEnabled ? ' active' : ''}`;
+    torchBtn.textContent = torchEnabled ? `🔦 ${tr('torchOffBtn')}` : `🔦 ${tr('torchOnBtn')}`;
+    torchBtn.setAttribute('aria-pressed', String(torchEnabled));
   };
 
   const stopCamera = () => {
+    cameraStartEpoch += 1;
     if (scannerTimer !== null) {
       window.clearInterval(scannerTimer);
       scannerTimer = null;
@@ -434,14 +563,64 @@ function bootStaffScannerApp(): void {
       }
       cameraStream = null;
     }
+    cameraTrack = null;
+    torchSupported = false;
+    torchEnabled = false;
     scannerSession = null;
+    scanningBusy = false;
+    const video = document.getElementById('liveCameraVideo') as HTMLVideoElement | null;
+    if (video) {
+      try {
+        video.pause();
+        video.srcObject = null;
+      } catch {
+        // ignore
+      }
+    }
     const box = document.getElementById('cameraViewportBox');
     if (box) box.style.display = 'none';
     const btn = document.getElementById('toggleCameraBtn');
     if (btn) btn.textContent = tr('liveScanBtn');
+    updateTorchButton();
   };
 
-  const apiFetch = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+  // Release camera tracks immediately when app is backgrounded or page is unloaded.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopCamera();
+  });
+  window.addEventListener('pagehide', () => {
+    stopCamera();
+  });
+
+  const resetForm = () => {
+    currentLookup = null;
+    capturedPhotoDataUrl = null;
+    existingImagePreviewUrl = null;
+    savedFormValues = null;
+    pendingSubmissionKey = generateClientSubmissionKey();
+    const ids = ['barcodeInput', 'itemNameInput', 'priceInput', 'costInput', 'notesInput'];
+    for (const id of ids) {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (el) el.value = '';
+    }
+    const catEl = document.getElementById('categorySelect') as HTMLSelectElement | null;
+    if (catEl && session && session.categories.length > 0) {
+      catEl.value = session.categories[0]!.id;
+    }
+    const unitEl = document.getElementById('unitInput') as HTMLInputElement | null;
+    if (unitEl) {
+      unitEl.value = UNIT_PRESETS_BY_LANG[lang][0] || 'ชิ้น';
+    }
+    const qtyEl = document.getElementById('qtyInput') as HTMLInputElement | null;
+    if (qtyEl) qtyEl.value = '1';
+    renderLookupResultCard();
+    updatePhotoPreview();
+  };
+
+  const apiFetch = async <T,>(
+    path: string,
+    init?: RequestInit & { timeoutMs?: number }
+  ): Promise<T> => {
     const headers: Record<string, string> = {
       ...(init?.headers as Record<string, string> | undefined),
       'Accept-Language': lang,
@@ -450,17 +629,52 @@ function bootStaffScannerApp(): void {
     if (token) {
       headers['X-Staff-Device-Token'] = token;
     }
-    const res = await fetch(path, { ...init, headers });
+
+    const timeoutMs = init?.timeoutMs ?? 15_000;
+    const timeoutController = new AbortController();
+    const callerSignal = init?.signal;
+    const onCallerAbort = () => timeoutController.abort();
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        timeoutController.abort();
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+    const timeoutId = window.setTimeout(() => timeoutController.abort(), timeoutMs);
+
+    let res: Response;
+    try {
+      res = await fetch(path, {
+        ...init,
+        headers,
+        signal: timeoutController.signal,
+      });
+    } catch (err) {
+      if (callerSignal?.aborted) {
+        throw err;
+      }
+      if (timeoutController.signal.aborted) {
+        throw new Error(tr('requestTimeout'));
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.status === 401 && path !== '/staff-api/pair') {
       token = '';
       session = null;
+      sessionLoadFailedNetwork = false;
       try {
         window.localStorage.removeItem(TOKEN_STORAGE_KEY);
       } catch {
         // ignore
       }
       stopCamera();
+      resetForm();
       render();
       showBanner(tr('revokedNotice'), 'error');
       throw new Error(String(data.error || 'Unauthorized'));
@@ -471,7 +685,27 @@ function bootStaffScannerApp(): void {
     return data as T;
   };
 
+  const toggleTorch = async () => {
+    if (!cameraTrack || !torchSupported) return;
+    const next = !torchEnabled;
+    try {
+      await cameraTrack.applyConstraints({
+        advanced: [{ torch: next } as unknown as MediaTrackConstraintSet],
+      });
+      torchEnabled = next;
+      updateTorchButton();
+    } catch {
+      torchSupported = false;
+      torchEnabled = false;
+      updateTorchButton();
+    }
+  };
+
   const startLiveCamera = async () => {
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      showBanner(tr('cameraBlockedHttp'), 'info');
+      return;
+    }
     const canStream =
       typeof navigator !== 'undefined' &&
       Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
@@ -479,9 +713,12 @@ function bootStaffScannerApp(): void {
       showBanner(tr('cameraBlockedHttp'), 'info');
       return;
     }
+
+    stopCamera();
+    const myEpoch = ++cameraStartEpoch;
+    let acquiredStream: MediaStream | null = null;
     try {
-      stopCamera();
-      const stream = await navigator.mediaDevices.getUserMedia({
+      acquiredStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
           width: { ideal: 1280 },
@@ -489,23 +726,68 @@ function bootStaffScannerApp(): void {
         },
         audio: false,
       });
-      cameraStream = stream;
+      if (myEpoch !== cameraStartEpoch) {
+        for (const t of acquiredStream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      cameraStream = acquiredStream;
+      const vTrack = acquiredStream.getVideoTracks()[0] ?? null;
+      cameraTrack = vTrack;
+      if (vTrack) {
+        vTrack.addEventListener('ended', () => {
+          if (cameraTrack === vTrack) stopCamera();
+        });
+        try {
+          const caps =
+            typeof vTrack.getCapabilities === 'function'
+              ? (vTrack.getCapabilities() as Record<string, unknown>)
+              : {};
+          torchSupported = Boolean(caps.torch);
+          if (
+            Array.isArray(caps.focusMode) &&
+            (caps.focusMode as unknown[]).includes('continuous')
+          ) {
+            void vTrack
+              .applyConstraints({
+                advanced: [{ focusMode: 'continuous' } as unknown as MediaTrackConstraintSet],
+              })
+              .catch(() => {});
+          }
+        } catch {
+          torchSupported = false;
+        }
+      }
+
       const box = document.getElementById('cameraViewportBox');
       const video = document.getElementById('liveCameraVideo') as HTMLVideoElement | null;
       const btn = document.getElementById('toggleCameraBtn');
       if (box) box.style.display = 'block';
       if (btn) btn.textContent = tr('stopScanBtn');
+      updateTorchButton();
+
       if (video) {
-        video.srcObject = stream;
+        video.srcObject = acquiredStream;
         await video.play();
       }
+      if (myEpoch !== cameraStartEpoch) {
+        stopCamera();
+        return;
+      }
+
       scannerSession = createVideoBarcodeScannerSession();
       scannerTimer = window.setInterval(async () => {
-        if (scanningBusy || !video || !scannerSession) return;
+        if (scanningBusy || !video || !scannerSession || myEpoch !== cameraStartEpoch) return;
         scanningBusy = true;
         try {
           const hit = await scannerSession.scanVideoFrame(video);
-          if (hit?.rawValue) {
+          if (hit?.rawValue && myEpoch === cameraStartEpoch) {
             playBeep();
             stopCamera();
             const input = document.getElementById('barcodeInput') as HTMLInputElement | null;
@@ -518,84 +800,143 @@ function bootStaffScannerApp(): void {
           scanningBusy = false;
         }
       }, 180);
-    } catch {
-      showBanner(tr('cameraBlockedHttp'), 'info');
+    } catch (err) {
+      if (acquiredStream) {
+        for (const t of acquiredStream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      stopCamera();
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        showBanner(tr('cameraPermissionDenied'), 'error');
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        showBanner(tr('cameraNotFound'), 'error');
+      } else {
+        showBanner(tr('cameraGenericError'), 'info');
+      }
     }
   };
 
   const renderLookupResultCard = () => {
     const host = document.getElementById('lookupResultCard');
+    const qtyHintEl = document.getElementById('qtyFieldHint');
+    const photoLabelEl = document.getElementById('photoFieldLabel');
     if (!host || !session) return;
+
+    const isLocalUpdate = Boolean(
+      currentLookup?.tier === 'LOCAL_STORE' && currentLookup.existingVariant
+    );
+    if (qtyHintEl) {
+      qtyHintEl.textContent = isLocalUpdate ? tr('qtyHintUpdate') : '';
+    }
+    if (photoLabelEl) {
+      photoLabelEl.textContent = isLocalUpdate ? tr('photoLabelOptional') : tr('photoLabel');
+    }
+
     if (!currentLookup) {
       host.style.display = 'none';
       host.innerHTML = '';
-      return;
-    }
-    host.style.display = 'block';
-    if (currentLookup.tier === 'LOCAL_STORE' && currentLookup.existingVariant) {
-      const ev = currentLookup.existingVariant;
-      host.className = 'lookup-card lookup-local';
-      host.innerHTML = `
-        <div class="lookup-title">${escapeHtml(tr('foundLocalTitle'))}</div>
-        <div class="lookup-body">
-          ${ev.imageUrl ? `<img src="${escapeHtml(ev.imageUrl)}" alt="" class="lookup-thumb" />` : ''}
-          <div>
-            <div class="lookup-name">${escapeHtml(ev.itemName)}</div>
-            <div class="lookup-meta">${escapeHtml(formatMoneyMinor(ev.priceSatang, session.currencyCode))} · ${escapeHtml(tr('currentStock'))}: ${escapeHtml(formatMilliForDisplay(ev.inStockMilli))} ${escapeHtml(ev.unitName)}</div>
-          </div>
-        </div>
-      `;
-    } else if (currentLookup.tier === 'OFFLINE_MASTER' && currentLookup.suggestion) {
-      host.className = 'lookup-card lookup-auto';
-      host.innerHTML = `
-        <div class="lookup-title">✨ ${escapeHtml(tr('foundMasterTitle'))}</div>
-        <div class="lookup-meta">${escapeHtml(currentLookup.suggestion.itemName)}</div>
-      `;
-    } else if (currentLookup.tier === 'OPEN_FOOD_FACTS' && currentLookup.suggestion) {
-      host.className = 'lookup-card lookup-auto';
-      host.innerHTML = `
-        <div class="lookup-title">✨ ${escapeHtml(tr('foundOffTitle'))}</div>
-        <div class="lookup-meta">${escapeHtml(currentLookup.suggestion.itemName)}</div>
-      `;
     } else {
-      host.className = 'lookup-card lookup-new';
-      host.innerHTML = `<div class="lookup-title">${escapeHtml(tr('notFoundTitle'))}</div>`;
+      host.style.display = 'block';
+      if (currentLookup.tier === 'LOCAL_STORE' && currentLookup.existingVariant) {
+        const ev = currentLookup.existingVariant;
+        const pack = currentLookup.matchedUomPack;
+        host.className = 'lookup-card lookup-local';
+        host.innerHTML = `
+          <div class="lookup-title">${escapeHtml(tr('foundLocalTitle'))}</div>
+          <div class="lookup-body">
+            ${ev.imageUrl ? `<img src="${escapeHtml(ev.imageUrl)}" alt="" class="lookup-thumb" />` : ''}
+            <div>
+              <div class="lookup-name">${escapeHtml(ev.itemName)}</div>
+              <div class="lookup-meta">${escapeHtml(formatMoney(ev.priceSatang, session.currencyCode))} · ${escapeHtml(tr('currentStock'))}: ${escapeHtml(formatMilliForDisplay(ev.inStockMilli))} ${escapeHtml(ev.unitName)}</div>
+              ${
+                pack
+                  ? `<div class="uom-pack-pill">${escapeHtml(tr('foundUomPackPrefix'))}: 1 ${escapeHtml(pack.uomName)} = ${escapeHtml(formatMilliForDisplay(pack.conversionFactorMilli))} ${escapeHtml(ev.unitName)}</div>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      } else if (currentLookup.tier === 'OFFLINE_MASTER' && currentLookup.suggestion) {
+        host.className = 'lookup-card lookup-auto';
+        host.innerHTML = `
+          <div class="lookup-title">✨ ${escapeHtml(tr('foundMasterTitle'))}</div>
+          <div class="lookup-meta">${escapeHtml(currentLookup.suggestion.itemName)}</div>
+        `;
+      } else if (currentLookup.tier === 'OPEN_FOOD_FACTS' && currentLookup.suggestion) {
+        host.className = 'lookup-card lookup-auto';
+        host.innerHTML = `
+          <div class="lookup-title">✨ ${escapeHtml(tr('foundOffTitle'))}</div>
+          <div class="lookup-meta">${escapeHtml(currentLookup.suggestion.itemName)}</div>
+        `;
+      } else {
+        host.className = 'lookup-card lookup-new';
+        host.innerHTML = `<div class="lookup-title">${escapeHtml(tr('notFoundTitle'))}</div>`;
+      }
     }
 
     const submitBtn = document.getElementById('submitDraftBtn');
     if (submitBtn) {
-      submitBtn.textContent =
-        currentLookup.tier === 'LOCAL_STORE' ? tr('submitUpdateBtn') : tr('submitNewBtn');
+      submitBtn.textContent = isLocalUpdate ? tr('submitUpdateBtn') : tr('submitNewBtn');
     }
   };
 
   const updatePhotoPreview = () => {
     const preview = document.getElementById('photoPreviewImg') as HTMLImageElement | null;
     const btn = document.getElementById('takePhotoLabel');
+    const removeBtn = document.getElementById('removePhotoBtn') as HTMLButtonElement | null;
     const src = capturedPhotoDataUrl || existingImagePreviewUrl;
     if (preview) {
       if (src) {
         preview.src = src;
         preview.style.display = 'block';
       } else {
+        preview.removeAttribute('src');
         preview.style.display = 'none';
       }
     }
     if (btn) {
       btn.textContent = src ? tr('retakePhotoBtn') : tr('takePhotoBtn');
     }
+    if (removeBtn) {
+      removeBtn.style.display = capturedPhotoDataUrl ? 'inline-flex' : 'none';
+    }
   };
 
   const performBarcodeLookup = async (rawBarcode: string) => {
     if (!session) return;
-    const clean = rawBarcode.trim();
+    const clean = normalizeBarcodeKey(rawBarcode);
     if (!clean) return;
     clearBanner();
+
+    lookupSeq += 1;
+    const mySeq = lookupSeq;
+    if (lookupAbortController) {
+      lookupAbortController.abort();
+    }
+    const controller = new AbortController();
+    lookupAbortController = controller;
+
+    const lookupBtn = document.getElementById('lookupBtn') as HTMLButtonElement | null;
+    if (lookupBtn) {
+      lookupBtn.disabled = true;
+      lookupBtn.textContent = tr('lookingUp');
+    }
+
     try {
       const result = await apiFetch<BarcodeLookupResultDto>(
-        `/staff-api/lookup?barcode=${encodeURIComponent(clean)}`
+        `/staff-api/lookup?barcode=${encodeURIComponent(clean)}`,
+        { signal: controller.signal }
       );
+      if (mySeq !== lookupSeq) return;
+
       currentLookup = result;
+      pendingSubmissionKey = generateClientSubmissionKey();
 
       const nameEl = document.getElementById('itemNameInput') as HTMLInputElement | null;
       const catEl = document.getElementById('categorySelect') as HTMLSelectElement | null;
@@ -609,22 +950,30 @@ function bootStaffScannerApp(): void {
       capturedPhotoDataUrl = null;
       existingImagePreviewUrl = null;
       if (nameEl) nameEl.value = '';
+      if (catEl && session.categories.length > 0) catEl.value = session.categories[0]!.id;
       if (priceEl) priceEl.value = '';
       if (costEl) costEl.value = '';
       if (notesEl) notesEl.value = '';
       if (qtyEl) qtyEl.value = '1';
       if (unitEl) {
-        unitEl.value =
-          session.unitPresets[0] || (lang === 'lo' ? 'ອັນ' : lang === 'en' ? 'pcs' : 'ชิ้น');
+        unitEl.value = UNIT_PRESETS_BY_LANG[lang][0] || 'ชิ้น';
       }
 
       if (result.tier === 'LOCAL_STORE' && result.existingVariant) {
         const ev = result.existingVariant;
+        const pack = result.matchedUomPack;
         if (nameEl) nameEl.value = ev.itemName;
         if (catEl && ev.categoryId) catEl.value = ev.categoryId;
-        if (unitEl) unitEl.value = ev.unitName;
-        if (priceEl) priceEl.value = formatMinorForInput(ev.priceSatang, session.currencyCode);
-        if (costEl) costEl.value = formatMicroForInput(ev.costMicroBaht, session.currencyCode);
+        if (unitEl) unitEl.value = pack ? pack.uomName : ev.unitName;
+        if (priceEl) {
+          priceEl.value = formatMinorAmountForInput(
+            pack ? pack.retailPriceSatang : ev.priceSatang,
+            session.currencyCode
+          );
+        }
+        if (costEl) {
+          costEl.value = formatMicroUnitCostForInput(ev.costMicroBaht, session.currencyCode);
+        }
         existingImagePreviewUrl = ev.imageUrl;
       } else if (result.suggestion) {
         if (nameEl) nameEl.value = result.suggestion.itemName;
@@ -635,34 +984,52 @@ function bootStaffScannerApp(): void {
       renderLookupResultCard();
       updatePhotoPreview();
     } catch (err) {
+      if (controller.signal.aborted) return;
       showBanner(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      if (mySeq === lookupSeq && lookupBtn) {
+        lookupBtn.disabled = false;
+        lookupBtn.textContent = tr('lookupBtn');
+      }
     }
-  };
-
-  const resetForm = () => {
-    currentLookup = null;
-    capturedPhotoDataUrl = null;
-    existingImagePreviewUrl = null;
-    savedFormValues = null;
-    const ids = ['barcodeInput', 'itemNameInput', 'priceInput', 'costInput', 'notesInput'];
-    for (const id of ids) {
-      const el = document.getElementById(id) as HTMLInputElement | null;
-      if (el) el.value = '';
-    }
-    const qtyEl = document.getElementById('qtyInput') as HTMLInputElement | null;
-    if (qtyEl) qtyEl.value = '1';
-    renderLookupResultCard();
-    updatePhotoPreview();
   };
 
   const refreshDrafts = async () => {
     if (!session) return;
+    const refreshBtn = document.getElementById('refreshDraftsBtn') as HTMLButtonElement | null;
+    if (refreshBtn) refreshBtn.disabled = true;
     try {
       const data = await apiFetch<{ drafts: StaffProductDraftDto[] }>('/staff-api/my-drafts');
       session.recentDrafts = data.drafts;
       renderDraftsList();
-    } catch {
-      // handled by apiFetch
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      if (refreshBtn) refreshBtn.disabled = false;
+    }
+  };
+
+  const populateRejectedDraftForEdit = (draft: StaffProductDraftDto) => {
+    if (!session) return;
+    clearBanner();
+    currentLookup = null;
+    capturedPhotoDataUrl = null;
+    existingImagePreviewUrl = null;
+    pendingSubmissionKey = generateClientSubmissionKey();
+    savedFormValues = {
+      barcode: draft.barcode,
+      itemName: draft.itemName,
+      categoryId: draft.categoryId || session.categories[0]?.id || '',
+      unitName: draft.unitName,
+      price: formatMinorAmountForInput(draft.priceSatang, session.currencyCode),
+      cost: formatMicroUnitCostForInput(draft.costMicroBaht, session.currencyCode),
+      qty: formatMilliForDisplay(draft.receiveQtyMilli),
+      notes: draft.notes || '',
+    };
+    activeTab = 'SCAN';
+    render();
+    if (draft.rejectionReason) {
+      showBanner(`${tr('statusRejected')}: ${draft.rejectionReason}`, 'info');
     }
   };
 
@@ -690,6 +1057,7 @@ function bootStaffScannerApp(): void {
               ? tr('statusRejected')
               : tr('statusPending');
         const thumbUrl =
+          d.draftImageUrl ||
           d.imageDataUrl ||
           (d.approvedImageUrl && d.approvedImageUrl.startsWith('/api/catalog/image/')
             ? d.approvedImageUrl.replace('/api/catalog/image/', '/staff-api/product-image/')
@@ -704,34 +1072,84 @@ function bootStaffScannerApp(): void {
                   <span class="status-pill ${statusClass}">${escapeHtml(statusText)}</span>
                 </div>
                 <div class="draft-sub">
-                  <code>${escapeHtml(d.barcode)}</code> · ${escapeHtml(formatMoneyMinor(d.priceSatang, session!.currencyCode))} · +${escapeHtml(formatMilliForDisplay(d.receiveQtyMilli))} ${escapeHtml(d.unitName)}
+                  <code>${escapeHtml(d.barcode)}</code> · ${escapeHtml(formatMoney(d.priceSatang, session!.currencyCode))} · +${escapeHtml(formatMilliForDisplay(d.receiveQtyMilli))} ${escapeHtml(d.unitName)}
                 </div>
                 ${d.rejectionReason ? `<div class="draft-reject">${escapeHtml(d.rejectionReason)}</div>` : ''}
+                ${
+                  d.status === 'REJECTED'
+                    ? `<div class="draft-actions"><button type="button" class="btn btn-secondary btn-sm" data-resubmit-draft-id="${escapeHtml(d.draftId)}">${escapeHtml(tr('editResubmitBtn'))}</button></div>`
+                    : ''
+                }
               </div>
             </div>
           </article>
         `;
       })
       .join('');
+
+    listHost.querySelectorAll<HTMLButtonElement>('[data-resubmit-draft-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const draftId = btn.dataset.resubmitDraftId;
+        const found = session?.recentDrafts.find((x) => x.draftId === draftId);
+        if (found) populateRejectedDraftForEdit(found);
+      });
+    });
   };
 
   const render = () => {
-    const params = new URLSearchParams(window.location.search);
-    const qrPairCode = (params.get('pair') || '').trim().toUpperCase();
-    const savedStaffName = (() => {
-      try {
-        return window.localStorage.getItem(STAFF_NAME_STORAGE_KEY) || '';
-      } catch {
-        return '';
-      }
-    })();
-
     const langButtons = (['lo', 'th', 'en'] as const)
       .map(
         (code) =>
           `<button type="button" class="lang-btn ${lang === code ? 'active' : ''}" data-lang="${code}">${code === 'lo' ? 'ລາວ' : code === 'th' ? 'ไทย' : 'EN'}</button>`
       )
       .join('');
+
+    // Reconnect screen when paired token exists but Wi-Fi / server was temporarily unreachable
+    if (token && !session && sessionLoadFailedNetwork) {
+      root.innerHTML = `
+        <header class="top-bar">
+          <div class="brand">
+            <span class="brand-dot">R</span>
+            <div>
+              <div class="brand-title">RUBE POS Staff</div>
+              <div class="brand-sub">${escapeHtml(tr('title'))}</div>
+            </div>
+          </div>
+          <div class="lang-group">${langButtons}</div>
+        </header>
+        <main class="wrap">
+          <div id="statusBanner" class="banner" role="status" aria-live="polite" style="display:none;"></div>
+          <section class="card reconnect-card">
+            <h1>${escapeHtml(tr('reconnectTitle'))}</h1>
+            <p class="muted">${escapeHtml(tr('reconnectDesc'))}</p>
+            <div class="reconnect-actions">
+              <button type="button" id="retryConnectBtn" class="btn btn-primary btn-full">${escapeHtml(tr('retryConnectBtn'))}</button>
+              <button type="button" id="unpairReconnectBtn" class="link-btn">${escapeHtml(tr('unpairBtn'))}</button>
+            </div>
+          </section>
+        </main>
+      `;
+      bindLangButtons();
+      document.getElementById('retryConnectBtn')?.addEventListener('click', () => {
+        clearBanner();
+        void loadSession();
+      });
+      document.getElementById('unpairReconnectBtn')?.addEventListener('click', () => {
+        stopCamera();
+        token = '';
+        session = null;
+        sessionLoadFailedNetwork = false;
+        resetForm();
+        try {
+          window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        render();
+      });
+      if (bannerMsg) showBanner(bannerMsg.text, bannerMsg.tone, false);
+      return;
+    }
 
     if (!token || !session) {
       root.innerHTML = `
@@ -746,18 +1164,18 @@ function bootStaffScannerApp(): void {
           <div class="lang-group">${langButtons}</div>
         </header>
         <main class="wrap">
-          <div id="statusBanner" class="banner" style="display:none;"></div>
+          <div id="statusBanner" class="banner" role="status" aria-live="polite" style="display:none;"></div>
           <section class="card pair-card">
             <h1>${escapeHtml(tr('pairTitle'))}</h1>
             <p class="muted">${escapeHtml(tr('pairDesc'))}</p>
             <form id="pairForm" class="form-stack">
               <label class="field">
                 <span>${escapeHtml(tr('pairCodeLabel'))}</span>
-                <input id="pairCodeInput" type="text" required autocomplete="off" value="${escapeHtml(qrPairCode)}" placeholder="ABCD1234" class="input mono-upper" />
+                <input id="pairCodeInput" type="text" required autocomplete="off" value="${escapeHtml(savedPairCode)}" placeholder="ABCD1234" class="input mono-upper" />
               </label>
               <label class="field">
                 <span>${escapeHtml(tr('deviceNameLabel'))}</span>
-                <input id="deviceNameInput" type="text" value="${escapeHtml(savedStaffName)}" placeholder="${escapeHtml(tr('deviceNamePlaceholder'))}" class="input" />
+                <input id="deviceNameInput" type="text" value="${escapeHtml(savedPairDeviceName)}" placeholder="${escapeHtml(tr('deviceNamePlaceholder'))}" class="input" />
               </label>
               <button type="submit" id="pairSubmitBtn" class="btn btn-primary btn-full">${escapeHtml(tr('pairBtn'))}</button>
             </form>
@@ -775,6 +1193,8 @@ function bootStaffScannerApp(): void {
         const btn = document.getElementById('pairSubmitBtn') as HTMLButtonElement | null;
         const pairingCode = (codeEl?.value || '').trim();
         const deviceName = (nameEl?.value || '').trim() || 'Staff Phone';
+        savedPairCode = pairingCode;
+        savedPairDeviceName = deviceName;
         if (btn) btn.disabled = true;
         try {
           const res = await apiFetch<{ deviceToken: string }>('/staff-api/pair', {
@@ -783,6 +1203,7 @@ function bootStaffScannerApp(): void {
             body: JSON.stringify({ pairingCode, deviceName }),
           });
           token = res.deviceToken;
+          savedPairCode = '';
           try {
             window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
             window.localStorage.setItem(STAFF_NAME_STORAGE_KEY, deviceName);
@@ -796,15 +1217,20 @@ function bootStaffScannerApp(): void {
           if (btn) btn.disabled = false;
         }
       });
-      if (bannerMsg) showBanner(bannerMsg.text, bannerMsg.tone);
+      if (bannerMsg) showBanner(bannerMsg.text, bannerMsg.tone, false);
       return;
     }
 
     const currencySymbol = session.currencyCode === 'LAK' ? '₭' : '฿';
-    const categoryOptions = session.categories
-      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
-      .join('');
-    const unitChips = session.unitPresets
+    const priceInputMode = session.currencyCode === 'LAK' ? 'numeric' : 'decimal';
+    const hasCategories = session.categories.length > 0;
+    const categoryOptions = hasCategories
+      ? session.categories
+          .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
+          .join('')
+      : `<option value="">--</option>`;
+    const langUnitPresets = UNIT_PRESETS_BY_LANG[lang];
+    const unitChips = langUnitPresets
       .map(
         (u) => `<button type="button" class="chip" data-unit="${escapeHtml(u)}">${escapeHtml(u)}</button>`
       )
@@ -823,35 +1249,42 @@ function bootStaffScannerApp(): void {
       </header>
 
       <div class="tab-bar" role="tablist">
-        <button type="button" id="tabScanBtn" role="tab" aria-selected="${activeTab === 'SCAN'}" class="tab-btn ${activeTab === 'SCAN' ? 'active' : ''}">${escapeHtml(tr('tabScan'))}</button>
-        <button type="button" id="tabDraftsBtn" role="tab" aria-selected="${activeTab === 'DRAFTS'}" class="tab-btn ${activeTab === 'DRAFTS' ? 'active' : ''}">
+        <button type="button" id="tabScanBtn" role="tab" aria-controls="scanPane" aria-selected="${activeTab === 'SCAN'}" class="tab-btn ${activeTab === 'SCAN' ? 'active' : ''}">${escapeHtml(tr('tabScan'))}</button>
+        <button type="button" id="tabDraftsBtn" role="tab" aria-controls="draftsPane" aria-selected="${activeTab === 'DRAFTS'}" class="tab-btn ${activeTab === 'DRAFTS' ? 'active' : ''}">
           ${escapeHtml(tr('tabDrafts'))} <span id="draftsCountBadge" class="count-pill">${session.recentDrafts.length}</span>
         </button>
       </div>
 
       <main class="wrap">
-        <div id="statusBanner" class="banner" style="display:none;"></div>
+        <div id="statusBanner" class="banner" role="status" aria-live="polite" style="display:none;"></div>
+        ${!hasCategories ? `<div class="banner banner-error" role="alert">${escapeHtml(tr('noCategoriesNotice'))}</div>` : ''}
 
-        <section id="scanPane" style="display:${activeTab === 'SCAN' ? 'block' : 'none'};">
+        <section id="scanPane" role="tabpanel" aria-labelledby="tabScanBtn" style="display:${activeTab === 'SCAN' ? 'block' : 'none'};">
           <!-- Dual-Mode Barcode Scanner Card -->
           <div class="card scanner-card">
             <div class="scanner-actions">
               <button type="button" id="toggleCameraBtn" class="btn btn-primary">${escapeHtml(tr('liveScanBtn'))}</button>
               <label class="btn btn-secondary">
-                <span>${escapeHtml(tr('photoScanBtn'))}</span>
+                <span id="photoScanLabel">${escapeHtml(tr('photoScanBtn'))}</span>
                 <input id="photoScanInput" type="file" accept="image/*" capture="environment" style="display:none;" />
               </label>
             </div>
             <div id="cameraViewportBox" class="camera-box" style="display:none;">
               <video id="liveCameraVideo" playsinline muted class="camera-video"></video>
               <div class="camera-reticle"></div>
+              <div class="camera-overlay-top">
+                <button type="button" id="torchToggleBtn" class="camera-torch-btn" style="display:none;" aria-pressed="false">🔦 ${escapeHtml(tr('torchOnBtn'))}</button>
+              </div>
               <div class="camera-caption">${escapeHtml(tr('cameraHintHttps'))}</div>
             </div>
-            <div class="barcode-row">
-              <input id="barcodeInput" type="text" inputmode="text" autocomplete="off" placeholder="${escapeHtml(tr('barcodePlaceholder'))}" class="input mono" />
-              <button type="button" id="lookupBtn" class="btn btn-secondary">${escapeHtml(tr('lookupBtn'))}</button>
+            <div class="barcode-field">
+              <label for="barcodeInput">${escapeHtml(tr('barcodeLabel'))}</label>
+              <div class="barcode-row">
+                <input id="barcodeInput" type="text" inputmode="text" autocomplete="off" placeholder="${escapeHtml(tr('barcodePlaceholder'))}" class="input mono" />
+                <button type="button" id="lookupBtn" class="btn btn-secondary">${escapeHtml(tr('lookupBtn'))}</button>
+              </div>
             </div>
-            <div id="lookupResultCard" class="lookup-card" style="display:none;"></div>
+            <div id="lookupResultCard" class="lookup-card" role="status" aria-live="polite" style="display:none;"></div>
           </div>
 
           <!-- Full Required Product Draft Form -->
@@ -864,11 +1297,11 @@ function bootStaffScannerApp(): void {
             <div class="grid-2">
               <label class="field">
                 <span>${escapeHtml(tr('categoryLabel'))}</span>
-                <select id="categorySelect" required class="input">${categoryOptions}</select>
+                <select id="categorySelect" required class="input" ${!hasCategories ? 'disabled' : ''}>${categoryOptions}</select>
               </label>
               <label class="field">
                 <span>${escapeHtml(tr('unitLabel'))}</span>
-                <input id="unitInput" type="text" required value="${escapeHtml(session.unitPresets[0] || 'ชิ้น')}" class="input" />
+                <input id="unitInput" type="text" required value="${escapeHtml(langUnitPresets[0] || 'ชิ้น')}" class="input" />
               </label>
             </div>
             <div class="chips-row">${unitChips}</div>
@@ -876,7 +1309,7 @@ function bootStaffScannerApp(): void {
             <div class="grid-3">
               <label class="field">
                 <span>${escapeHtml(tr('priceLabel'))} (${currencySymbol})</span>
-                <input id="priceInput" type="text" inputmode="decimal" required placeholder="0" class="input num" />
+                <input id="priceInput" type="text" inputmode="${priceInputMode}" required placeholder="0" class="input num" />
               </label>
               <label class="field">
                 <span>${escapeHtml(tr('costLabel'))} (${currencySymbol})</span>
@@ -885,17 +1318,21 @@ function bootStaffScannerApp(): void {
               <label class="field">
                 <span>${escapeHtml(tr('qtyLabel'))}</span>
                 <input id="qtyInput" type="text" inputmode="decimal" required value="1" class="input num" />
+                <span id="qtyFieldHint" class="field-hint"></span>
               </label>
             </div>
 
             <div class="field">
-              <span>${escapeHtml(tr('photoLabel'))}</span>
+              <span id="photoFieldLabel">${escapeHtml(tr('photoLabel'))}</span>
               <div class="photo-box">
                 <img id="photoPreviewImg" alt="" class="photo-preview" style="display:none;" />
-                <label class="btn btn-secondary btn-full">
-                  <span id="takePhotoLabel">${escapeHtml(tr('takePhotoBtn'))}</span>
-                  <input id="photoFileInput" type="file" accept="image/*" capture="environment" style="display:none;" />
-                </label>
+                <div class="photo-actions-row">
+                  <label class="btn btn-secondary btn-grow">
+                    <span id="takePhotoLabel">${escapeHtml(tr('takePhotoBtn'))}</span>
+                    <input id="photoFileInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+                  </label>
+                  <button type="button" id="removePhotoBtn" class="btn btn-danger-soft" style="display:none;">${escapeHtml(tr('removePhotoBtn'))}</button>
+                </div>
               </div>
             </div>
 
@@ -906,7 +1343,7 @@ function bootStaffScannerApp(): void {
 
             <div class="submit-row">
               <button type="button" id="resetFormBtn" class="btn btn-ghost">${escapeHtml(tr('clearBtn'))}</button>
-              <button type="submit" id="submitDraftBtn" class="btn btn-primary btn-grow">${escapeHtml(tr('submitNewBtn'))}</button>
+              <button type="submit" id="submitDraftBtn" class="btn btn-primary btn-grow" ${!hasCategories ? 'disabled' : ''}>${escapeHtml(tr('submitNewBtn'))}</button>
             </div>
           </form>
 
@@ -915,7 +1352,11 @@ function bootStaffScannerApp(): void {
           </div>
         </section>
 
-        <section id="draftsPane" style="display:${activeTab === 'DRAFTS' ? 'block' : 'none'};">
+        <section id="draftsPane" role="tabpanel" aria-labelledby="tabDraftsBtn" style="display:${activeTab === 'DRAFTS' ? 'block' : 'none'};">
+          <div class="drafts-toolbar">
+            <span class="drafts-toolbar-title">${escapeHtml(tr('tabDrafts'))}</span>
+            <button type="button" id="refreshDraftsBtn" class="btn btn-secondary btn-sm">↻ ${escapeHtml(tr('refreshBtn'))}</button>
+          </div>
           <div id="draftsListHost" class="drafts-list"></div>
         </section>
       </main>
@@ -926,7 +1367,7 @@ function bootStaffScannerApp(): void {
     renderLookupResultCard();
     updatePhotoPreview();
     renderDraftsList();
-    if (bannerMsg) showBanner(bannerMsg.text, bannerMsg.tone);
+    if (bannerMsg) showBanner(bannerMsg.text, bannerMsg.tone, false);
 
     document.getElementById('tabScanBtn')?.addEventListener('click', () => {
       captureFormValues();
@@ -940,15 +1381,23 @@ function bootStaffScannerApp(): void {
       render();
       await refreshDrafts();
     });
+    document.getElementById('refreshDraftsBtn')?.addEventListener('click', () => {
+      void refreshDrafts();
+    });
     document.getElementById('toggleCameraBtn')?.addEventListener('click', () => {
       if (cameraStream) stopCamera();
       else void startLiveCamera();
+    });
+    document.getElementById('torchToggleBtn')?.addEventListener('click', () => {
+      void toggleTorch();
     });
 
     document.getElementById('photoScanInput')?.addEventListener('change', async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
       clearBanner();
+      const scanLabel = document.getElementById('photoScanLabel');
+      if (scanLabel) scanLabel.textContent = tr('photoScanning');
       try {
         const decoded = await decodeBarcodeFromImageFile(file, lang);
         if (!decoded) {
@@ -962,11 +1411,22 @@ function bootStaffScannerApp(): void {
       } catch (err) {
         showBanner(err instanceof Error ? err.message : String(err), 'error');
       } finally {
+        if (scanLabel) scanLabel.textContent = tr('photoScanBtn');
         (e.target as HTMLInputElement).value = '';
       }
     });
 
     const barcodeInput = document.getElementById('barcodeInput') as HTMLInputElement | null;
+    // A-1: Immediately clear stale `currentLookup` whenever the user manually edits the barcode field.
+    barcodeInput?.addEventListener('input', () => {
+      pendingSubmissionKey = generateClientSubmissionKey();
+      if (currentLookup && !isLookupMatchingBarcode(barcodeInput.value)) {
+        currentLookup = null;
+        existingImagePreviewUrl = null;
+        renderLookupResultCard();
+        updatePhotoPreview();
+      }
+    });
     document.getElementById('lookupBtn')?.addEventListener('click', () => {
       if (barcodeInput?.value) void performBarcodeLookup(barcodeInput.value);
     });
@@ -987,14 +1447,24 @@ function bootStaffScannerApp(): void {
     document.getElementById('photoFileInput')?.addEventListener('change', async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
+      const takeLabel = document.getElementById('takePhotoLabel');
+      if (takeLabel) takeLabel.textContent = tr('compressingPhoto');
       try {
-        capturedPhotoDataUrl = await compressPhotoFileToJpegDataUrl(file);
+        capturedPhotoDataUrl = await compressPhotoFileToJpegDataUrl(file, tr('photoDecodeError'));
+        pendingSubmissionKey = generateClientSubmissionKey();
         updatePhotoPreview();
       } catch (err) {
         showBanner(err instanceof Error ? err.message : String(err), 'error');
+        updatePhotoPreview();
       } finally {
         (e.target as HTMLInputElement).value = '';
       }
+    });
+
+    document.getElementById('removePhotoBtn')?.addEventListener('click', () => {
+      capturedPhotoDataUrl = null;
+      pendingSubmissionKey = generateClientSubmissionKey();
+      updatePhotoPreview();
     });
 
     document.getElementById('resetFormBtn')?.addEventListener('click', () => {
@@ -1006,6 +1476,8 @@ function bootStaffScannerApp(): void {
       stopCamera();
       token = '';
       session = null;
+      sessionLoadFailedNetwork = false;
+      resetForm();
       try {
         window.localStorage.removeItem(TOKEN_STORAGE_KEY);
       } catch {
@@ -1019,7 +1491,9 @@ function bootStaffScannerApp(): void {
       if (!session) return;
       clearBanner();
 
-      const barcode = ((document.getElementById('barcodeInput') as HTMLInputElement | null)?.value || '').trim();
+      const barcode = normalizeBarcodeKey(
+        (document.getElementById('barcodeInput') as HTMLInputElement | null)?.value || ''
+      );
       const itemName = ((document.getElementById('itemNameInput') as HTMLInputElement | null)?.value || '').trim();
       const categoryEl = document.getElementById('categorySelect') as HTMLSelectElement | null;
       const categoryId = categoryEl?.value || '';
@@ -1035,11 +1509,17 @@ function bootStaffScannerApp(): void {
       if (!categoryId) return showBanner(tr('catRequired'), 'error');
       if (!unitName) return showBanner(tr('unitRequired'), 'error');
 
+      // A-1: Double-verify `currentLookup.barcode` matches the submitted barcode.
+      const lookupMatches = isLookupMatchingBarcode(barcode);
+      const isUpdate = Boolean(
+        lookupMatches && currentLookup?.tier === 'LOCAL_STORE' && currentLookup.existingVariant
+      );
+
       let priceSatang = 0;
       let costMicroBaht = 0;
       let receiveQtyMilli = 0;
       try {
-        priceSatang = parseDecimalStringToScaledInt(priceStr.replace(/,/g, ''), 2);
+        priceSatang = parseMoneyInputToMinor(priceStr.replace(/,/g, ''), session.currencyCode);
       } catch {
         return showBanner(tr('invalidPrice'), 'error');
       }
@@ -1055,11 +1535,12 @@ function bootStaffScannerApp(): void {
       try {
         receiveQtyMilli = parseDecimalStringToScaledInt(qtyStr.replace(/,/g, ''), 3);
       } catch {
-        return showBanner(tr('invalidQty'), 'error');
+        return showBanner(isUpdate ? tr('invalidQtyUpdate') : tr('invalidQty'), 'error');
       }
-      if (receiveQtyMilli <= 0) return showBanner(tr('invalidQty'), 'error');
+      if (isUpdate ? receiveQtyMilli < 0 : receiveQtyMilli <= 0) {
+        return showBanner(isUpdate ? tr('invalidQtyUpdate') : tr('invalidQty'), 'error');
+      }
 
-      const isUpdate = currentLookup?.tier === 'LOCAL_STORE' && Boolean(currentLookup.existingVariant);
       if (!isUpdate && !capturedPhotoDataUrl) {
         return showBanner(tr('photoRequired'), 'error');
       }
@@ -1076,6 +1557,7 @@ function bootStaffScannerApp(): void {
           body: JSON.stringify({
             mode: isUpdate ? 'UPDATE' : 'CREATE',
             existingVariantId: isUpdate ? currentLookup?.existingVariant?.id : null,
+            matchedUomPack: isUpdate ? (currentLookup?.matchedUomPack ?? null) : null,
             barcode,
             sku: isUpdate ? currentLookup?.existingVariant?.sku : '',
             itemName,
@@ -1087,8 +1569,9 @@ function bootStaffScannerApp(): void {
             receiveQtyMilli,
             notes,
             imageDataUrl: capturedPhotoDataUrl,
+            clientSubmissionKey: pendingSubmissionKey,
             lookupSource:
-              currentLookup?.tier && currentLookup.tier !== 'NOT_FOUND'
+              lookupMatches && currentLookup?.tier && currentLookup.tier !== 'NOT_FOUND'
                 ? currentLookup.tier
                 : 'MANUAL',
             submittedByStaffName: session.device.deviceName,
@@ -1102,7 +1585,7 @@ function bootStaffScannerApp(): void {
         showBanner(err instanceof Error ? err.message : String(err), 'error');
       } finally {
         if (btn) {
-          btn.disabled = false;
+          btn.disabled = !hasCategories;
           btn.textContent =
             currentLookup?.tier === 'LOCAL_STORE' && currentLookup.existingVariant
               ? tr('submitUpdateBtn')
@@ -1117,6 +1600,7 @@ function bootStaffScannerApp(): void {
       btn.addEventListener('click', () => {
         const next = btn.dataset.lang;
         if (next === 'lo' || next === 'th' || next === 'en') {
+          stopCamera();
           captureFormValues();
           lang = next;
           document.documentElement.lang = next;
@@ -1133,15 +1617,22 @@ function bootStaffScannerApp(): void {
 
   const loadSession = async () => {
     if (!token) {
+      sessionLoadFailedNetwork = false;
       render();
       return;
     }
     try {
       const payload = await apiFetch<StaffSessionPayload>('/staff-api/session');
       session = payload;
+      sessionLoadFailedNetwork = false;
       render();
-    } catch {
-      render();
+    } catch (err) {
+      // Only show reconnect view when token is still intact (i.e. NOT 401 unauthorized/revoked).
+      if (token) {
+        sessionLoadFailedNetwork = true;
+        render();
+        showBanner(err instanceof Error ? err.message : String(err), 'error');
+      }
     }
   };
 

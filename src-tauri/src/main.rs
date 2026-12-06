@@ -86,7 +86,8 @@ fn is_pos_backend_ready(port: u16) -> bool {
 }
 
 fn pick_available_backend_port() -> u16 {
-    for port in 4173..=4195 {
+    // Prefer 4173, then 4176..=4195 — explicitly skip reserved Guest QR (4174) & Staff Scanner (4175).
+    for port in std::iter::once(4173u16).chain(4176u16..=4195u16) {
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }

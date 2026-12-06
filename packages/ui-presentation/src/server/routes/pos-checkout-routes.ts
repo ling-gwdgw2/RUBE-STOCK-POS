@@ -130,12 +130,17 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       overrideAmountSatang?: number;
       taxMode?: TaxMode;
       discountSatang?: number;
+      constructionMeta?: CheckoutOrderRequest['constructionMeta'];
       lines?: Array<{
         variantId: string;
         quantityMilli: number;
         unitPriceSatang: number;
         overrideLineTotalSatang?: number;
         selectedModifierIds?: string[];
+        uomPackId?: string | null;
+        soldQtyMilli?: number;
+        soldUnitPriceSatang?: number;
+        cuttingFeeSatang?: number;
       }>;
     }>(req);
     const outletId = body.outletId ?? 'OUTLET-HQ';
@@ -152,12 +157,13 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       {
         enforceCatalogPricing: sessionUser?.role === 'CASHIER',
         outletId,
+        ...(body.constructionMeta ? { constructionMeta: body.constructionMeta } : {}),
       }
     );
     const targetAmountSatang =
       body.overrideAmountSatang !== undefined
         ? assertPositiveSafeInt(body.overrideAmountSatang, 'overrideAmountSatang')
-        : totals.totalSatang;
+        : totals.payableNowSatang;
 
     if (fiscal.countryCode === 'LA') {
       if (!fiscal.laoQrStaticTemplate) {
@@ -197,17 +203,23 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     await ctx.ensureSeededIfAppropriate();
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const body = await ctx.readJsonBody<{
+      outletId?: string;
       miniQrRaw: string;
       senderBankCode?: string;
       overrideAmountSatang?: number;
       taxMode?: TaxMode;
       discountSatang?: number;
+      constructionMeta?: CheckoutOrderRequest['constructionMeta'];
       lines?: Array<{
         variantId: string;
         quantityMilli: number;
         unitPriceSatang: number;
         overrideLineTotalSatang?: number;
         selectedModifierIds?: string[];
+        uomPackId?: string | null;
+        soldQtyMilli?: number;
+        soldUnitPriceSatang?: number;
+        cuttingFeeSatang?: number;
       }>;
     }>(req);
     const fiscal = ctx.ipc.getFiscalConfig();
@@ -221,12 +233,14 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       body.taxMode ?? fiscal.defaultTaxMode,
       {
         enforceCatalogPricing: sessionUser?.role === 'CASHIER',
+        ...(body.outletId ? { outletId: body.outletId } : {}),
+        ...(body.constructionMeta ? { constructionMeta: body.constructionMeta } : {}),
       }
     );
     const expectedSatang =
       body.overrideAmountSatang !== undefined
         ? assertPositiveSafeInt(body.overrideAmountSatang, 'overrideAmountSatang')
-        : totals.totalSatang;
+        : totals.payableNowSatang;
 
     const reqLocale = ctx.getSafeRequestLocale(req);
     const modal =
@@ -246,16 +260,23 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
 
     let isDuplicateInDb = false;
     if (modal.verification.validFormat && modal.verification.transRefSha256Hex) {
-      const dupRow = ctx.engine.executeRead((db) =>
-        db
+      const hashToCheck = modal.verification.transRefSha256Hex;
+      const dupRow = ctx.engine.executeRead((db) => {
+        const payDup = db
           .prepare(
             `SELECT 1 AS found FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`
           )
-          .get(modal.verification.transRefSha256Hex)
-      ) as { found?: number } | undefined;
+          .get(hashToCheck) as { found?: number } | undefined;
+        if (payDup) return payDup;
+        return db
+          .prepare(
+            `SELECT 1 AS found FROM ar_payment_legs WHERE slip_trans_ref_hash = ? LIMIT 1`
+          )
+          .get(hashToCheck) as { found?: number } | undefined;
+      });
       if (dupRow) {
         isDuplicateInDb = true;
-        ctx.usedSlipHashes.add(modal.verification.transRefSha256Hex);
+        ctx.usedSlipHashes.add(hashToCheck);
       }
     }
 
@@ -883,10 +904,25 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
       vatRatePercentLabel: formatVatRatePercent(fiscal.vatRateBps),
       taxMode: target.taxMode,
       lines: target.lines.map((l) => {
-        const modsText = l.modifiers.map((m) => m.name).join(', ');
+        const detailParts: string[] = [];
+        if (l.modifiers.length > 0) {
+          detailParts.push(l.modifiers.map((m) => m.name).join(', '));
+        }
+        if (l.cutInstructions) {
+          detailParts.push(l.cutInstructions);
+        }
+        if (l.serialOrLotTag) {
+          detailParts.push(`S/N·Lot: ${l.serialOrLotTag}`);
+        }
+        if (l.tintFormulaCode) {
+          detailParts.push(`Shade: ${l.tintFormulaCode}`);
+        }
+        const modsText = detailParts.join(' · ');
+        const displayQtyMilli = l.soldQtyMilli ?? l.quantityMilli;
+        const displayUnitName = l.soldUomName ?? l.unitName;
         return {
           itemName: l.itemName,
-          quantityFormatted: formatMilliUnitsToQtyString(l.quantityMilli, l.unitName),
+          quantityFormatted: formatMilliUnitsToQtyString(displayQtyMilli, displayUnitName),
           lineTotalFormatted: fmt(l.lineTotalSatang),
           ...(modsText ? { modifiersText: modsText } : {}),
         };

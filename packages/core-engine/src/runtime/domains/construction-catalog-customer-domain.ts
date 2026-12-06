@@ -307,7 +307,7 @@ export class ConstructionCatalogCustomerDomain {
              is_default_sell AS isDefaultSell, is_default_purchase AS isDefaultPurchase,
              sort_order AS sortOrder, active
            FROM variant_uom_packs
-           WHERE barcode = ? AND active = 1
+           WHERE UPPER(TRIM(barcode)) = UPPER(?) AND active = 1
            LIMIT 1`
         )
         .get(clean) as Record<string, unknown> | undefined;
@@ -346,34 +346,68 @@ export class ConstructionCatalogCustomerDomain {
         ? null
         : assertNonNegativeSafeInt(input.wholesalePriceSatang, 'wholesalePriceSatang');
     const cleanBarcode = input.barcode?.trim() || null;
+    const sortOrder = assertSafeInt(input.sortOrder ?? 0, 'sortOrder');
+    const cleanVariantId = input.variantId.trim();
 
     return this.host.executeWriteImmediate((db) => {
       const vRow = db
         .prepare(`SELECT id FROM item_variants WHERE id = ?`)
-        .get(input.variantId.trim()) as { id?: string } | undefined;
+        .get(cleanVariantId) as { id?: string } | undefined;
       if (!vRow?.id) {
         throw new Error(`HTTP 404 Variant not found: ${input.variantId}`);
       }
+      const packId = input.id?.trim() || `UOM-${randomUUID()}`;
+      if (input.id?.trim()) {
+        const existingPack = db
+          .prepare(`SELECT id, variant_id AS variantId FROM variant_uom_packs WHERE id = ?`)
+          .get(packId) as { id?: string; variantId?: string } | undefined;
+        if (existingPack?.id && existingPack.variantId !== cleanVariantId) {
+          throw new Error(
+            `HTTP 403 Forbidden: UOM pack ${packId} belongs to variant ${existingPack.variantId}`
+          );
+        }
+      }
+
+      const dupName = db
+        .prepare(
+          `SELECT id FROM variant_uom_packs WHERE variant_id = ? AND uom_name = ? AND id != ? LIMIT 1`
+        )
+        .get(cleanVariantId, cleanUomName, packId) as { id?: string } | undefined;
+      if (dupName?.id) {
+        throw new Error(
+          `HTTP 409 UOM pack name '${cleanUomName}' already exists for variant ${cleanVariantId}`
+        );
+      }
+
       if (cleanBarcode) {
         const dupVar = db
-          .prepare(`SELECT id FROM item_variants WHERE barcode = ? AND id != ? LIMIT 1`)
-          .get(cleanBarcode, input.variantId.trim()) as { id?: string } | undefined;
+          .prepare(`SELECT id FROM item_variants WHERE barcode = ? LIMIT 1`)
+          .get(cleanBarcode) as { id?: string } | undefined;
         if (dupVar?.id) {
           throw new Error(
             `HTTP 409 Barcode '${cleanBarcode}' is already assigned to variant ${dupVar.id}`
           );
         }
+        const dupPack = db
+          .prepare(
+            `SELECT id, variant_id AS variantId FROM variant_uom_packs WHERE barcode = ? AND id != ? LIMIT 1`
+          )
+          .get(cleanBarcode, packId) as { id?: string; variantId?: string } | undefined;
+        if (dupPack?.id) {
+          throw new Error(
+            `HTTP 409 Barcode '${cleanBarcode}' is already assigned to UOM pack ${dupPack.id}`
+          );
+        }
       }
 
-      const packId = input.id?.trim() || `UOM-${randomUUID()}`;
       if (input.isDefaultSell) {
         db.prepare(`UPDATE variant_uom_packs SET is_default_sell = 0 WHERE variant_id = ?`).run(
-          input.variantId.trim()
+          cleanVariantId
         );
       }
       if (input.isDefaultPurchase) {
         db.prepare(`UPDATE variant_uom_packs SET is_default_purchase = 0 WHERE variant_id = ?`).run(
-          input.variantId.trim()
+          cleanVariantId
         );
       }
 
@@ -398,7 +432,7 @@ export class ConstructionCatalogCustomerDomain {
            active = excluded.active`
       ).run(
         packId,
-        input.variantId.trim(),
+        cleanVariantId,
         cleanUomName,
         factor,
         cleanBarcode,
@@ -409,7 +443,7 @@ export class ConstructionCatalogCustomerDomain {
         input.canPurchase === false ? 0 : 1,
         input.isDefaultSell ? 1 : 0,
         input.isDefaultPurchase ? 1 : 0,
-        Number(input.sortOrder ?? 0),
+        sortOrder,
         input.active === false ? 0 : 1
       );
 
@@ -464,18 +498,83 @@ export class ConstructionCatalogCustomerDomain {
     }
     const minQty = assertPositiveSafeInt(input.minQtyMilli, 'minQtyMilli');
     const unitPrice = assertNonNegativeSafeInt(input.unitPriceSatang, 'unitPriceSatang');
+    const cleanVariantId = input.variantId?.trim() ?? '';
+    if (!cleanVariantId) {
+      throw new Error('HTTP 400 variantId is required');
+    }
     const packId = input.uomPackId?.trim() || null;
 
     return this.host.executeWriteImmediate((db) => {
-      const id = input.id?.trim() || `VPT-${randomUUID()}`;
-      db.prepare(
-        `INSERT INTO variant_price_tiers (
-           id, variant_id, uom_pack_id, price_tier, min_qty_milli, unit_price_satang, active
-         ) VALUES (?, ?, ?, ?, ?, ?, 1)
-         ON CONFLICT(variant_id, uom_pack_id, price_tier, min_qty_milli) DO UPDATE SET
-           unit_price_satang = excluded.unit_price_satang,
-           active = 1`
-      ).run(id, input.variantId.trim(), packId, input.priceTier, minQty, unitPrice);
+      const vRow = db
+        .prepare(`SELECT id FROM item_variants WHERE id = ?`)
+        .get(cleanVariantId) as { id?: string } | undefined;
+      if (!vRow?.id) {
+        throw new Error(`HTTP 404 Variant not found: ${cleanVariantId}`);
+      }
+      if (packId) {
+        const pRow = db
+          .prepare(`SELECT id, variant_id AS variantId FROM variant_uom_packs WHERE id = ?`)
+          .get(packId) as { id?: string; variantId?: string } | undefined;
+        if (!pRow?.id) {
+          throw new Error(`HTTP 404 UOM pack not found: ${packId}`);
+        }
+        if (pRow.variantId !== cleanVariantId) {
+          throw new Error(
+            `HTTP 400 UOM pack ${packId} does not belong to variant ${cleanVariantId}`
+          );
+        }
+      }
+
+      const requestedId = input.id?.trim() || null;
+      const existingByKey = db
+        .prepare(
+          `SELECT id, variant_id AS variantId
+           FROM variant_price_tiers
+           WHERE variant_id = ? AND COALESCE(uom_pack_id, '') = COALESCE(?, '')
+             AND price_tier = ? AND min_qty_milli = ?
+           LIMIT 1`
+        )
+        .get(cleanVariantId, packId, input.priceTier, minQty) as
+        | { id: string; variantId: string }
+        | undefined;
+      const existingById = requestedId
+        ? (db
+            .prepare(`SELECT id, variant_id AS variantId FROM variant_price_tiers WHERE id = ?`)
+            .get(requestedId) as { id: string; variantId: string } | undefined)
+        : undefined;
+
+      if (existingById && existingById.variantId !== cleanVariantId) {
+        throw new Error(
+          `HTTP 403 Forbidden: Price tier ${requestedId} belongs to variant ${existingById.variantId}`
+        );
+      }
+      if (existingById && existingByKey && existingById.id !== existingByKey.id) {
+        throw new Error(
+          `HTTP 409 Price tier rule already exists for (${cleanVariantId}, ${packId ?? 'BASE'}, ${input.priceTier}, ${minQty})`
+        );
+      }
+
+      let savedId: string;
+      if (existingById) {
+        savedId = existingById.id;
+        db.prepare(
+          `UPDATE variant_price_tiers
+           SET uom_pack_id = ?, price_tier = ?, min_qty_milli = ?, unit_price_satang = ?, active = 1
+           WHERE id = ?`
+        ).run(packId, input.priceTier, minQty, unitPrice, savedId);
+      } else if (existingByKey) {
+        savedId = existingByKey.id;
+        db.prepare(
+          `UPDATE variant_price_tiers SET unit_price_satang = ?, active = 1 WHERE id = ?`
+        ).run(unitPrice, savedId);
+      } else {
+        savedId = requestedId || `VPT-${randomUUID()}`;
+        db.prepare(
+          `INSERT INTO variant_price_tiers (
+             id, variant_id, uom_pack_id, price_tier, min_qty_milli, unit_price_satang, active
+           ) VALUES (?, ?, ?, ?, ?, ?, 1)`
+        ).run(savedId, cleanVariantId, packId, input.priceTier, minQty, unitPrice);
+      }
 
       const saved = db
         .prepare(
@@ -483,10 +582,9 @@ export class ConstructionCatalogCustomerDomain {
                   price_tier AS priceTier, min_qty_milli AS minQtyMilli,
                   unit_price_satang AS unitPriceSatang, active
            FROM variant_price_tiers
-           WHERE variant_id = ? AND COALESCE(uom_pack_id, '') = COALESCE(?, '')
-             AND price_tier = ? AND min_qty_milli = ?`
+           WHERE id = ?`
         )
-        .get(input.variantId.trim(), packId, input.priceTier, minQty) as Record<string, unknown>;
+        .get(savedId) as Record<string, unknown>;
 
       return {
         id: String(saved.id),
@@ -674,7 +772,8 @@ export class ConstructionCatalogCustomerDomain {
       const lines: BulkPriceUpdateLineDto[] = [];
       const updateVarStmt = db.prepare(`UPDATE item_variants SET price_satang = ? WHERE id = ?`);
       const getPacksStmt = db.prepare(
-        `SELECT id, retail_price_satang AS retailPriceSatang,
+        `SELECT id, conversion_factor_milli AS conversionFactorMilli,
+                retail_price_satang AS retailPriceSatang,
                 contractor_price_satang AS contractorPriceSatang,
                 wholesale_price_satang AS wholesalePriceSatang
          FROM variant_uom_packs WHERE variant_id = ? AND active = 1`
@@ -685,8 +784,11 @@ export class ConstructionCatalogCustomerDomain {
          WHERE id = ?`
       );
       const getTiersStmt = db.prepare(
-        `SELECT id, price_tier AS priceTier, unit_price_satang AS unitPriceSatang
-         FROM variant_price_tiers WHERE variant_id = ? AND active = 1`
+        `SELECT vt.id, vt.price_tier AS priceTier, vt.unit_price_satang AS unitPriceSatang,
+                COALESCE(p.conversion_factor_milli, 1000) AS conversionFactorMilli
+         FROM variant_price_tiers vt
+         LEFT JOIN variant_uom_packs p ON p.id = vt.uom_pack_id
+         WHERE vt.variant_id = ? AND vt.active = 1`
       );
       const updateTierStmt = db.prepare(
         `UPDATE variant_price_tiers SET unit_price_satang = ? WHERE id = ?`
@@ -704,13 +806,23 @@ export class ConstructionCatalogCustomerDomain {
 
         const packs = getPacksStmt.all(v.id) as Array<{
           id: string;
+          conversionFactorMilli: number;
           retailPriceSatang: number;
           contractorPriceSatang: number | null;
           wholesalePriceSatang: number | null;
         }>;
         for (const p of packs) {
+          const packDelta =
+            input.mode === 'DELTA_SATANG'
+              ? toSafeFixedPointNumber(
+                  roundDivBigInt(
+                    BigInt(deltaValue) * BigInt(Number(p.conversionFactorMilli || 1000)),
+                    1000n
+                  )
+                )
+              : deltaValue;
           const nextPackRetail = targetTiers.has('RETAIL')
-            ? applyBulkDeltaSatang(Number(p.retailPriceSatang), input.mode, deltaValue, roundStep)
+            ? applyBulkDeltaSatang(Number(p.retailPriceSatang), input.mode, packDelta, roundStep)
             : Number(p.retailPriceSatang);
           const nextPackContractor =
             p.contractorPriceSatang === null
@@ -719,7 +831,7 @@ export class ConstructionCatalogCustomerDomain {
                 ? applyBulkDeltaSatang(
                     Number(p.contractorPriceSatang),
                     input.mode,
-                    deltaValue,
+                    packDelta,
                     roundStep
                   )
                 : Number(p.contractorPriceSatang);
@@ -730,7 +842,7 @@ export class ConstructionCatalogCustomerDomain {
                 ? applyBulkDeltaSatang(
                     Number(p.wholesalePriceSatang),
                     input.mode,
-                    deltaValue,
+                    packDelta,
                     roundStep
                   )
                 : Number(p.wholesalePriceSatang);
@@ -744,16 +856,26 @@ export class ConstructionCatalogCustomerDomain {
           id: string;
           priceTier: CustomerPriceTier;
           unitPriceSatang: number;
+          conversionFactorMilli: number;
         }>;
         let updatedTierRulesCount = 0;
         for (const tr of tierRules) {
           if (!targetTiers.has(tr.priceTier)) continue;
           updatedTierRulesCount++;
           if (!dryRun) {
+            const tierDelta =
+              input.mode === 'DELTA_SATANG'
+                ? toSafeFixedPointNumber(
+                    roundDivBigInt(
+                      BigInt(deltaValue) * BigInt(Number(tr.conversionFactorMilli || 1000)),
+                      1000n
+                    )
+                  )
+                : deltaValue;
             const nextTierPrice = applyBulkDeltaSatang(
               Number(tr.unitPriceSatang),
               input.mode,
-              deltaValue,
+              tierDelta,
               roundStep
             );
             updateTierStmt.run(nextTierPrice, tr.id);
@@ -1051,12 +1173,40 @@ export class ConstructionCatalogCustomerDomain {
         throw new Error(`HTTP 404 Customer not found: ${input.customerId}`);
       }
       const id = input.id?.trim() || `PRJ-${randomUUID()}`;
-      let code = input.projectCode?.trim() || '';
+      const existingPrj = input.id?.trim()
+        ? (db
+            .prepare(
+              `SELECT id, customer_id AS customerId, project_code AS projectCode
+               FROM customer_projects WHERE id = ?`
+            )
+            .get(id) as { id?: string; customerId?: string; projectCode?: string } | undefined)
+        : undefined;
+      if (existingPrj?.id && existingPrj.customerId !== cust.id) {
+        throw new Error(
+          `HTTP 403 Forbidden: Project ${id} belongs to customer ${existingPrj.customerId}`
+        );
+      }
+
+      let code = input.projectCode?.trim() || existingPrj?.projectCode || '';
       if (!code) {
         const cntRow = db
           .prepare(`SELECT COUNT(*) AS cnt FROM customer_projects WHERE customer_id = ?`)
           .get(cust.id) as { cnt: number };
-        code = `SITE-${String(Number(cntRow.cnt) + 1).padStart(2, '0')}`;
+        let seq = Number(cntRow.cnt) + 1;
+        while (seq < 10_000) {
+          const candidate = `SITE-${String(seq).padStart(2, '0')}`;
+          const dup = db
+            .prepare(
+              `SELECT id FROM customer_projects WHERE customer_id = ? AND project_code = ? AND id != ? LIMIT 1`
+            )
+            .get(cust.id, candidate, id) as { id?: string } | undefined;
+          if (!dup?.id) {
+            code = candidate;
+            break;
+          }
+          seq += 1;
+        }
+        if (!code) code = `SITE-${randomUUID().slice(0, 6).toUpperCase()}`;
       }
 
       db.prepare(
@@ -1152,15 +1302,20 @@ export class ConstructionCatalogCustomerDomain {
     wasteBps?: number | undefined;
     coverageMilliOverride?: number | undefined;
   }): MaterialEstimatorResultDto {
+    if (typeof params.variantId !== 'string' || !params.variantId.trim()) {
+      throw new Error('HTTP 400 variantId is required');
+    }
+    const cleanVariantId = params.variantId.trim();
+    const overrideCoverage =
+      params.coverageMilliOverride !== undefined
+        ? assertPositiveSafeInt(params.coverageMilliOverride, 'coverageMilliOverride')
+        : undefined;
     return this.host.executeRead((db) => {
-      const spec = this.getVariantConstructionSpecOnDb(db, params.variantId.trim());
-      const coverageMilliPerUnit =
-        params.coverageMilliOverride !== undefined && params.coverageMilliOverride > 0
-          ? params.coverageMilliOverride
-          : (spec?.coverageMilliPerUnit ?? 0);
+      const spec = this.getVariantConstructionSpecOnDb(db, cleanVariantId);
+      const coverageMilliPerUnit = overrideCoverage ?? (spec?.coverageMilliPerUnit ?? 0);
       if (coverageMilliPerUnit <= 0) {
         throw new Error(
-          `HTTP 400 Variant ${params.variantId} has no coverageMilliPerUnit configured for area estimation`
+          `HTTP 400 Variant ${cleanVariantId} has no coverageMilliPerUnit configured for area estimation`
         );
       }
       return estimatePacksForArea({

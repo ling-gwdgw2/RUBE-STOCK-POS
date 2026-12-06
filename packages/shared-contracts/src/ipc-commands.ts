@@ -189,6 +189,16 @@ export interface HeldBillCartLineDto {
   heldLineLocked?: boolean | undefined;
   lockedMinQtyMilli?: MilliUnit | undefined;
   heldBillOriginId?: string | undefined;
+  uomPackId?: string | null | undefined;
+  soldUomName?: string | undefined;
+  soldQtyMilli?: MilliUnit | undefined;
+  soldUnitPriceSatang?: Satang | undefined;
+  conversionFactorMilli?: MilliUnit | undefined;
+  cutInstructions?: string | undefined;
+  cuttingFeeSatang?: Satang | undefined;
+  serialOrLotTag?: string | undefined;
+  warrantyUntilIso?: string | undefined;
+  tintFormulaCode?: string | undefined;
 }
 
 export interface HeldBillRecordDto {

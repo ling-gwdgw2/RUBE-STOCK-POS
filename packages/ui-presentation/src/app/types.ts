@@ -242,6 +242,7 @@ export interface SalesOrderHistoryDto {
       priceDeltaSatang: number;
     }>;
   }>;
+  constructionMeta?: import('../../../shared-contracts/src/construction.ts').SalesOrderConstructionSummaryDto | null | undefined;
   constructionSummary?: import('../../../shared-contracts/src/construction.ts').SalesOrderConstructionSummaryDto | null | undefined;
 }
 

@@ -8,15 +8,16 @@ import { Banknote, QrCode, CreditCard, Layers, X, Delete, ShieldAlert, CheckCirc
 import { formatForeignMoney, formatForeignAmountForInput, baseLakMinorToRequiredForeignMinor, getForeignQuickCashButtons, getQuickCashTenderButtonsForCountry, getSplitCashQuickPresetsForCountry, type CashTenderCurrencyCode, type CountryCode, type CurrencyCode, type FiscalConfigDto } from '../../../../../shared-contracts/src/currency.ts';
 import { LAO_BANKS } from '../../../../../shared-contracts/src/lao-payment.ts';
 import { type SlipConfirmationModalDto } from '../../api/pos-transport.ts';
-import { type ModifierDto, type TaxMode } from '../../types.ts';
+import { type TaxMode } from '../../types.ts';
 import React, { type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
 import { SLIP_PRESETS_RAW, getSlipPresetLabel } from './pos-cart-helpers.ts';
+import type { PosCartSummaryDto } from './PosCartSidebar.tsx';
 
 export interface PosCheckoutModalProps {
   activeForeignCurrency: "THB" | "USD" | null;
   activeFxRateWholeLak: number;
-  cartSummary: { lines: { mods: ModifierDto[]; effectiveUnitSatang: number; lineTotalSatang: number; unavailableReason?: "ITEM_INACTIVE" | "MODIFIER_DELETED" | undefined; cartKey: string; variantId: string; itemName: string; variantName: string; sku: string; unitName: string; quantityMilli: number; unitPriceSatang: number; overrideLineTotalSatang?: number | undefined; selectedModifierIds: string[]; isWeightedScale: boolean; scaleBadgeText?: string | undefined; kdsDispatched?: boolean | undefined; guestNote?: string | undefined; heldLineLocked?: boolean | undefined; lockedMinQtyMilli?: number | undefined; heldBillOriginId?: string | undefined; }[]; totalItemUnitsCount: number; subtotalSatang: number; discountSatang: number; netBeforeTaxSatang: number; taxSatang: number; totalSatang: number; cashPayableTotalSatang: number; cashRoundingDiscountSatang: number; cashNetBeforeTaxSatang: number; cashTaxSatang: number; };
+  cartSummary: PosCartSummaryDto;
   cashTenderCurrency: CashTenderCurrencyCode;
   cashTenderedBahtInput: string;
   cashTenderedForeignSatangPreview: number;
@@ -119,66 +120,82 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
   vatDisplayName,
 }) => {
   const { locale, money, pick, t } = useI18n();
+  const isCreditArMode =
+    cartSummary.paymentTermsMode === 'CREDIT_AR' && cartSummary.payableNowSatang === 0;
+  const isDepositMode = cartSummary.paymentTermsMode === 'DEPOSIT';
+  const effectiveDueNowSatang = cartSummary.payableNowSatang;
+  const effectiveCashDueNowSatang = cartSummary.cashPayableNowSatang;
   return (
       <ModalDialog
         open={checkoutModalOpen}
+        canDismiss={!processingCheckout}
         onClose={() => setCheckoutModalOpen(false)}
         ariaLabel={pick('หน้าต่างรับชำระเงิน', 'ໜ້າຕ່າງຮັບຊຳລະເງິນ', 'Checkout Dialog')}
         maxWidthClass="max-w-4xl"
       >
         {/* Top Bar */}
         <div className="flex items-center justify-between border-b border-hairline px-4 sm:px-6 h-16 shrink-0 gap-3">
-          <div className="flex items-center gap-4 sm:gap-5 h-full overflow-x-auto" role="tablist" aria-label={pick('ช่องทางการรับชำระเงิน', 'ຊ່ອງທາງການຊຳລະເງິນ', 'Payment Methods')}>
-            {[
-              { id: 'CASH' as const, label: t('pos.cashTab'), icon: Banknote },
-              { id: 'PROMPTPAY_QR' as const, label: qrMethodLabel, icon: QrCode },
-              { id: 'CARD' as const, label: t('pos.cardTab'), icon: CreditCard },
-              { id: 'SPLIT' as const, label: t('pos.splitTab'), icon: Layers },
-            ].map((tabItem) => {
-              const Icon = tabItem.icon;
-              const active = paymentTab === tabItem.id;
-              // BUG-01: When net payable is 0 (100% discount / complimentary), restrict to Cash complimentary checkout
-              const tabDisabled =
-                cartSummary.totalSatang <= 0 &&
-                (tabItem.id === 'PROMPTPAY_QR' || tabItem.id === 'CARD' || tabItem.id === 'SPLIT');
-              return (
-                <button
-                  key={tabItem.id}
-                  type="button"
-                  role="tab"
-                  disabled={tabDisabled}
-                  aria-selected={active}
-                  onClick={() => {
-                    if (tabDisabled) return;
-                    setPaymentTab(tabItem.id);
-                    setSlipVerificationModal(null);
-                    clearPromptPayQrState();
-                    if (tabItem.id === 'PROMPTPAY_QR' && cartSummary.totalSatang > 0) {
-                      void loadPromptPayQr();
-                    } else if (
-                      tabItem.id === 'SPLIT' &&
-                      splitSecondMethod === 'PROMPTPAY_QR' &&
-                      splitRemainingSatang > 0 &&
-                      cartSummary.totalSatang > 0
-                    ) {
-                      void loadPromptPayQr(splitRemainingSatang);
-                    }
-                  }}
-                  className={`relative flex h-full items-center gap-2 px-1 font-google-display text-[14px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${active ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                    }`}
-                >
-                  <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} />
-                  <span>{tabItem.label}</span>
-                  {active && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          {isCreditArMode ? (
+            <div className="font-google-display text-sm font-semibold text-primary">
+              {pick(
+                'ยืนยันบันทึกบิลเครดิตผู้รับเหมา (CREDIT AR · ชำระวันนี้ 0)',
+                'ຢືນຢັນບັນທຶກບິນເຄຣດິດຜູ້ຮັບເໝົາ (CREDIT AR)',
+                'Confirm Contractor Credit AR Sale (Due Today: 0)'
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-4 sm:gap-5 h-full overflow-x-auto" role="tablist" aria-label={pick('ช่องทางการรับชำระเงิน', 'ຊ່ອງທາງການຊຳລະເງິນ', 'Payment Methods')}>
+              {[
+                { id: 'CASH' as const, label: t('pos.cashTab'), icon: Banknote },
+                { id: 'PROMPTPAY_QR' as const, label: qrMethodLabel, icon: QrCode },
+                { id: 'CARD' as const, label: t('pos.cardTab'), icon: CreditCard },
+                { id: 'SPLIT' as const, label: t('pos.splitTab'), icon: Layers },
+              ].map((tabItem) => {
+                const Icon = tabItem.icon;
+                const active = paymentTab === tabItem.id;
+                const tabDisabled =
+                  effectiveDueNowSatang <= 0 &&
+                  (tabItem.id === 'PROMPTPAY_QR' || tabItem.id === 'CARD' || tabItem.id === 'SPLIT');
+                return (
+                  <button
+                    key={tabItem.id}
+                    type="button"
+                    role="tab"
+                    disabled={tabDisabled}
+                    aria-selected={active}
+                    onClick={() => {
+                      if (tabDisabled) return;
+                      setPaymentTab(tabItem.id);
+                      setSlipVerificationModal(null);
+                      clearPromptPayQrState();
+                      if (tabItem.id === 'PROMPTPAY_QR' && effectiveDueNowSatang > 0) {
+                        void loadPromptPayQr();
+                      } else if (
+                        tabItem.id === 'SPLIT' &&
+                        splitSecondMethod === 'PROMPTPAY_QR' &&
+                        splitRemainingSatang > 0 &&
+                        effectiveDueNowSatang > 0
+                      ) {
+                        void loadPromptPayQr(splitRemainingSatang);
+                      }
+                    }}
+                    className={`relative flex h-full items-center gap-2 px-1 font-google-display text-[14px] font-medium tracking-[0.25px] whitespace-nowrap ${UI_INTERACTION.focusButton} ${active ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                      }`}
+                  >
+                    <Icon className={`h-4 w-4 ${active ? 'text-primary' : ''}`} />
+                    <span>{tabItem.label}</span>
+                    {active && (
+                      <span className="absolute bottom-0 left-0 right-0 h-[4px] bg-primary" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <button
             type="button"
+            disabled={processingCheckout}
             aria-label={t('common.close')}
             onClick={() => setCheckoutModalOpen(false)}
             className={`flex h-10 w-10 items-center justify-center rounded-full text-ink-muted hover:bg-surface-1 hover:text-ink shrink-0 ${UI_INTERACTION.focusButton}`}
@@ -193,16 +210,32 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
             <div>
               <div className="bg-hero p-6 text-white">
                 <div className="text-xs uppercase tracking-[0.5px] text-white/75">
-                  {t('pos.netPayable')}
+                  {isCreditArMode
+                    ? pick('ชำระวันนี้ (เครดิต AR)', 'ຊຳລະວັນນີ້ (ເຄຣດິດ AR)', 'Due Today (Credit AR)')
+                    : isDepositMode
+                      ? pick('ยอดมัดจำที่ต้องรับวันนี้', 'ຍອດມັດຈຳທີ່ຕ້ອງຮັບວັນນີ້', 'Deposit Due Today')
+                      : t('pos.netPayable')}
                 </div>
                 <div className="mt-1 font-google-display text-[36px] sm:text-[44px] font-normal leading-[44px] sm:leading-[52px] tracking-[-0.5px] tabular-nums-google">
                   {money(
-                    paymentTab === 'CASH'
-                      ? cartSummary.cashPayableTotalSatang
-                      : cartSummary.totalSatang
+                    !isCreditArMode && paymentTab === 'CASH'
+                      ? effectiveCashDueNowSatang
+                      : effectiveDueNowSatang
                   )}
                 </div>
-                {paymentTab === 'CASH' && cartSummary.cashRoundingDiscountSatang > 0 && (
+                {(isCreditArMode || isDepositMode) && (
+                  <div className="mt-2 space-y-0.5 text-xs text-white/85 tabular-nums-google">
+                    <div>
+                      {pick('ยอดบิลรวมทั้งหมด:', 'ຍອດບິນລວມທັງໝົດ:', 'Full Order Total:')}{' '}
+                      <strong>{money(cartSummary.totalSatang)}</strong>
+                    </div>
+                    <div>
+                      {pick('ตั้งลูกหนี้คงค้าง (AR):', 'ຕັ້ງລູກໜີ້ຄົງຄ້າງ (AR):', 'Remaining AR Balance:')}{' '}
+                      <strong>{money(cartSummary.arBalanceSatang)}</strong>
+                    </div>
+                  </div>
+                )}
+                {!isCreditArMode && !isDepositMode && paymentTab === 'CASH' && cartSummary.cashRoundingDiscountSatang > 0 && (
                   <div className="mt-2 inline-flex items-center rounded-[48px] border border-white/25 px-2.5 py-0.5 text-[11px] text-white/90 tabular-nums-google">
                     {t('pos.cashRounding')}: -{money(cartSummary.cashRoundingDiscountSatang)}
                   </div>
@@ -248,7 +281,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                     </span>
                   </div>
                 )}
-                {paymentTab === 'CASH' && cartSummary.cashRoundingDiscountSatang > 0 && (
+                {!isCreditArMode && !isDepositMode && paymentTab === 'CASH' && cartSummary.cashRoundingDiscountSatang > 0 && (
                   <div className="flex justify-between text-primary-hover font-medium">
                     <span>{t('pos.cashRounding')}</span>
                     <span className="tabular-nums-google">
@@ -259,20 +292,20 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
               </div>
             </div>
 
-            {paymentTab === 'CASH' && (
+            {!isCreditArMode && paymentTab === 'CASH' && (
               <div className="p-6 border-t border-hairline bg-canvas">
                 <div className="text-xs text-ink-muted">
                   {t('pos.changeLabel')} (Change Due)
                 </div>
                 <div className="mt-1 font-google-display text-[36px] font-normal leading-[44px] tracking-[-0.25px] text-primary tabular-nums-google">
                   {money(
-                    Math.max(0, cashTenderedSatangPreview - cartSummary.cashPayableTotalSatang)
+                    Math.max(0, cashTenderedSatangPreview - effectiveCashDueNowSatang)
                   )}
                 </div>
               </div>
             )}
 
-            {paymentTab === 'SPLIT' && (
+            {!isCreditArMode && paymentTab === 'SPLIT' && (
               <div className="p-6 border-t border-hairline bg-canvas space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-ink-muted">
@@ -297,6 +330,38 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
 
           {/* Right Interactive Payment Surface */}
           <div className="md:col-span-7 p-6 bg-canvas">
+            {isCreditArMode ? (
+              <div className="py-8 text-center space-y-5">
+                <CheckCircle2 className="h-12 w-12 text-primary mx-auto" />
+                <div className="space-y-1.5">
+                  <div className="font-google-display text-[20px] font-semibold text-ink">
+                    {pick(
+                      'บันทึกบิลเครดิตผู้รับเหมา (AR) · ชำระวันนี้ 0',
+                      'ບັນທຶກບິນເຄຣດິດຜູ້ຮັບເໝົາ (AR) · ຊຳລະວັນນີ້ 0',
+                      'Post Contractor Credit AR Bill · Due Today 0'
+                    )}
+                  </div>
+                  <p className="text-sm text-ink-muted">
+                    {pick(
+                      `ระบบจะตัดสต็อกและตั้งยอดลูกหนี้ AR จำนวน ${money(cartSummary.arBalanceSatang)} โดยไม่รับเงินสดเข้าลิ้นชักวันนี้`,
+                      `ລະບົບຈະຕັດສະຕັອກ ແລະ ຕັ້ງຍອດລູກໜີ້ AR ຈຳນວນ ${money(cartSummary.arBalanceSatang)} ໂດຍບໍ່ຮັບເງິນສົດວັນນີ້`,
+                      `Stock will be committed and ${money(cartSummary.arBalanceSatang)} posted to Contractor AR with 0 cash drawer movement.`
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={processingCheckout}
+                  onClick={() => void executeFinalCheckout('CASH', undefined, true)}
+                  className={`h-[50px] w-full rounded-[48px] bg-primary px-6 font-google-display text-[15px] sm:text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                >
+                  {processingCheckout
+                    ? pick('กำลังบันทึกบิลเครดิต AR...', 'ກຳລັງບັນທຶກບິນເຄຣດິດ AR...', 'Posting Credit AR bill...')
+                    : pick('ยืนยันบันทึกบิลเครดิต AR', 'ຢືນຢັນບັນທຶກບິນເຄຣດິດ AR', 'Confirm & Post Credit AR')}
+                </button>
+              </div>
+            ) : (
+            <>
             {paymentTab === 'CASH' && (
               <div className="space-y-4">
                 {fxTenderEnabled && (
@@ -375,7 +440,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                         label: `${t('pos.exactAmount')} (${activeForeignCurrency})`,
                         val: formatForeignAmountForInput(
                           baseLakMinorToRequiredForeignMinor(
-                            cartSummary.cashPayableTotalSatang,
+                            effectiveCashDueNowSatang,
                             activeFxRateWholeLak
                           ),
                           activeForeignCurrency
@@ -389,7 +454,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                     : [
                       {
                         label: t('pos.exactAmount'),
-                        val: moneyInput(cartSummary.cashPayableTotalSatang),
+                        val: moneyInput(effectiveCashDueNowSatang),
                       },
                       ...getQuickCashTenderButtonsForCountry(countryCode).map((btn) => ({
                         label: money(btn.satang),
@@ -471,7 +536,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                   type="button"
                   disabled={
                     processingCheckout ||
-                    cashTenderedSatangPreview < cartSummary.cashPayableTotalSatang
+                    cashTenderedSatangPreview < effectiveCashDueNowSatang
                   }
                   onClick={() => void executeFinalCheckout('CASH')}
                   className={`flex h-[50px] w-full items-center justify-center gap-2 rounded-[48px] bg-primary px-6 font-google-display text-[15px] sm:text-[16px] font-medium tracking-[0.5px] text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
@@ -485,7 +550,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
 
             {paymentTab === 'PROMPTPAY_QR' && (
               <div className="space-y-4">
-                {cartSummary.totalSatang <= 0 ? (
+                {effectiveDueNowSatang <= 0 ? (
                   <div className="rounded-[4px] border border-hairline bg-surface-1 p-5 text-center space-y-3">
                     <p className="text-sm font-medium text-ink">
                       {pick(
@@ -540,9 +605,9 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                         <p className="text-xs text-ink-muted">
                           {isLaos
                             ? pick(
-                              `ล็อกยอด ${money(cartSummary.totalSatang)} อัตโนมัติ (Tag 53=418 LAK · Tag 58=LA · CRC16 ${qrCrcHex}) ทำงานออฟไลน์ 100%`,
-                              `ລັອກຍອດ ${money(cartSummary.totalSatang)} ອັດຕະໂນມັດ (Tag 53=418 LAK · CRC16 ${qrCrcHex}) ໃຊ້ງານອອບໄລນ໌ 100%`,
-                              `Amount locked at ${money(cartSummary.totalSatang)} (EMVCo 418 LAK · CRC16 ${qrCrcHex}) — 100% offline.`
+                              `ล็อกยอด ${money(effectiveDueNowSatang)} อัตโนมัติ (Tag 53=418 LAK · Tag 58=LA · CRC16 ${qrCrcHex}) ทำงานออฟไลน์ 100%`,
+                              `ລັອກຍອດ ${money(effectiveDueNowSatang)} ອັດຕະໂນມັດ (Tag 53=418 LAK · CRC16 ${qrCrcHex}) ໃຊ້ງານອອບໄລນ໌ 100%`,
+                              `Amount locked at ${money(effectiveDueNowSatang)} (EMVCo 418 LAK · CRC16 ${qrCrcHex}) — 100% offline.`
                             )
                             : pick(
                               `ล็อกยอดเงินตรงตามบิลอัตโนมัติ คำนวณรหัสตรวจสอบ CRC16 (${qrCrcHex}) โดยไม่ต้องพึ่งอินเทอร์เน็ต`,
@@ -665,7 +730,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                           {isLaos && fiscal.laoQrVerificationPolicy === 'VISUAL_CONFIRM_ALLOWED' && (
                             <button
                               type="button"
-                              disabled={processingCheckout || cartSummary.totalSatang <= 0}
+                              disabled={processingCheckout || effectiveDueNowSatang <= 0}
                               onClick={() => void executeFinalCheckout('PROMPTPAY_QR', undefined)}
                               className={`h-[44px] w-full rounded-[48px] border border-primary bg-canvas px-5 font-google-display text-xs font-medium text-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
                             >
@@ -707,7 +772,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                           </div>
                           <button
                             type="button"
-                            disabled={processingCheckout || cartSummary.totalSatang <= 0}
+                            disabled={processingCheckout || effectiveDueNowSatang <= 0}
                             onClick={() =>
                               void executeFinalCheckout('PROMPTPAY_QR', slipMiniQrInput.trim())
                             }
@@ -732,7 +797,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                   </div>
                   <p className="text-sm text-ink-muted mt-1">
                     {pick('ตรวจสอบสลิปอนุมัติจากเครื่อง EDC ยอด', 'ກວດສອບສະລິບອະນຸມັດຈາກເຄື່ອງ EDC ຍອດ', 'Verify EDC approval slip for')}{' '}
-                    <strong className="text-ink">{money(cartSummary.totalSatang)}</strong>{' '}
+                    <strong className="text-ink">{money(effectiveDueNowSatang)}</strong>{' '}
                     {pick('ก่อนกดยืนยัน', 'ກ່ອນກົດຢືນຢັນ', 'before confirming')}
                   </p>
                 </div>
@@ -749,7 +814,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
 
             {paymentTab === 'SPLIT' && (
               <div className="space-y-4">
-                {cartSummary.totalSatang <= 0 ? (
+                {effectiveDueNowSatang <= 0 ? (
                   <div className="rounded-[4px] border border-hairline bg-surface-1 p-5 text-center space-y-3">
                     <p className="text-sm font-medium text-ink">
                       {pick(
@@ -802,10 +867,10 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                           })),
                           {
                             label: t('pos.halfBill'),
-                            satang: Math.floor(cartSummary.totalSatang / 200) * 100,
+                            satang: Math.floor(effectiveDueNowSatang / 200) * 100,
                           },
                         ]
-                          .filter((x) => x.satang > 0 && x.satang < cartSummary.totalSatang)
+                          .filter((x) => x.satang > 0 && x.satang < effectiveDueNowSatang)
                           .map((preset) => (
                             <button
                               key={preset.label}
@@ -814,7 +879,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                                 setSplitCashBahtInput(moneyInput(preset.satang));
                                 setSplitCashTenderedBahtInput('');
                                 setSlipVerificationModal(null);
-                                const rem = Math.max(0, cartSummary.totalSatang - preset.satang);
+                                const rem = Math.max(0, effectiveDueNowSatang - preset.satang);
                                 if (splitSecondMethod === 'PROMPTPAY_QR' && rem > 0) {
                                   void loadPromptPayQr(rem);
                                 }
@@ -1037,7 +1102,7 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                           type="button"
                           disabled={
                             processingCheckout ||
-                            cartSummary.totalSatang <= 0 ||
+                            effectiveDueNowSatang <= 0 ||
                             splitCashSatang <= 0 ||
                             splitRemainingSatang <= 0
                           }
@@ -1055,6 +1120,8 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                   </>
                 )}
               </div>
+            )}
+            </>
             )}
           </div>
         </div>

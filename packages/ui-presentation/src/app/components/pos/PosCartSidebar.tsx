@@ -5,21 +5,60 @@
 
 import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import { Printer, CheckCircle2, X, Lock, RefreshCw, PauseCircle, ScanBarcode, AlertTriangle, SlidersHorizontal, Minus, Check, Plus, Trash2, Tag, Banknote, Layers, QrCode } from 'lucide-react';
-import { type CheckoutOrderRequest, type TaxMode, type ActiveHeldBillMeta, type BootstrapPayload, type CartItem, type CatalogVariantDetailDto, type HeldBillRecordDto, type ModifierDto, type PrintedReceiptPreview, type StaffUserDto, type ModifierGroupWithItemsDto } from '../../types.ts';
+import { type CheckoutOrderRequest, type ConstructionPaymentTermsMode, type TaxMode, type ActiveHeldBillMeta, type BootstrapPayload, type CartItem, type CatalogVariantDetailDto, type HeldBillRecordDto, type ModifierDto, type PrintedReceiptPreview, type StaffUserDto, type ModifierGroupWithItemsDto } from '../../types.ts';
 import { formatMilliUnitsToQtyString, parseDecimalStringToScaledInt } from '../../../../../shared-contracts/src/fixed-point.ts';
 import { canApproveVoidWithoutOverride } from '../../utils/rbac.ts';
 import React, { type Dispatch, type SetStateAction, type RefObject } from 'react';
 import { type FiscalConfigDto } from '../../../../../shared-contracts/src/currency.ts';
 import { useI18n } from '../../i18n/index.tsx';
-import { applyManualQtyToCartLines, toPersistedHeldBillCart } from './pos-cart-helpers.ts';
+import { applyManualQtyToCartLines, getCartLineDisplayQtyMilli, toPersistedHeldBillCart } from './pos-cart-helpers.ts';
 import type { OrderTypeOption } from '../../utils/profile-domain.ts';
+
+export type ComputedCartLineSummary = CartItem & {
+  mods: ModifierDto[];
+  effectiveUnitSatang: number;
+  lineTotalSatang: number;
+};
+
+export interface PosCartSummaryDto {
+  lines: ComputedCartLineSummary[];
+  totalItemUnitsCount: number;
+  subtotalSatang: number;
+  cuttingFeeTotalSatang: number;
+  deliveryFeeSatang: number;
+  deliveryFeeTaxable: boolean;
+  discountSatang: number;
+  netBeforeTaxSatang: number;
+  taxSatang: number;
+  totalSatang: number;
+  paymentTermsMode: ConstructionPaymentTermsMode;
+  payableNowSatang: number;
+  cashPayableTotalSatang: number;
+  cashPayableNowSatang: number;
+  cashRoundingDiscountSatang: number;
+  cashNetBeforeTaxSatang: number;
+  cashTaxSatang: number;
+  arBalanceSatang: number;
+}
+
+export interface LastCompletedSaleSummaryDto {
+  salesOrderId?: string | undefined;
+  receiptNumber: string;
+  abbTaxInvoiceNo: string;
+  totalSatang: number;
+  tenderedSatang?: number | undefined;
+  changeGivenSatang: number;
+  paymentLabel: string;
+  spoolStatus: string;
+  isFullTaxInvoice?: boolean | undefined;
+}
 
 export interface PosCartSidebarProps {
   activeHeldBillMeta: ActiveHeldBillMeta | null;
   allowedOrderTypes: OrderTypeOption[];
   bootstrap: BootstrapPayload;
   cart: CartItem[];
-  cartSummary: { lines: { mods: ModifierDto[]; effectiveUnitSatang: number; lineTotalSatang: number; unavailableReason?: "ITEM_INACTIVE" | "MODIFIER_DELETED" | undefined; cartKey: string; variantId: string; itemName: string; variantName: string; sku: string; unitName: string; quantityMilli: number; unitPriceSatang: number; overrideLineTotalSatang?: number | undefined; selectedModifierIds: string[]; isWeightedScale: boolean; scaleBadgeText?: string | undefined; kdsDispatched?: boolean | undefined; guestNote?: string | undefined; heldLineLocked?: boolean | undefined; lockedMinQtyMilli?: number | undefined; heldBillOriginId?: string | undefined; }[]; totalItemUnitsCount: number; subtotalSatang: number; discountSatang: number; netBeforeTaxSatang: number; taxSatang: number; totalSatang: number; cashPayableTotalSatang: number; cashRoundingDiscountSatang: number; cashNetBeforeTaxSatang: number; cashTaxSatang: number; };
+  cartSummary: PosCartSummaryDto;
   currentUser: StaffUserDto;
   discountInput: string;
   discountInputRef: RefObject<HTMLInputElement | null>;
@@ -39,8 +78,10 @@ export interface PosCartSidebarProps {
   heldBillHasNewerServerVersion: boolean;
   heldBills: HeldBillRecordDto[];
   isLaos: boolean;
-  lastCompletedSaleSummary: { receiptNumber: string; abbTaxInvoiceNo: string; totalSatang: number; tenderedSatang?: number | undefined; changeGivenSatang: number; paymentLabel: string; spoolStatus: string; } | null;
+  lastCompletedSaleSummary: LastCompletedSaleSummaryDto | null;
   lastPrintedReceipt: PrintedReceiptPreview | null;
+  onPrintLastA4Inv?: ((salesOrderId: string) => void) | undefined;
+  onResetConstructionDraft?: (() => void) | undefined;
   onToast: (msg: string, tone?: "success" | "warn" | "error" | undefined) => void;
   openCheckoutModal: (initialTab: "CASH" | "PROMPTPAY_QR" | "CARD" | "SPLIT") => Promise<void>;
   orderRefMeta: { ariaLabel: string; placeholder: string; };
@@ -55,7 +96,7 @@ export interface PosCartSidebarProps {
   setDiscountMode: Dispatch<SetStateAction<"BAHT" | "PERCENT">>;
   setEditingCartKey: Dispatch<SetStateAction<string | null>>;
   setEditingQtyInput: Dispatch<SetStateAction<string>>;
-  setLastCompletedSaleSummary: Dispatch<SetStateAction<{ receiptNumber: string; abbTaxInvoiceNo: string; totalSatang: number; tenderedSatang?: number | undefined; changeGivenSatang: number; paymentLabel: string; spoolStatus: string; } | null>>;
+  setLastCompletedSaleSummary: Dispatch<SetStateAction<LastCompletedSaleSummaryDto | null>>;
   setOrderType: Dispatch<SetStateAction<"RETAIL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY">>;
   setQueueOrTableLabel: Dispatch<SetStateAction<string>>;
   setReceiptModalOpen: Dispatch<SetStateAction<boolean>>;
@@ -92,6 +133,8 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
   isLaos,
   lastCompletedSaleSummary,
   lastPrintedReceipt,
+  onPrintLastA4Inv,
+  onResetConstructionDraft,
   onToast,
   openCheckoutModal,
   orderRefMeta,
@@ -139,6 +182,18 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
             <div className="mt-1.5 font-google-display text-[34px] sm:text-[40px] font-semibold leading-[40px] sm:leading-[46px] tracking-[-0.5px] text-white tabular-nums-google">
               {money(cartSummary.totalSatang)}
             </div>
+            {cartSummary.paymentTermsMode !== 'IMMEDIATE' && cartSummary.totalSatang > 0 && (
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/85 tabular-nums-google">
+                <span>
+                  {cartSummary.paymentTermsMode === 'CREDIT_AR'
+                    ? pick('ชำระวันนี้: ฿0 (เครดิต AR)', 'ຊຳລະວັນນີ້: 0 (ເຄຣດິດ AR)', 'Due Today: 0 (Credit AR)')
+                    : `${pick('มัดจำวันนี้', 'ມັດຈຳວັນນີ້', 'Deposit Today')}: ${money(cartSummary.payableNowSatang)}`}
+                </span>
+                <span>
+                  {pick('คงค้าง AR', 'ຄົງຄ້າງ AR', 'AR Balance')}: {money(cartSummary.arBalanceSatang)}
+                </span>
+              </div>
+            )}
 
             {/* Order Context Controls on Hero Band (Strictly Scoped to Active Shop Profile) */}
             <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -213,14 +268,28 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                     'Scan or tap next item to start a new order'
                   )}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setReceiptModalOpen(true)}
-                  className={`inline-flex items-center gap-1 rounded-full border border-primary/40 bg-canvas px-3 py-1 text-xs font-medium text-primary-dark hover:border-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
-                >
-                  <Printer className="h-3 w-3" />{' '}
-                  {pick('ดูใบเสร็จ / พิมพ์ซ้ำ', 'ເບິ່ງໃບບິນ / ພິມຊ້ຳ', 'View / Reprint Receipt')}
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {lastCompletedSaleSummary.isFullTaxInvoice &&
+                    lastCompletedSaleSummary.salesOrderId &&
+                    onPrintLastA4Inv && (
+                      <button
+                        type="button"
+                        onClick={() => onPrintLastA4Inv(lastCompletedSaleSummary.salesOrderId!)}
+                        className={`inline-flex items-center gap-1 rounded-full border border-primary bg-primary px-3 py-1 text-xs font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                      >
+                        <Printer className="h-3 w-3" />{' '}
+                        {pick('พิมพ์ A4 INV', 'ພິມ A4 INV', 'Print A4 INV')}
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => setReceiptModalOpen(true)}
+                    className={`inline-flex items-center gap-1 rounded-full border border-primary/40 bg-canvas px-3 py-1 text-xs font-medium text-primary-dark hover:border-primary hover:bg-primary-soft/40 ${UI_INTERACTION.focusButton}`}
+                  >
+                    <Printer className="h-3 w-3" />{' '}
+                    {pick('ดูใบเสร็จ / พิมพ์ซ้ำ', 'ເບິ່ງໃບບິນ / ພິມຊ້ຳ', 'View / Reprint Receipt')}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -285,6 +354,12 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                 const isEditingQty = editingCartKey === line.cartKey;
                 const minLockedMilli = getLineLockedMinMilli(line);
                 const isLineLocked = minLockedMilli > 0;
+                const displayQtyMilli = getCartLineDisplayQtyMilli(line);
+                const displayUomName = line.uomPackId
+                  ? (line.soldUomName || line.unitName)
+                  : line.unitName;
+                const baseVariant = bootstrap.catalogDetailed.find((v) => v.id === line.variantId);
+                const baseUnitName = baseVariant?.unitName ?? line.unitName;
                 return (
                   <div key={line.cartKey} className="px-5 py-3.5 hover:bg-surface-1 transition-colors duration-150">
                     <div className="flex items-start justify-between gap-3">
@@ -298,9 +373,9 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                               } else {
                                 setEditingCartKey(line.cartKey);
                                 setEditingQtyInput(
-                                  line.isWeightedScale
-                                    ? formatMilliUnitsToQtyString(line.quantityMilli)
-                                    : String(Math.round(line.quantityMilli / 1000))
+                                  line.isWeightedScale || displayQtyMilli % 1000 !== 0
+                                    ? formatMilliUnitsToQtyString(displayQtyMilli)
+                                    : String(Math.round(displayQtyMilli / 1000))
                                 );
                               }
                             }}
@@ -375,6 +450,19 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                         {line.scaleBadgeText && (
                           <div className="mt-1 text-xs text-primary-hover">{line.scaleBadgeText}</div>
                         )}
+                        {line.uomPackId && (
+                          <div className="mt-0.5 text-[11px] font-mono text-primary-dark">
+                            = {formatMilliUnitsToQtyString(line.quantityMilli, baseUnitName)}
+                          </div>
+                        )}
+                        {((line.cuttingFeeSatang && line.cuttingFeeSatang > 0) || line.cutInstructions) && (
+                          <div className="mt-0.5 text-[11px] text-ink-soft">
+                            {line.cutInstructions ? `${line.cutInstructions} ` : ''}
+                            {line.cuttingFeeSatang && line.cuttingFeeSatang > 0
+                              ? `(${pick('ค่าตัด', 'ຄ່າຕັດ', 'Cut')} +${money(line.cuttingFeeSatang)})`
+                              : ''}
+                          </div>
+                        )}
                       </div>
 
                       <div className="text-right shrink-0 tabular-nums-google">
@@ -382,7 +470,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                           {money(line.lineTotalSatang)}
                         </div>
                         <div className="text-xs text-ink-muted">
-                          @{money(line.effectiveUnitSatang)}/{line.unitName}
+                          @{money(line.effectiveUnitSatang)}/{displayUomName}
                         </div>
                       </div>
                     </div>
@@ -414,7 +502,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                             const step = line.isWeightedScale ? 250 : 1_000;
                             handleRequestReduceOrRemoveCartLine(
                               line,
-                              Math.max(0, line.quantityMilli - step)
+                              Math.max(0, displayQtyMilli - step)
                             );
                           }}
                           className={`flex h-11 w-11 items-center justify-center rounded-full border border-hairline bg-canvas text-ink hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
@@ -473,16 +561,16 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                             onClick={() => {
                               setEditingCartKey(line.cartKey);
                               setEditingQtyInput(
-                                line.isWeightedScale
-                                  ? formatMilliUnitsToQtyString(line.quantityMilli)
-                                  : String(Math.round(line.quantityMilli / 1000))
+                                line.isWeightedScale || displayQtyMilli % 1000 !== 0
+                                  ? formatMilliUnitsToQtyString(displayQtyMilli)
+                                  : String(Math.round(displayQtyMilli / 1000))
                               );
                             }}
                             className={`min-h-[44px] min-w-[78px] rounded-[4px] border border-transparent px-2 py-1 text-center font-google-display text-sm font-medium text-ink hover:border-hairline tabular-nums-google ${UI_INTERACTION.focusButton}`}
                           >
-                            {line.isWeightedScale
-                              ? formatMilliUnitsToQtyString(line.quantityMilli, line.unitName)
-                              : `${Math.round(line.quantityMilli / 1000)} ${line.unitName}`}
+                            {line.isWeightedScale || displayQtyMilli % 1000 !== 0
+                              ? formatMilliUnitsToQtyString(displayQtyMilli, displayUomName)
+                              : `${Math.round(displayQtyMilli / 1000)} ${displayUomName}`}
                           </button>
                         )}
 
@@ -499,7 +587,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                               applyManualQtyToCartLines(
                                 prev,
                                 line,
-                                line.quantityMilli + step,
+                                displayQtyMilli + step,
                                 getLineLockedMinMilli
                               )
                             );
@@ -554,6 +642,23 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                   {money(cartSummary.subtotalSatang)}
                 </span>
               </div>
+              {cartSummary.cuttingFeeTotalSatang > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-ink-soft">
+                  <span>{pick('รวมค่าบริการตัดในบิล', 'ລວມຄ່າບໍລິການຕັດ', 'Includes Cutting Fees')}</span>
+                  <span className="tabular-nums-google">{money(cartSummary.cuttingFeeTotalSatang)}</span>
+                </div>
+              )}
+              {cartSummary.deliveryFeeSatang > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-ink-soft">
+                  <span>
+                    {pick('ค่าขนส่ง', 'ຄ່າຂົນສົ່ງ', 'Delivery Fee')}{' '}
+                    {cartSummary.deliveryFeeTaxable
+                      ? `(${pick('คิด VAT', 'ຄິດ VAT', 'Taxable')})`
+                      : `(${pick('ยกเว้น VAT', 'ຍົກເວັ້ນ VAT', 'Exempt')})`}
+                  </span>
+                  <span className="font-semibold tabular-nums-google">{money(cartSummary.deliveryFeeSatang)}</span>
+                </div>
+              )}
 
               {/* Discount Row with Currency / Percent Toggle */}
               <div className="flex items-center justify-between gap-2">
@@ -622,14 +727,14 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                   {money(cartSummary.taxSatang)}
                 </span>
               </div>
-              {isLaos && cartSummary.cashRoundingDiscountSatang > 0 && (
+              {isLaos && cartSummary.paymentTermsMode === 'IMMEDIATE' && cartSummary.cashRoundingDiscountSatang > 0 && (
                 <div className="flex items-center justify-between text-xs text-primary-dark pt-0.5">
                   <span>
                     {t('pos.cashRounding')} ({fiscal.cashRoundingStepMajor.toLocaleString('en-US')} ₭)
                   </span>
                   <span className="tabular-nums-google font-semibold">
                     -{money(cartSummary.cashRoundingDiscountSatang)} →{' '}
-                    {money(cartSummary.cashPayableTotalSatang)}
+                    {money(cartSummary.cashPayableNowSatang)}
                   </span>
                 </div>
               )}
@@ -645,14 +750,25 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
               >
                 <Banknote className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>
-                  {t('pos.payButton')} · {money(cartSummary.totalSatang)} (F10)
+                  {cartSummary.paymentTermsMode === 'CREDIT_AR'
+                    ? `${pick('บันทึกบิลเครดิต AR', 'ບັນທຶກບິນເຄຣດິດ AR', 'Post Credit AR')} · ${money(0)} (F10)`
+                    : cartSummary.paymentTermsMode === 'DEPOSIT'
+                      ? `${pick('รับมัดจำวันนี้', 'ຮັບມັດຈຳວັນນີ້', 'Pay Deposit')} · ${money(cartSummary.payableNowSatang)} (F10)`
+                      : `${t('pos.payButton')} · ${money(cartSummary.totalSatang)} (F10)`}
                 </span>
               </button>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
-                  disabled={cart.length === 0 || processingCheckout}
+                  disabled={
+                    cart.length === 0 ||
+                    processingCheckout ||
+                    cartSummary.paymentTermsMode === 'CREDIT_AR' ||
+                    (cartSummary.paymentTermsMode === 'DEPOSIT' &&
+                      (cartSummary.payableNowSatang <= 0 ||
+                        cartSummary.payableNowSatang >= cartSummary.totalSatang))
+                  }
                   onClick={() => void executeFinalCheckout('CASH', undefined, true)}
                   className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-primary bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-semibold text-primary whitespace-nowrap hover:bg-primary-soft/45 ${UI_INTERACTION.focusButton}`}
                 >
@@ -662,7 +778,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
 
                 <button
                   type="button"
-                  disabled={cart.length === 0 || processingCheckout || cartSummary.totalSatang <= 0}
+                  disabled={cart.length === 0 || processingCheckout || cartSummary.payableNowSatang <= 0}
                   onClick={() => void openCheckoutModal('SPLIT')}
                   className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-medium text-ink whitespace-nowrap hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
                 >
@@ -674,7 +790,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 <button
                   type="button"
-                  disabled={cart.length === 0 || processingCheckout || cartSummary.totalSatang <= 0}
+                  disabled={cart.length === 0 || processingCheckout || cartSummary.payableNowSatang <= 0}
                   onClick={() => void openCheckoutModal('PROMPTPAY_QR')}
                   className={`flex h-9 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
                 >
@@ -733,6 +849,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                       onConfirm: () => {
                         setCart([]);
                         setDiscountInput('0');
+                        onResetConstructionDraft?.();
                         onToast(pick('ล้างรายการในตะกร้าเรียบร้อยแล้ว', 'ລ້າງລາຍການໃນກະຕ່າແລ້ວ', 'Cart cleared'), 'warn');
                       },
                     });

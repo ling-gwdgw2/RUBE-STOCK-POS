@@ -19,6 +19,10 @@ import type {
   YardStationCode,
 } from '../../../../shared-contracts/src/construction.ts';
 import type { TaxMode } from '../../../../shared-contracts/src/fixed-point.ts';
+import {
+  sanitizeSalesReturnForRole,
+  sanitizeSalesReturnsForRole,
+} from '../server-rbac-sanitizers.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 export async function tryHandleConstructionRoutes(
@@ -36,12 +40,13 @@ export async function tryHandleConstructionRoutes(
   if (method === 'GET' && url.pathname === '/api/construction/bootstrap') {
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER', 'WAREHOUSE', 'KITCHEN']);
     const outletId = url.searchParams.get('outletId') ?? 'OUTLET-HQ';
+    const isKitchenOnly = sessionUser?.role === 'KITCHEN';
     ctx.sendJson(res, 200, {
       specs: ctx.ipc.listVariantConstructionSpecs(),
       uomPacks: ctx.ipc.listVariantUomPacks(),
-      priceTiers: ctx.ipc.listVariantPriceTiers(),
-      customers: ctx.ipc.listCustomers(),
-      projects: ctx.ipc.listCustomerProjects(),
+      priceTiers: isKitchenOnly ? [] : ctx.ipc.listVariantPriceTiers(),
+      customers: isKitchenOnly ? [] : ctx.ipc.listCustomers(),
+      projects: isKitchenOnly ? [] : ctx.ipc.listCustomerProjects(),
       pendingPickups: ctx.ipc.listPendingCustomerPickupsByVariant(outletId),
     });
     return true;
@@ -66,8 +71,29 @@ export async function tryHandleConstructionRoutes(
       minMarginBps?: number;
       blockBelowCost?: boolean;
     }>(req);
+    const variantId = String(body.variantId ?? '');
+    let minMarginBps = Number(body.minMarginBps ?? 0);
+    let blockBelowCost = body.blockBelowCost !== false;
+    if (sessionUser?.role === 'WAREHOUSE') {
+      const existingSpec = ctx.ipc
+        .listVariantConstructionSpecs()
+        .find((s) => s.variantId === variantId);
+      const baseMinMargin = existingSpec?.minMarginBps ?? 0;
+      const baseBlockBelow = existingSpec?.blockBelowCost ?? true;
+      const attemptedMarginChange =
+        body.minMarginBps !== undefined && Number(body.minMarginBps) !== baseMinMargin;
+      const attemptedFloorChange =
+        body.blockBelowCost !== undefined && Boolean(body.blockBelowCost) !== baseBlockBelow;
+      if (attemptedMarginChange || attemptedFloorChange) {
+        throw new Error(
+          'HTTP 403 Forbidden: เฉพาะผู้จัดการหรือเจ้าของร้านเท่านั้นที่สามารถแก้ไขเพดานราคาขั้นต่ำ (minMarginBps / blockBelowCost)'
+        );
+      }
+      minMarginBps = baseMinMargin;
+      blockBelowCost = baseBlockBelow;
+    }
     const spec = await ctx.ipc.upsertVariantConstructionSpec({
-      variantId: String(body.variantId ?? ''),
+      variantId,
       brand: String(body.brand ?? ''),
       specSummary: String(body.specSummary ?? ''),
       dimensionText: String(body.dimensionText ?? ''),
@@ -79,8 +105,8 @@ export async function tryHandleConstructionRoutes(
       cuttingFeePerCutSatang: Number(body.cuttingFeePerCutSatang ?? 0),
       requireSerialOrLot: Boolean(body.requireSerialOrLot),
       defaultWarrantyDays: Number(body.defaultWarrantyDays ?? 0),
-      minMarginBps: Number(body.minMarginBps ?? 0),
-      blockBelowCost: body.blockBelowCost !== false,
+      minMarginBps,
+      blockBelowCost,
       actorUserId: sessionUser?.id ?? 'USR-OWNER-01',
     });
     ctx.sendJson(res, 200, { spec });
@@ -194,16 +220,54 @@ export async function tryHandleConstructionRoutes(
   if (method === 'POST' && url.pathname === '/api/construction/customers') {
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const body = await ctx.readJsonBody<Parameters<typeof ctx.ipc.upsertCustomer>[0]>(req);
-    // CASHIER cannot grant or increase contractor credit limits without Manager Override
+    // CASHIER cannot grant, modify, downgrade, or deactivate credit/tier/term fields without Manager Override
     if (sessionUser?.role === 'CASHIER') {
       const { managerUserId } = ctx.resolveOptionalOverrideApprover(req, sessionUser);
-      if (
-        !managerUserId &&
-        (body.creditEnabled || (body.creditLimitSatang ?? 0) > 0 || (body.priceTier && body.priceTier !== 'RETAIL'))
-      ) {
-        throw new Error(
-          'HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องขอรหัสอนุมัติ PIN ผู้จัดการเมื่อเปิดวงเงินเครดิตหรือตั้งเรทราคาช่าง/ขายส่ง'
-        );
+      if (!managerUserId) {
+        const existingCustomer = body.id?.trim()
+          ? ctx.ipc.listCustomers(undefined, true).find((c) => c.id === body.id!.trim())
+          : undefined;
+        if (existingCustomer) {
+          const changedCreditEnabled =
+            body.creditEnabled !== undefined &&
+            Boolean(body.creditEnabled) !== existingCustomer.creditEnabled;
+          const changedCreditLimit =
+            body.creditLimitSatang !== undefined &&
+            Number(body.creditLimitSatang) !== existingCustomer.creditLimitSatang;
+          const changedTermDays =
+            body.paymentTermDays !== undefined &&
+            Number(body.paymentTermDays) !== existingCustomer.paymentTermDays;
+          const changedTier =
+            body.priceTier !== undefined && body.priceTier !== existingCustomer.priceTier;
+          const deactivated = body.active === false && existingCustomer.active;
+          if (
+            changedCreditEnabled ||
+            changedCreditLimit ||
+            changedTermDays ||
+            changedTier ||
+            deactivated
+          ) {
+            throw new Error(
+              'HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องขอรหัสอนุมัติ PIN ผู้จัดการเมื่อแก้ไขวงเงินเครดิต เงื่อนไขชำระ เรทราคา หรือปิดใช้งานลูกค้า'
+            );
+          }
+          // Preserve sensitive fields on cashier contact-only edits so omitted fields cannot wipe credit/tier
+          body.creditEnabled = existingCustomer.creditEnabled;
+          body.creditLimitSatang = existingCustomer.creditLimitSatang;
+          body.paymentTermDays = existingCustomer.paymentTermDays;
+          body.priceTier = existingCustomer.priceTier;
+          body.active = existingCustomer.active;
+        } else if (
+          body.creditEnabled ||
+          (body.creditLimitSatang ?? 0) > 0 ||
+          (body.paymentTermDays !== undefined && body.paymentTermDays > 0) ||
+          (body.priceTier && body.priceTier !== 'RETAIL') ||
+          body.active === false
+        ) {
+          throw new Error(
+            'HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องขอรหัสอนุมัติ PIN ผู้จัดการเมื่อเปิดวงเงินเครดิตหรือตั้งเรทราคาช่าง/ขายส่ง'
+          );
+        }
       }
     }
     const customer = await ctx.ipc.upsertCustomer(body);
@@ -305,9 +369,15 @@ export async function tryHandleConstructionRoutes(
       notes?: string;
       items: QuotationItemInput[];
     }>(req);
+    const { managerUserId } = ctx.resolveOptionalOverrideApprover(req, sessionUser);
+    const isCashierWithoutOverride =
+      (sessionUser?.role === 'CASHIER' || (ctx.enforceApiSessionAuth && !sessionUser)) &&
+      !managerUserId;
     const quotation = await ctx.ipc.upsertQuotation({
       ...body,
       createdByUserId: sessionUser?.id ?? 'USR-CASHIER-01',
+      ...(managerUserId ? { authorizedByManagerId: managerUserId } : {}),
+      enforceCashierQuotationPolicy: isCashierWithoutOverride,
     });
     ctx.sendJson(res, 200, { quotation });
     return true;
@@ -317,9 +387,14 @@ export async function tryHandleConstructionRoutes(
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER']);
     const body = await ctx.readJsonBody<{
       quotationId: string;
+      outletId?: string;
       status: 'DRAFT' | 'SENT' | 'EXPIRED' | 'CANCELLED';
     }>(req);
-    const quotation = await ctx.ipc.updateQuotationStatus(body.quotationId, body.status);
+    const quotation = await ctx.ipc.updateQuotationStatus(
+      body.quotationId,
+      body.status,
+      body.outletId
+    );
     ctx.sendJson(res, 200, { quotation });
     return true;
   }
@@ -354,6 +429,8 @@ export async function tryHandleConstructionRoutes(
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER', 'WAREHOUSE']);
     const body = await ctx.readJsonBody<{
       salesOrderId: string;
+      outletId?: string;
+      idempotencyKey?: string;
       siteAddress?: string;
       driverOrPlate?: string;
       receiverName?: string;
@@ -374,10 +451,20 @@ export async function tryHandleConstructionRoutes(
     ctx.requireRole(sessionUser, ['OWNER', 'MANAGER', 'CASHIER', 'WAREHOUSE', 'KITCHEN']);
     const body = await ctx.readJsonBody<{
       deliveryOrderId: string;
+      outletId?: string;
       status: 'PENDING_PICKING' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
       receiverName?: string;
     }>(req);
-    const delivery = await ctx.ipc.updateDeliveryOrderStatus(body);
+    const { managerUserId } = ctx.resolveOptionalOverrideApprover(req, sessionUser);
+    const allowCancel =
+      !sessionUser ||
+      sessionUser.role === 'OWNER' ||
+      sessionUser.role === 'MANAGER' ||
+      Boolean(managerUserId);
+    const delivery = await ctx.ipc.updateDeliveryOrderStatus({
+      ...body,
+      allowCancel,
+    });
     ctx.sendJson(res, 200, { delivery });
     return true;
   }
@@ -418,6 +505,7 @@ export async function tryHandleConstructionRoutes(
       outletId?: string;
       terminalId?: string;
       shiftId?: string;
+      idempotencyKey?: string;
       customerId: string;
       legs: ArPaymentLegInput[];
       whtDeductedSatang?: number;
@@ -441,6 +529,7 @@ export async function tryHandleConstructionRoutes(
       outletId,
       terminalId,
       ...(body.shiftId ? { shiftId: body.shiftId } : {}),
+      ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
       customerId: body.customerId,
       legs: body.legs ?? [],
       whtDeductedSatang: body.whtDeductedSatang ?? 0,
@@ -454,6 +543,17 @@ export async function tryHandleConstructionRoutes(
       ...(managerUserId ? { authorizedByManagerId: managerUserId } : {}),
       enforceCashierDiscountPolicy: isCashierWithoutOverride,
     });
+    // Also record any AR transfer slip hashes into in-memory anti-fraud cache
+    const arSlipRows = ctx.engine.executeRead((db) =>
+      db
+        .prepare(
+          `SELECT slip_trans_ref_hash AS h FROM ar_payment_legs WHERE ar_payment_id = ? AND slip_trans_ref_hash IS NOT NULL`
+        )
+        .all(payment.id)
+    ) as Array<{ h?: string }>;
+    for (const row of arSlipRows) {
+      if (row.h) ctx.usedSlipHashes.add(row.h);
+    }
     ctx.sendJson(res, 200, { payment });
     return true;
   }
@@ -533,11 +633,16 @@ export async function tryHandleConstructionRoutes(
     const salesOrderId = url.searchParams.get('salesOrderId') || undefined;
     const returnId = url.searchParams.get('id');
     if (returnId) {
-      ctx.sendJson(res, 200, { salesReturn: ctx.ipc.getSalesReturnById(returnId) });
+      ctx.sendJson(res, 200, {
+        salesReturn: sanitizeSalesReturnForRole(ctx.ipc.getSalesReturnById(returnId), sessionUser),
+      });
       return true;
     }
     ctx.sendJson(res, 200, {
-      salesReturns: ctx.ipc.listSalesReturns(outletId, salesOrderId, 50),
+      salesReturns: sanitizeSalesReturnsForRole(
+        ctx.ipc.listSalesReturns(outletId, salesOrderId, 50),
+        sessionUser
+      ),
     });
     return true;
   }
@@ -555,6 +660,7 @@ export async function tryHandleConstructionRoutes(
       outletId?: string;
       terminalId?: string;
       shiftId?: string;
+      idempotencyKey?: string;
       refundMethod: 'CASH' | 'BANK_TRANSFER' | 'AR_CREDIT_OFFSET';
       restockingFeeSatang?: number;
       reason: string;
@@ -570,6 +676,7 @@ export async function tryHandleConstructionRoutes(
       outletId,
       terminalId,
       ...(body.shiftId ? { shiftId: body.shiftId } : {}),
+      ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
       refundMethod: body.refundMethod,
       restockingFeeSatang: body.restockingFeeSatang ?? 0,
       reason: body.reason,
@@ -577,7 +684,9 @@ export async function tryHandleConstructionRoutes(
       authorizedByManagerId: managerUserId,
       items: body.items ?? [],
     });
-    ctx.sendJson(res, 200, { salesReturn });
+    ctx.sendJson(res, 200, {
+      salesReturn: sanitizeSalesReturnForRole(salesReturn, sessionUser),
+    });
     return true;
   }
 
@@ -607,7 +716,9 @@ export async function tryHandleConstructionRoutes(
       performedByUserId: sessionUser?.id ?? managerUserId,
       authorizedByManagerId: managerUserId,
     });
-    ctx.sendJson(res, 200, { reversal });
+    ctx.sendJson(res, 200, {
+      reversal: sanitizeSalesReturnForRole(reversal, sessionUser),
+    });
     return true;
   }
 
