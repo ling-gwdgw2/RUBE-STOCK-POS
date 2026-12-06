@@ -1,18 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, Download, Mail, Menu, Smartphone, X } from 'lucide-react';
 import { usePortalI18n, type PortalLocale } from '../i18n/portal-i18n.tsx';
-import { CONTACT_EMAIL } from '../lib/firebase-client.ts';
+import { CONTACT_EMAIL, copyTextToClipboard } from '../lib/portal-config.ts';
+import { BUTTON_BASE, BUTTON_VARIANTS } from './ui.tsx';
 
 export type PortalRoute = '/' | '/docs' | '/download' | '/owner';
 
 interface PortalHeaderProps {
   currentRoute: PortalRoute;
-  onNavigate: (route: PortalRoute) => void;
+  onNavigate: (route: PortalRoute, hash?: string) => void;
 }
 
 /**
- * Canonical 4-color RUBE brand mark — held in reserve per google.design.md
- * (appears cleanly as the brand mark while all interactive UI uses singular Google Blue #1a73e8).
+ * Canonical 4-color RUBE brand mark.
  */
 export const RubeFourColorMark: React.FC<{ size?: number }> = ({ size = 28 }) => (
   <svg
@@ -34,7 +34,7 @@ export const RubeFourColorMark: React.FC<{ size?: number }> = ({ size = 28 }) =>
   </svg>
 );
 
-const LOCALE_OPTIONS: ReadonlyArray<{ code: PortalLocale; label: string }> = [
+export const LOCALE_OPTIONS: ReadonlyArray<{ code: PortalLocale; label: string }> = [
   { code: 'lo', label: 'ລາວ' },
   { code: 'th', label: 'ไทย' },
   { code: 'en', label: 'EN' },
@@ -43,12 +43,27 @@ const LOCALE_OPTIONS: ReadonlyArray<{ code: PortalLocale; label: string }> = [
 export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavigate }) => {
   const { locale, setLocale, pick } = usePortalI18n();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuId = useId();
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const navItems: Array<{ route: PortalRoute; label: string }> = [
     { route: '/', label: pick('ໜ້າຫຼັກ', 'หน้าแรก', 'Home') },
-    { route: '/docs', label: pick('ຄູ່ມື & ຄວາມປອດໄພ', 'คู่มือและความปลอดภัย', 'Docs & Security') },
+    { route: '/docs', label: pick('ຄູ່ມື & ຄວາມປອດໄພ', 'คู่มือการใช้งาน', 'Setup Guide') },
     { route: '/download', label: pick('ດາວໂຫຼດຟຣີ', 'ดาวน์โหลดฟรี', 'Download Free') },
   ];
+
+  // Close mobile menu on Escape and restore keyboard focus to toggle button
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, route: PortalRoute) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -58,15 +73,23 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
   };
 
   return (
-    <header className="sticky top-0 z-30 h-16 border-b border-hairline bg-canvas/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6">
+    <>
+      {mobileMenuOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileMenuOpen(false)}
+          className="md:hidden fixed inset-0 z-20 bg-slate-950/40 backdrop-blur-[1px]"
+        />
+      )}
+      <header className="sticky top-0 z-30 min-h-16 border-b border-hairline/90 bg-canvas/95 backdrop-blur-md">
+      <div className="mx-auto flex min-h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 py-2">
         <a
           href="/"
           onClick={(e) => handleLinkClick(e, '/')}
-          className="inline-flex items-center gap-2.5 rounded-[4px] py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex items-center gap-2.5 rounded-lg py-1 transition-opacity hover:opacity-90"
         >
           <RubeFourColorMark size={30} />
-          <span className="font-google-display text-[17px] font-medium tracking-[-0.25px] text-ink">
+          <span className="font-google-display text-[17px] font-semibold tracking-[-0.01em] text-ink">
             RUBE POS
           </span>
         </a>
@@ -84,7 +107,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
                 href={item.route}
                 aria-current={active ? 'page' : undefined}
                 onClick={(e) => handleLinkClick(e, item.route)}
-                className={`inline-flex h-11 items-center rounded-[4px] px-3.5 font-google-display text-sm font-medium tracking-[0.2px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                className={`inline-flex min-h-10 items-center rounded-lg px-3.5 py-2 font-google-display text-sm font-medium transition-colors duration-150 ${
                   active
                     ? 'bg-primary-soft text-primary-dark'
                     : 'text-ink-soft hover:bg-surface-1 hover:text-ink'
@@ -96,12 +119,12 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
           })}
         </nav>
 
-        {/* Right Controls: Language Switcher + Owner PWA CTA */}
+        {/* Right Controls: Language Switcher + Owner Mobile CTA */}
         <div className="hidden md:flex items-center gap-3">
           <div
             role="group"
             aria-label={pick('ເລືອກພາສາ', 'เลือกภาษา', 'Language')}
-            className="inline-flex h-9 items-center rounded-[48px] border border-hairline bg-surface-1 p-0.5"
+            className="inline-flex items-center rounded-full border border-hairline bg-surface-1 p-0.5"
           >
             {LOCALE_OPTIONS.map((opt) => {
               const active = locale === opt.code;
@@ -111,9 +134,9 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
                   type="button"
                   aria-pressed={active}
                   onClick={() => setLocale(opt.code)}
-                  className={`h-8 rounded-[48px] px-3 font-google-display text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                  className={`min-h-8 rounded-full px-3 py-1 font-google-display text-xs font-medium transition-all duration-150 ${
                     active
-                      ? 'bg-canvas text-primary shadow-xs'
+                      ? 'bg-canvas text-primary-dark shadow-xs'
                       : 'text-ink-muted hover:text-ink'
                   }`}
                 >
@@ -127,28 +150,30 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
             href="/owner"
             aria-current={currentRoute === '/owner' ? 'page' : undefined}
             onClick={(e) => handleLinkClick(e, '/owner')}
-            className={`inline-flex h-10 items-center gap-2 rounded-[48px] px-4 font-google-display text-xs font-medium tracking-[0.25px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+            className={`${BUTTON_BASE} min-h-10 px-4 py-2 text-xs ${
               currentRoute === '/owner'
-                ? 'bg-primary-dark text-white'
-                : 'bg-primary text-white hover:bg-primary-hover'
+                ? 'bg-primary-dark text-white shadow-xs'
+                : BUTTON_VARIANTS.primary
             }`}
           >
             <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{pick('Owner PWA', 'Owner PWA', 'Owner PWA')}</span>
+            <span>{pick('ເບິ່ງຍອດຜ່ານມືຖື', 'ดูยอดผ่านมือถือ', 'Owner Mobile')}</span>
           </a>
         </div>
 
         {/* Mobile Hamburger */}
         <button
+          ref={menuButtonRef}
           type="button"
           aria-expanded={mobileMenuOpen}
+          aria-controls={mobileMenuId}
           aria-label={
             mobileMenuOpen
               ? pick('ປິດເມນູ', 'ปิดเมนู', 'Close menu')
               : pick('ເປີດເມນູ', 'เปิดเมนู', 'Open menu')
           }
           onClick={() => setMobileMenuOpen((v) => !v)}
-          className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-surface-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="md:hidden inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-ink transition-colors hover:bg-surface-1 active:scale-[0.96]"
         >
           {mobileMenuOpen ? (
             <X className="h-5 w-5" aria-hidden="true" />
@@ -160,9 +185,12 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
 
       {/* Mobile Dropdown Navigation */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-b border-hairline bg-canvas px-4 py-4 space-y-3 shadow-md">
+        <div
+          id={mobileMenuId}
+          className="md:hidden relative z-30 border-b border-hairline bg-canvas px-4 py-4 space-y-3 shadow-xl"
+        >
           <nav
-            aria-label={pick('ເມນູມືຖື', 'เมนูมือถือ', 'Mobile navigation')}
+            aria-label={pick('ເມນູມືຖື', 'เมนูมือถือ', 'Mobile')}
             className="flex flex-col gap-1"
           >
             {navItems.map((item) => {
@@ -173,8 +201,10 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
                   href={item.route}
                   aria-current={active ? 'page' : undefined}
                   onClick={(e) => handleLinkClick(e, item.route)}
-                  className={`flex h-11 items-center rounded-[4px] px-3 text-sm font-medium ${
-                    active ? 'bg-primary-soft text-primary-dark' : 'text-ink-soft hover:bg-surface-1'
+                  className={`flex min-h-11 items-center rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-primary-soft text-primary-dark'
+                      : 'text-ink-soft hover:bg-surface-1 hover:text-ink'
                   }`}
                 >
                   {item.label}
@@ -185,26 +215,32 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
               href="/owner"
               aria-current={currentRoute === '/owner' ? 'page' : undefined}
               onClick={(e) => handleLinkClick(e, '/owner')}
-              className="mt-1 inline-flex h-11 items-center justify-center gap-2 rounded-[48px] bg-primary px-4 font-google-display text-sm font-medium text-white"
+              className={`${BUTTON_BASE} ${BUTTON_VARIANTS.primary} mt-2 min-h-11 px-4 py-2.5 text-sm`}
             >
               <Smartphone className="h-4 w-4" aria-hidden="true" />
-              <span>{pick('ເປີດ Owner Companion PWA', 'เปิด Owner Companion PWA', 'Open Owner Companion PWA')}</span>
+              <span>{pick('ເປີດແອັບເບິ່ງຍອດເຈົ້າຂອງຮ້ານ', 'เปิดแอปดูยอดขายเจ้าของร้าน', 'Open Owner Mobile App')}</span>
             </a>
           </nav>
 
-          <div className="pt-2 border-t border-hairline flex items-center justify-between gap-2">
-            <span className="text-xs text-ink-muted">
+          <div className="pt-3 border-t border-hairline flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-muted">
               {pick('ພາສາ', 'ภาษา', 'Language')}
             </span>
-            <div className="inline-flex rounded-[48px] border border-hairline bg-surface-1 p-0.5">
+            <div
+              role="group"
+              aria-label={pick('ເລືອກພາສາ', 'เลือกภาษา', 'Language')}
+              className="inline-flex rounded-full border border-hairline bg-surface-1 p-0.5"
+            >
               {LOCALE_OPTIONS.map((opt) => (
                 <button
                   key={opt.code}
                   type="button"
                   aria-pressed={locale === opt.code}
                   onClick={() => setLocale(opt.code)}
-                  className={`h-8 rounded-[48px] px-3 text-xs font-medium ${
-                    locale === opt.code ? 'bg-canvas text-primary' : 'text-ink-muted'
+                  className={`min-h-9 rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
+                    locale === opt.code
+                      ? 'bg-canvas text-primary-dark shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   {opt.label}
@@ -215,23 +251,20 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({ currentRoute, onNavi
         </div>
       )}
     </header>
+    </>
   );
 };
 
-export const PortalFooter: React.FC<{ onNavigate: (route: PortalRoute) => void }> = ({
+export const PortalFooter: React.FC<{ onNavigate: (route: PortalRoute, hash?: string) => void }> = ({
   onNavigate,
 }) => {
   const { pick } = usePortalI18n();
-  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const handleCopyEmail = async () => {
-    try {
-      await navigator.clipboard.writeText(CONTACT_EMAIL);
-      setCopiedEmail(true);
-      setTimeout(() => setCopiedEmail(false), 2200);
-    } catch {
-      // fallback: mailto link still works
-    }
+    const ok = await copyTextToClipboard(CONTACT_EMAIL);
+    setCopyState(ok ? 'copied' : 'failed');
+    setTimeout(() => setCopyState('idle'), 2400);
   };
 
   const navClick = (e: React.MouseEvent<HTMLAnchorElement>, route: PortalRoute) => {
@@ -242,59 +275,75 @@ export const PortalFooter: React.FC<{ onNavigate: (route: PortalRoute) => void }
 
   return (
     <footer className="border-t border-hairline bg-surface-1 text-ink-muted">
-      <div className="mx-auto max-w-[1280px] px-4 sm:px-6 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+      <div className="mx-auto max-w-[1280px] px-4 sm:px-6 py-12 lg:py-14">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-10">
           <div className="space-y-3">
             <div className="inline-flex items-center gap-2.5">
               <RubeFourColorMark size={26} />
-              <span className="font-google-display text-base font-medium text-ink">
-                RUBE-STOCK-POS v3.1.1
+              <span className="font-google-display text-base font-semibold text-ink">
+                RUBE POS v3.3.0
               </span>
             </div>
             <p className="text-sm leading-relaxed text-ink-muted">
               {pick(
-                'ລະບົບ POS & ສາງສິນຄ້າ Local-First (SQLite WAL) ອອບໄລນ໌ 100% ໃຊ້ງານຟຣີ ພ້ອມ Owner Companion PWA ແບບ Opt-In ປອດໄພ',
-                'ระบบ POS และคลังสินค้า Local-First (SQLite WAL) ออฟไลน์ 100% ใช้งานฟรี พร้อม Owner Companion PWA แบบ Opt-In ปลอดภัย',
-                'Local-First SQLite WAL POS & Inventory system — 100% offline, free to use, with opt-in Read-Only Owner Companion PWA.'
+                'ໂປຣແກຣມຂາຍໜ້າຮ້ານ ແລະ ຄຸມສະຕັອກ ທີ່ຂາຍໄດ້ຕະຫຼອດເຖິງບໍ່ມີອິນເຕີເນັດ ໃຊ້ງານຟຣີ ພ້ອມເຊື່ອມຕໍ່ເບິ່ງຍອດຜ່ານມືຖືໄດ້ເມື່ອຕ້ອງການ',
+                'โปรแกรมขายหน้าร้านและคุมสต็อกที่ทำงานได้แม้ไม่มีเน็ต ใช้งานฟรีไม่มีรายเดือน พร้อมเชื่อมต่อดูยอดขายผ่านมือถือได้เมื่อต้องการ',
+                'Fast offline POS and inventory software for Windows — free forever, with optional read-only mobile sales tracking for owners.'
               )}
             </p>
           </div>
 
-          <div className="space-y-2.5">
-            <div className="font-google-display text-sm font-medium text-ink">
+          <div className="space-y-3">
+            <h2 className="font-google-display text-sm font-semibold text-ink">
               {pick('ລິ້ງດ່ວນ', 'ลิงก์ด่วน', 'Quick Links')}
-            </div>
-            <ul className="space-y-2 text-sm">
+            </h2>
+            <ul className="space-y-2.5 text-sm">
               <li>
-                <a href="/" onClick={(e) => navClick(e, '/')} className="hover:text-primary">
+                <a
+                  href="/"
+                  onClick={(e) => navClick(e, '/')}
+                  className="inline-flex items-center rounded py-0.5 text-ink-soft transition-colors hover:text-primary-dark"
+                >
                   {pick('ໜ້າຫຼັກ & ຈຸດເດັ່ນ', 'หน้าแรกและจุดเด่น', 'Overview & Features')}
                 </a>
               </li>
               <li>
-                <a href="/docs" onClick={(e) => navClick(e, '/docs')} className="hover:text-primary">
-                  {pick('ຄູ່ມືການຕິດຕັ້ງ & ຄວາມປອດໄພ', 'คู่มือการติดตั้งและความปลอดภัย', 'Setup & Security Docs')}
+                <a
+                  href="/docs"
+                  onClick={(e) => navClick(e, '/docs')}
+                  className="inline-flex items-center rounded py-0.5 text-ink-soft transition-colors hover:text-primary-dark"
+                >
+                  {pick('ຄູ່ມືການຕິດຕັ້ງ & ຄວາມປອດໄພ', 'คู่มือการติดตั้งและความปลอดภัย', 'Setup & Security Guide')}
                 </a>
               </li>
               <li>
-                <a href="/download" onClick={(e) => navClick(e, '/download')} className="inline-flex items-center gap-1.5 hover:text-primary">
+                <a
+                  href="/download"
+                  onClick={(e) => navClick(e, '/download')}
+                  className="inline-flex items-center gap-1.5 rounded py-0.5 text-ink-soft transition-colors hover:text-primary-dark"
+                >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{pick('ດາວໂຫຼດ Windows Setup.exe (ຟຣີ)', 'ดาวน์โหลด Windows Setup.exe (ฟรี)', 'Download Windows Setup.exe (Free)')}</span>
+                  <span>{pick('ດາວໂຫຼດຟຣີສຳລັບ Windows', 'ดาวน์โหลดฟรีสำหรับ Windows', 'Free Windows Download')}</span>
                 </a>
               </li>
               <li>
-                <a href="/owner" onClick={(e) => navClick(e, '/owner')} className="inline-flex items-center gap-1.5 hover:text-primary">
+                <a
+                  href="/owner"
+                  onClick={(e) => navClick(e, '/owner')}
+                  className="inline-flex items-center gap-1.5 rounded py-0.5 text-ink-soft transition-colors hover:text-primary-dark"
+                >
                   <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{pick('Owner Companion PWA', 'Owner Companion PWA', 'Owner Companion PWA')}</span>
+                  <span>{pick('ແອັບເບິ່ງຍອດເຈົ້າຂອງຮ້ານ', 'แอปดูยอดขายเจ้าของร้าน', 'Owner Mobile Dashboard')}</span>
                 </a>
               </li>
             </ul>
           </div>
 
           <div className="space-y-3">
-            <div className="font-google-display text-sm font-medium text-ink">
+            <h2 className="font-google-display text-sm font-semibold text-ink">
               {pick('ຕິດຕໍ່ພວກເຮົາ (ອີເມວ)', 'ติดต่อสอบถาม (อีเมล)', 'Contact (Email)')}
-            </div>
-            <p className="text-sm text-ink-muted">
+            </h2>
+            <p className="text-sm leading-relaxed text-ink-muted">
               {pick(
                 'ສອບຖາມການຕິດຕັ້ງ, ແຈ້ງບັນຫາ ຫຼື ຂໍຄຳແນະນຳການຕັ້ງຄ່າເຄື່ອງພິມໄດ້ທາງອີເມວ:',
                 'สอบถามการติดตั้ง แจ้งปัญหา หรือขอคำแนะนำการตั้งค่าอุปกรณ์หน้าร้านได้ทางอีเมล:',
@@ -304,7 +353,7 @@ export const PortalFooter: React.FC<{ onNavigate: (route: PortalRoute) => void }
             <div className="flex flex-wrap items-center gap-2">
               <a
                 href={`mailto:${CONTACT_EMAIL}`}
-                className="inline-flex h-10 items-center gap-2 rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-primary hover:border-primary"
+                className={`${BUTTON_BASE} ${BUTTON_VARIANTS.secondaryPrimaryText} min-h-10 px-4 py-2 text-xs`}
               >
                 <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{CONTACT_EMAIL}</span>
@@ -312,26 +361,38 @@ export const PortalFooter: React.FC<{ onNavigate: (route: PortalRoute) => void }
               <button
                 type="button"
                 onClick={() => void handleCopyEmail()}
-                className="inline-flex h-10 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3.5 text-xs font-medium text-ink-soft hover:border-primary hover:text-primary"
+                className={`${BUTTON_BASE} ${BUTTON_VARIANTS.secondary} min-h-10 px-3.5 py-2 text-xs`}
               >
-                {copiedEmail ? (
+                {copyState === 'copied' ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                    <span>{pick('ສຳເນົາແລ້ວ', 'คัดลอกแล้ว', 'Copied')}</span>
+                    <Check className="h-3.5 w-3.5 text-success-ink" aria-hidden="true" />
+                    <span className="text-success-ink">{pick('ສຳເນົາແລ້ວ', 'คัดลอกแล้ว', 'Copied')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{pick('ສຳເນົາອີເມວ', 'คัดลอกอีเมล', 'Copy Email')}</span>
+                    <span>
+                      {copyState === 'failed'
+                        ? pick('ກົດຄັດລອກອີກຄັ້ງ', 'ลองคัดลอกอีกครั้ง', 'Try again')
+                        : pick('ສຳເນົາອີເມວ', 'คัดลอกอีเมล', 'Copy Email')}
+                    </span>
                   </>
                 )}
               </button>
+              <span className="sr-only" aria-live="polite">
+                {copyState === 'copied'
+                  ? pick('ສຳເນົາອີເມວແລ້ວ', 'คัดลอกอีเมลแล้ว', 'Email copied to clipboard')
+                  : ''}
+              </span>
             </div>
           </div>
         </div>
 
         <div className="mt-10 pt-6 border-t border-hairline flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
-          <span>© {new Date().getFullYear()} RUBE-STOCK-POS · Air-Gapped Safe By Default</span>
+          <span>
+            © {new Date().getFullYear()} RUBE POS ·{' '}
+            {pick('ຂໍ້ມູນຢູ່ໃນເຄື່ອງຮ້ານທ່ານ ປອດໄພ 100%', 'ข้อมูลอยู่ในเครื่องร้านคุณ ปลอดภัย 100%', 'Your Store Data Stays on Your Device')}
+          </span>
           <span>
             {pick(
               'ຮອງຮັບ ລາວ (LAK ₭) · ໄທ (THB ฿) · English',

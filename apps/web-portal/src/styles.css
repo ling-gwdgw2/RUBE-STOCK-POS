@@ -2,36 +2,43 @@
 @import "@fontsource/noto-sans-lao/400.css";
 @import "@fontsource/noto-sans-lao/500.css";
 @import "@fontsource/noto-sans-lao/600.css";
-@import "@fontsource/noto-sans-lao/700.css";
 @import "@fontsource/noto-sans-thai/400.css";
 @import "@fontsource/noto-sans-thai/500.css";
 @import "@fontsource/noto-sans-thai/600.css";
-@import "@fontsource/noto-sans-thai/700.css";
 
 @theme {
+  /* Brand & Action Tokens (WCAG AA Verified) */
   --color-primary: #1a73e8;
-  --color-primary-hover: #1967d2;
-  --color-primary-dark: #174ea6;
+  --color-primary-hover: #1557b0;       /* 6.95:1 contrast with white */
+  --color-primary-dark: #174ea6;        /* 6.85:1 on primary-soft, 7.44:1 on surface-1 */
+  --color-primary-on-dark: #8ab4f8;     /* 9.96:1 on hero dark surface */
   --color-primary-soft: #e8f0fe;
+
+  /* Semantic Feedback Tokens (AA >= 4.5:1 on tinted badges) */
   --color-danger: #d93025;
+  --color-danger-ink: #b3261e;          /* 5.55:1 on danger-soft */
   --color-danger-soft: #fce8e6;
   --color-success: #188038;
+  --color-success-ink: #137333;         /* 5.24:1 on success-soft */
   --color-success-soft: #e6f4ea;
-  --color-ink: #202124;
+
+  /* Neutral Ink & Surface Tokens */
+  --color-ink: #1f2328;
   --color-ink-soft: #3c4043;
   --color-ink-muted: #5f6368;
-  --color-hairline: #dadce0;
+  --color-hairline: #dadce0;            /* Decorative dividers & card hairlines */
+  --color-control-border: #747775;      /* 4.53:1 on white — WCAG 1.4.11 interactive borders */
   --color-surface-1: #f8f9fa;
   --color-surface-2: #f1f3f4;
   --color-canvas: #ffffff;
-  --color-hero: #000000;
+  --color-hero: #090d16;                /* Deep obsidian slate for refined dark hero */
 }
 
 @layer base {
   :root {
-    --font-google-sans: "Noto Sans Lao", "Noto Sans Thai", "Google Sans", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
-    --font-google-text: "Noto Sans Lao", "Noto Sans Thai", "Google Sans Text", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
-    font-family: var(--font-google-text);
+    --font-display: "Noto Sans Lao", "Noto Sans Thai", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    --font-body: "Noto Sans Lao", "Noto Sans Thai", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    font-family: var(--font-body);
     color-scheme: light;
   }
 
@@ -39,37 +46,144 @@
     margin: 0;
     background-color: var(--color-canvas);
     color: var(--color-ink);
-    overflow-x: hidden;
+    line-height: 1.6;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  strong,
+  b {
+    font-weight: 600;
+  }
+
+  h1,
+  h2,
+  h3,
+  th {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* Universal accessible keyboard focus ring (WCAG 2.4.7 & 1.4.11) */
+  :where(a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  /* Preserve focus & boundaries in Windows Forced Colors / High Contrast Mode */
+  @media (forced-colors: active) {
+    :where(a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+
+    input,
+    select,
+    textarea,
+    button {
+      border: 1px solid ButtonBorder;
+    }
   }
 }
 
 .font-google-display {
-  font-family: var(--font-google-sans);
+  font-family: var(--font-display);
 }
 
 .font-google-body {
-  font-family: var(--font-google-text);
+  font-family: var(--font-body);
 }
 
 .tabular-nums-google {
-  font-family: var(--font-google-sans);
+  font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
 }
 
-/* Native <dialog> scroll containment (Modern Web Guidance) */
+/* Fluid Typography Scale (rem + clamp, max <= 2.5x min for WCAG 1.4.4 200% zoom) */
+.heading-hero {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 1.35rem + 2.25vw, 3.25rem);
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+}
+
+.heading-section {
+  font-family: var(--font-display);
+  font-size: clamp(1.625rem, 1.2rem + 1.35vw, 2.375rem);
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+}
+
+.heading-page {
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 1.3rem + 1.4vw, 2.5rem);
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+}
+
+/* Thai & Lao script breathing room: prevent upper vowel / tone-mark clipping */
+:lang(th) .heading-hero,
+:lang(lo) .heading-hero {
+  line-height: 1.34;
+  letter-spacing: 0;
+}
+
+:lang(th) .heading-section,
+:lang(lo) .heading-section,
+:lang(th) .heading-page,
+:lang(lo) .heading-page {
+  line-height: 1.36;
+  letter-spacing: 0;
+}
+
+/* Native <dialog> scroll containment & subtle entry transition */
 dialog:modal {
   overscroll-behavior: contain;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 160ms ease-out,
+    transform 180ms ease-out,
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
 }
+
+@starting-style {
+  dialog:modal {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
 dialog::backdrop {
-  background: rgba(32, 33, 36, 0.48);
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
+  opacity: 1;
+  transition: opacity 160ms ease-out, overlay 180ms allow-discrete, display 180ms allow-discrete;
+}
+
+@starting-style {
+  dialog::backdrop {
+    opacity: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

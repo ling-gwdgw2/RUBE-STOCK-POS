@@ -2,15 +2,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
+  Info,
   Mail,
   Monitor,
   ShieldCheck,
+  Sparkles,
   Store,
 } from 'lucide-react';
 import { usePortalI18n } from '../i18n/portal-i18n.tsx';
-import { CONTACT_EMAIL } from '../lib/firebase-client.ts';
+import { CONTACT_EMAIL, copyTextToClipboard } from '../lib/portal-config.ts';
+import { BUTTON_BASE, BUTTON_VARIANTS } from '../components/ui.tsx';
 
 interface ReleaseManifestView {
   product: string;
@@ -25,17 +29,18 @@ interface ReleaseManifestView {
 
 const FALLBACK_MANIFEST: ReleaseManifestView = {
   product: 'RUBE-STOCK-POS',
-  version: '3.1.1',
-  downloadUrl: '/releases/RubeStockPOS_3.1.1_x64_Setup.exe',
-  sha256Hex: 'pending-offline-release-sign-run-npm-run-release-sign',
-  sizeBytes: 48056320,
+  version: '3.3.0',
+  downloadUrl:
+    'https://github.com/ling-gwdgw2/RUBE-STOCK-POS/releases/download/v3.3.0/RubeStockPOS_3.3.0_x64_Setup.exe',
+  sha256Hex: '95638f7d32da884f3f408950414d8b5baba52dae9c015b3a4e23f893ff00c64d',
+  sizeBytes: 49333760,
   releaseNotes: {
-    lo: 'ແຖບເມນູແນວຕັ້ງແບບຫຍໍ້ຂະຫຍາຍ, ໜ້າຕັ້ງຄ່າ Google Settings 3 ພາສາ, Brand Studio, Owner Companion PWA & FCM (Opt-In) ແລະ Ed25519 Auto-Update',
-    th: 'แถบเมนูแนวตั้งพับเก็บได้, หน้าตั้งค่า Google Settings 3 ภาษา, Brand Studio, Owner Companion PWA & FCM (Opt-In) และ Ed25519 Auto-Update',
-    en: 'Collapsible vertical sidebar, Google Settings with trilingual search, Guest QR Brand Studio, Opt-In Owner Companion PWA & FCM, and Ed25519 Auto-Update.',
+    lo: 'ໂໝດຮ້ານວັດສະດຸກໍ່ສ້າງຄົບວົງຈອນ (ຫຼາຍໜ່ວຍນັບ Multi-UOM, ລາຄາຊ່າງ, ມັດຈຳ/ລູກໜີ້ AR, ໃບສົ່ງຂອງບາງສ່ວນ, ພິມເອກະສານ A4 ອອບໄລນ໌), ລະບົບມືຖືພະນັກງານສະແກນບາໂຄດ Auto-Fill 3 ຊັ້ນຜ່ານ LAN HTTPS ພ້ອມຄິວອະນຸມັດລາຍການຮ່າງ ແລະ ແກ້ໄຂບັກເຊີງລຶກຄົບ 68 ຈຸດ',
+    th: 'โหมดร้านวัสดุก่อสร้างครบวงจร (หลายหน่วยนับ Multi-UOM, เรทราคาช่าง, มัดจำ/ลูกหนี้ AR & 50 ทวิ, ใบส่งของบางส่วน, พิมพ์เอกสาร A4 ออฟไลน์), ระบบมือถือพนักงานสแกนบาร์โค้ด Auto-Fill 3 ชั้นผ่าน LAN HTTPS พร้อมคิวอนุมัติรายการร่าง และแก้ไขบั๊กเชิงลึกครบ 68 จุด',
+    en: 'Construction Materials Mode (Multi-UOM packs, contractor tiers, deposits/AR & WHT, partial deliveries, offline A4 tax docs), Zero-Trust LAN Staff Mobile Barcode Scanner with 3-tier auto-fill & draft approval queue, plus 68 deep audit security, accounting & UX fixes.',
   },
-  publishedAtIso: '2026-12-01T00:00:00.000Z',
-  keyId: 'rube-ed25519-release',
+  publishedAtIso: '2026-12-06T10:13:32.605Z',
+  keyId: 'rube-ed25519-4669990ee5ec',
 };
 
 function formatSizeMbInteger(sizeBytes: number): string {
@@ -46,7 +51,9 @@ function formatSizeMbInteger(sizeBytes: number): string {
 export const DownloadPage: React.FC = () => {
   const { locale, pick, formatDateTime } = usePortalI18n();
   const [manifest, setManifest] = useState<ReleaseManifestView>(FALLBACK_MANIFEST);
+  const [loadingManifest, setLoadingManifest] = useState(true);
   const [copiedSha, setCopiedSha] = useState(false);
+  const [downloadStarted, setDownloadStarted] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,7 +65,10 @@ export const DownloadPage: React.FC = () => {
         }
       })
       .catch(() => {
-        // Keep clean fallback manifest
+        // Keep reliable GitHub Release fallback
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingManifest(false);
       });
     return () => {
       cancelled = true;
@@ -72,141 +82,311 @@ export const DownloadPage: React.FC = () => {
   }, [locale, manifest]);
 
   const handleCopySha = async () => {
-    try {
-      await navigator.clipboard.writeText(manifest.sha256Hex);
+    if (!manifest.sha256Hex) return;
+    const ok = await copyTextToClipboard(manifest.sha256Hex);
+    if (ok) {
       setCopiedSha(true);
-      setTimeout(() => setCopiedSha(false), 2000);
-    } catch {
-      // ignore
+      setTimeout(() => setCopiedSha(false), 2200);
     }
   };
 
   return (
-    <div className="bg-canvas py-12 lg:py-16">
+    <div className="bg-canvas py-12 sm:py-16 lg:py-20">
       <div className="mx-auto max-w-[960px] px-4 sm:px-6 space-y-8">
         <div className="space-y-3">
-          <span className="inline-flex items-center gap-1.5 rounded-[48px] bg-success-soft px-3.5 py-1 text-xs font-medium text-success">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3.5 py-1 text-xs font-semibold text-success-ink">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{pick('ໃຊ້ງານຟຣີ · ອອບໄລນ໌ 100%', 'ใช้งานฟรี · ออฟไลน์ 100%', 'Free to Use · 100% Offline')}</span>
+            <span>
+              {pick(
+                'ໃຊ້ງານຟຣີຕະຫຼອດຊີບ · ຂາຍໄດ້ແມ້ເນັດດັບ',
+                'ใช้งานฟรีตลอดชีพ · ขายได้แม้ไม่มีเน็ต',
+                'Free Forever · Works 100% Offline'
+              )}
+            </span>
           </span>
-          <h1 className="font-google-display text-[32px] sm:text-[42px] font-normal tracking-[-0.5px] text-ink">
-            {pick('ດາວໂຫຼດ RUBE-STOCK-POS', 'ดาวน์โหลด RUBE-STOCK-POS', 'Download RUBE-STOCK-POS')}
+          <h1 className="heading-page text-ink">
+            {pick('ດາວໂຫຼດ RUBE POS ຟຣີ', 'ดาวน์โหลด RUBE POS ฟรี', 'Download RUBE POS Free')}
           </h1>
-          <p className="text-base text-ink-muted max-w-[680px]">
+          <p className="text-base text-ink-muted max-w-[660px] leading-relaxed">
             {pick(
-              'ຕົວຕິດຕັ້ງ Windows x64 ແບບຄົບຊຸດ (Offline Setup.exe) ພ້ອມຄ່າກວດສອບ SHA-256 ຈາກໄຟລ໌ latest.json',
-              'ตัวติดตั้ง Windows x64 แบบครบชุด (Offline Setup.exe) พร้อมค่าตรวจสอบ SHA-256 จากไฟล์ latest.json',
-              'Complete Windows x64 standalone offline installer with SHA-256 integrity checksum from latest.json.'
+              'ຕົວຕິດຕັ້ງຄົບຊຸດສຳລັບຄອມພິວເຕີ Windows 10 ແລະ 11 ດັບເບິນຄລິກຕິດຕັ້ງໄດ້ເລີຍໃນ 1 ນາທີ ບໍ່ຕ້ອງຕໍ່ອິນເຕີເນັດຕອນໃຊ້ງານ',
+              'ตัวติดตั้งครบชุดสำหรับคอมพิวเตอร์ Windows 10 และ 11 ดับเบิลคลิกติดตั้งได้ทันทีใน 1 นาที ไม่ต้องต่ออินเทอร์เน็ตขณะขายหน้าร้าน',
+              'All-in-one Windows 10 & 11 installer. Double-click to install in 1 minute — no internet needed at the counter.'
             )}
           </p>
         </div>
 
         {/* Main Standalone Offline Installer Card */}
-        <section className="rounded-[4px] border-2 border-primary bg-canvas p-6 sm:p-8 space-y-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-2 text-xs font-medium text-primary">
-                <Monitor className="h-4 w-4" aria-hidden="true" />
-                <span>Windows 10 / 11 (64-bit x64) · Standalone Air-Gapped Installer</span>
+        <section className="rounded-2xl border-2 border-primary bg-canvas p-6 sm:p-8 space-y-6 shadow-sm">
+          {loadingManifest ? (
+            <div aria-busy="true" className="space-y-4 animate-pulse">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-2.5">
+                  <div className="h-4 w-48 rounded bg-surface-2" />
+                  <div className="h-8 w-72 rounded-lg bg-surface-2" />
+                  <div className="h-4 w-56 rounded bg-surface-2" />
+                </div>
+                <div className="h-12 w-52 rounded-full bg-surface-2" />
               </div>
-              <h2 className="font-google-display text-2xl font-normal text-ink tabular-nums-google">
-                RubeStockPOS_{manifest.version}_x64_Setup.exe
-              </h2>
-              <p className="text-xs text-ink-muted tabular-nums-google">
-                v{manifest.version} · {formatSizeMbInteger(manifest.sizeBytes)} ·{' '}
-                {pick('ອັບເດດລ່າສຸດ:', 'อัปเดตล่าสุด:', 'Published:')} {formatDateTime(manifest.publishedAtIso)}
-              </p>
+              <div className="h-20 rounded-xl bg-surface-1" />
             </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-5">
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-primary-dark">
+                    <Monitor className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {pick(
+                        'ສຳລັບຄອມພິວເຕີ Windows 10 / 11 ທົ່ວໄປ',
+                        'สำหรับคอมพิวเตอร์ Windows 10 และ 11 ทั่วไป',
+                        'For Windows 10 & 11 PCs (64-bit)'
+                      )}
+                    </span>
+                  </div>
+                  <h2 className="font-google-display text-2xl sm:text-[26px] font-semibold text-ink">
+                    {pick(
+                      `RUBE POS ສຳລັບ Windows (ເວີຊັນ ${manifest.version})`,
+                      `RUBE POS สำหรับ Windows (เวอร์ชัน ${manifest.version})`,
+                      `RUBE POS for Windows (v${manifest.version})`
+                    )}
+                  </h2>
+                  <p className="text-xs text-ink-muted tabular-nums-google">
+                    {pick('ຂະໜາດໄຟລ໌:', 'ขนาดไฟล์:', 'Size:')}{' '}
+                    {formatSizeMbInteger(manifest.sizeBytes)} ·{' '}
+                    {pick('ອັບເດດລ່າສຸດ:', 'อัปเดตล่าสุด:', 'Updated:')}{' '}
+                    {formatDateTime(manifest.publishedAtIso)}
+                  </p>
+                </div>
 
-            <a
-              href={manifest.downloadUrl}
-              download
-              className="inline-flex h-[48px] items-center gap-2 rounded-[48px] bg-primary px-6 font-google-display text-sm font-medium text-white hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>{pick('ດາວໂຫຼດຟຣີ (.exe)', 'ดาวน์โหลดฟรี (.exe)', 'Download Free (.exe)')}</span>
-            </a>
-          </div>
-
-          <div className="rounded-[4px] border border-hairline bg-surface-1 p-4 space-y-2">
-            <div className="text-xs font-medium text-ink">
-              {pick('ສິ່ງທີ່ເພີ່ມເຂົ້າມາໃນເວີຊັນນີ້ (Release Notes)', 'สิ่งใหม่ในเวอร์ชันนี้ (Release Notes)', 'What’s New (Release Notes)')}
-            </div>
-            <p className="text-sm text-ink-soft leading-relaxed">{localizedNotes}</p>
-          </div>
-
-          <div className="rounded-[4px] border border-hairline bg-surface-1 p-4 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
-                <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-                <span>SHA-256 Checksum & Ed25519 Key ({manifest.keyId})</span>
+                <div className="flex flex-col items-start sm:items-end gap-1.5">
+                  <a
+                    href={manifest.downloadUrl}
+                    download
+                    onClick={() => setDownloadStarted(true)}
+                    className={`${BUTTON_BASE} ${BUTTON_VARIANTS.primaryLarge}`}
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {pick('ດາວໂຫຼດ ແລະ ຕິດຕັ້ງຟຣີ', 'ดาวน์โหลดและติดตั้งฟรี', 'Download Free Installer')}
+                    </span>
+                  </a>
+                  <span className="text-[11px] text-ink-muted">
+                    {pick(
+                      'ບໍ່ຕ້ອງສະໝັກສະມາຊິກ · ຖອນການຕິດຕັ້ງໄດ້ທຸກເມື່ອ',
+                      'ไม่ต้องสมัครสมาชิก · ถอนการติดตั้งได้ตลอดเวลา',
+                      'No sign-up required · Easy clean uninstall'
+                    )}
+                  </span>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleCopySha()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 text-xs font-medium text-ink-soft hover:border-primary hover:text-primary"
-              >
-                {copiedSha ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                    <span>{pick('ສຳເນົາແລ້ວ', 'คัดลอกแล้ว', 'Copied')}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{pick('ສຳເນົາ SHA-256', 'คัดลอก SHA-256', 'Copy SHA-256')}</span>
-                  </>
-                )}
-              </button>
-            </div>
-            <code className="block rounded-[4px] bg-canvas border border-hairline px-3 py-2 text-xs text-ink break-all">
-              {manifest.sha256Hex}
-            </code>
-            <div className="text-xs text-ink-muted">
-              PowerShell:{' '}
-              <code className="rounded bg-canvas px-1.5 py-0.5 text-ink">
-                Get-FileHash .\RubeStockPOS_{manifest.version}_x64_Setup.exe -Algorithm SHA256
-              </code>
-            </div>
-          </div>
+
+              {/* Post-click friendly guidance & SmartScreen reassurance */}
+              {downloadStarted && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-xl border border-primary/25 bg-primary-soft/60 p-4 flex items-start gap-3 text-sm text-ink"
+                >
+                  <Info className="h-5 w-5 text-primary-dark shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <div className="font-semibold text-primary-dark">
+                      {pick(
+                        'ເລີ່ມດາວໂຫຼດແລ້ວ! ຂັ້ນຕອນຖັດໄປ:',
+                        'เริ่มดาวน์โหลดแล้ว! ขั้นตอนถัดไป:',
+                        'Download started! Next steps:'
+                      )}
+                    </div>
+                    <p className="text-xs sm:text-sm text-ink-soft leading-relaxed">
+                      {pick(
+                        'ເມື່ອໂຫຼດສຳເລັດ ໃຫ້ດັບເບິນຄລິກໄຟລ໌ທີ່ໂຫຼດມາເພື່ອຕິດຕັ້ງ. ຫາກ Windows ສະແດງໜ້າຕ່າງສີຟ້າເຕືອນຄວາມປອດໄພ ໃຫ້ກົດ "ຂໍ້ມູນເພີ່ມເຕີມ (More info)" ແລ້ວກົດ "ເອີ້ນໃຊ້ຕໍ່ໄປ (Run anyway)".',
+                        'เมื่อดาวน์โหลดเสร็จ ให้ดับเบิลคลิกไฟล์เพื่อติดตั้ง หาก Windows แสดงหน้าต่างสีฟ้าแจ้งเตือนความปลอดภัย ให้กด "ข้อมูลเพิ่มเติม (More info)" แล้วกด "เรียกใช้ต่อไป (Run anyway)"',
+                        'Once finished, double-click the installer file. If Windows shows a blue security screen, click "More info" and then "Run anyway".'
+                      )}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* 3-Step Simple Install Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 rounded-xl border border-hairline bg-surface-1 p-4 sm:p-5">
+                {[
+                  {
+                    step: '1',
+                    title: pick('ກົດດາວໂຫຼດຟຣີ', 'กดดาวน์โหลดฟรี', 'Download installer'),
+                    desc: pick(
+                      'ໄຟລ໌ຂະໜາດປະມານ 46 MB ໂຫຼດບໍ່ຮອດ 1 ນາທີ',
+                      'ไฟล์ขนาดประมาณ 46 MB โหลดเสร็จในไม่กี่วินาที',
+                      'Lightweight ~46 MB download, ready in seconds.'
+                    ),
+                  },
+                  {
+                    step: '2',
+                    title: pick('ດັບເບິນຄລິກຕິດຕັ້ງ', 'ดับเบิลคลิกติดตั้ง', 'Double-click setup'),
+                    desc: pick(
+                      'ກົດ Next ຈົນສຳເລັດ ບໍ່ຕ້ອງຕັ້ງຄ່າຖານຂໍ້ມູນເອງ',
+                      'กดถัดไปจนเสร็จ ไม่ต้องตั้งค่าฐานข้อมูลหรือโปรแกรมเสริม',
+                      'Guided installer with zero database setup needed.'
+                    ),
+                  },
+                  {
+                    step: '3',
+                    title: pick('ຕັ້ງຊື່ຮ້ານແລ້ວຂາຍເລີຍ', 'ตั้งชื่อร้านแล้วขายได้เลย', 'Name shop & sell'),
+                    desc: pick(
+                      'ໃຊ້ງານໄດ້ທັນທີເຖິງບໍ່ມີອິນເຕີເນັດໜ້າຮ້ານ',
+                      'เริ่มยิงบาร์โค้ดและออกใบเสร็จได้ทันทีแม้ไม่มีเน็ต',
+                      'Start scanning and printing receipts right away.'
+                    ),
+                  },
+                ].map((s) => (
+                  <div key={s.step} className="flex items-start gap-3">
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-dark tabular-nums-google">
+                      {s.step}
+                    </span>
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-semibold text-ink">{s.title}</div>
+                      <p className="text-xs text-ink-muted leading-relaxed">{s.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Release Highlights */}
+              <div className="rounded-xl border border-hairline bg-canvas p-4 space-y-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Sparkles className="h-3.5 w-3.5 text-primary-dark" aria-hidden="true" />
+                  <span>
+                    {pick('ສິ່ງໃໝ່ໃນເວີຊັນນີ້', 'สิ่งใหม่ในเวอร์ชันนี้', 'What’s New in This Version')}
+                  </span>
+                </div>
+                <p className="text-sm text-ink-soft leading-relaxed">{localizedNotes}</p>
+              </div>
+
+              {/* Progressive Disclosure for IT Admins: SHA-256 & Ed25519 Verification */}
+              <details className="group rounded-xl border border-hairline bg-surface-1/75">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-ink-soft hover:text-ink">
+                  <span className="inline-flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-primary-dark shrink-0" aria-hidden="true" />
+                    <span>
+                      {pick(
+                        'ສຳລັບຝ່າຍ IT: ກວດສອບຄວາມຖືກຕ້ອງຂອງໄຟລ໌ (SHA-256 & ລາຍເຊັນດິຈິຕອນ)',
+                        'สำหรับฝ่าย IT: ตรวจสอบความถูกต้องของไฟล์ (SHA-256 & ลายเซ็นดิจิทัล)',
+                        'For IT Admins: Verify file integrity (SHA-256 & Ed25519 signature)'
+                      )}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className="h-4 w-4 text-ink-muted shrink-0 transition-transform duration-200 group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                </summary>
+
+                <div className="border-t border-hairline px-4 py-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                    <span>
+                      File: <code className="text-ink">RubeStockPOS_{manifest.version}_x64_Setup.exe</code> · Key:{' '}
+                      <code className="text-ink">{manifest.keyId}</code>
+                    </span>
+                    {manifest.sha256Hex && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySha()}
+                        className={`${BUTTON_BASE} ${BUTTON_VARIANTS.secondary} min-h-8 px-3 py-1 text-xs`}
+                      >
+                        {copiedSha ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-success-ink" aria-hidden="true" />
+                            <span className="text-success-ink">
+                              {pick('ສຳເນົາແລ້ວ', 'คัดลอกแล้ว', 'Copied')}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{pick('ສຳເນົາ SHA-256', 'คัดลอก SHA-256', 'Copy SHA-256')}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {manifest.sha256Hex ? (
+                    <code className="block rounded-lg bg-canvas border border-hairline px-3 py-2 text-xs text-ink break-all">
+                      {manifest.sha256Hex}
+                    </code>
+                  ) : (
+                    <p className="text-xs text-ink-muted">
+                      {pick(
+                        'ສາມາດກວດຄ່າ SHA-256 ລ່າສຸດໄດ້ຈາກໄຟລ໌ /releases/latest.json',
+                        'ตรวจสอบค่า SHA-256 ล่าสุดได้จากไฟล์ /releases/latest.json',
+                        'Check the signed SHA-256 checksum directly in /releases/latest.json.'
+                      )}
+                    </p>
+                  )}
+
+                  <div className="text-xs text-ink-muted">
+                    PowerShell:{' '}
+                    <code className="rounded bg-canvas border border-hairline px-1.5 py-0.5 text-ink break-all">
+                      Get-FileHash .\RubeStockPOS_{manifest.version}_x64_Setup.exe -Algorithm SHA256
+                    </code>
+                  </div>
+                </div>
+              </details>
+            </>
+          )}
         </section>
 
-        {/* Distribution Options & System Requirements */}
+        {/* System Requirements & Upcoming Microsoft Store */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="rounded-[4px] border border-hairline bg-canvas p-6 space-y-3">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-primary">
-              <Store className="h-4 w-4" aria-hidden="true" />
-              <span>Microsoft Store (MSIX Roadmap)</span>
-            </div>
-            <h3 className="font-google-display text-lg font-medium text-ink">
-              {pick('ຊ່ອງທາງ Microsoft Store (ກຳລັງກຽມພ້ອມ)', 'ช่องทาง Microsoft Store (กำลังเตรียมพร้อม)', 'Microsoft Store Distribution (Planned)')}
-            </h3>
-            <p className="text-sm text-ink-muted leading-relaxed">
-              {pick(
-                'ນອກຈາກຕົວຕິດຕັ້ງ Offline Setup.exe ທີ່ໃຊ້ໄດ້ກັບຮ້ານບໍ່ຕໍ່ເນັດແລ້ວ ພວກເຮົາກຳລັງກຽມແພັກເກັດ MSIX ເພື່ອເຜີຍແຜ່ຜ່ານ Microsoft Store ໃຫ້ຕິດຕັ້ງໄດ້ໂດຍບໍ່ຕິດແຈ້ງເຕືອນ SmartScreen',
-                'นอกจากตัวติดตั้ง Offline Setup.exe สำหรับร้านไม่ต่อเน็ตแล้ว เรากำลังเตรียมแพ็กเกจ MSIX สำหรับเผยแพร่ผ่าน Microsoft Store เพื่อติดตั้งได้ทันทีโดยไม่ติด SmartScreen',
-                'Alongside the Offline Setup.exe for air-gapped stores, we are preparing an MSIX package for Microsoft Store distribution to eliminate SmartScreen friction.'
-              )}
-            </p>
-          </div>
-
-          <div className="rounded-[4px] border border-hairline bg-canvas p-6 space-y-3">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-primary">
+          <section className="rounded-2xl border border-hairline bg-canvas p-6 space-y-3 shadow-2xs">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-primary-dark">
               <Mail className="h-4 w-4" aria-hidden="true" />
-              <span>{pick('ສະເປັກຂັ້ນຕ່ຳ & ຊ່ວຍເຫຼືອ', 'สเปกขั้นต่ำและช่วยเหลือ', 'System Requirements & Support')}</span>
+              <span>{pick('ສະເປັກຄອມພິວເຕີ & ຊ່ວຍເຫຼືອ', 'สเปกคอมพิวเตอร์และช่วยเหลือ', 'PC Requirements & Support')}</span>
             </div>
+            <h2 className="font-google-display text-lg font-semibold text-ink">
+              {pick('ໃຊ້ກັບຄອມພິວເຕີທົ່ວໄປໄດ້ເລີຍ', 'ใช้กับคอมพิวเตอร์หน้าร้านทั่วไปได้เลย', 'Runs on Everyday Windows PCs')}
+            </h2>
             <ul className="space-y-2 text-sm text-ink-soft">
-              <li>• Windows 10 (1903+) / Windows 11 64-bit (x64)</li>
-              <li>• RAM 4 GB+ (8 GB recommended), 500 MB free disk</li>
-              <li>• Microsoft Edge WebView2 Runtime (built into Windows 11)</li>
-              <li>
-                • {pick('ຕິດຕໍ່ຊ່ວຍເຫຼືອ:', 'ติดต่อช่วยเหลือ:', 'Email support:')}{' '}
-                <a href={`mailto:${CONTACT_EMAIL}`} className="text-primary hover:underline font-medium">
-                  {CONTACT_EMAIL}
-                </a>
+              <li className="flex items-start gap-2">
+                <Check className="h-4 w-4 text-primary-dark shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{pick('Windows 10 ຫຼື Windows 11 (64-bit)', 'Windows 10 หรือ Windows 11 (64-bit)', 'Windows 10 or Windows 11 (64-bit)')}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="h-4 w-4 text-primary-dark shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{pick('RAM 4 GB ຂຶ້ນໄປ (ແນະນຳ 8 GB) ແລະ ພື້ນທີ່ວ່າງ 500 MB', 'RAM 4 GB ขึ้นไป (แนะนำ 8 GB) และพื้นที่ว่าง 500 MB', '4 GB+ RAM (8 GB recommended) & 500 MB free space')}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="h-4 w-4 text-primary-dark shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  {pick('ຕິດຕໍ່ຊ່ວຍເຫຼືອການຕິດຕັ້ງ:', 'สอบถามหรือให้ช่วยติดตั้ง:', 'Setup support:')}{' '}
+                  <a href={`mailto:${CONTACT_EMAIL}`} className="text-primary-dark hover:underline font-medium">
+                    {CONTACT_EMAIL}
+                  </a>
+                </span>
               </li>
             </ul>
-          </div>
+          </section>
+
+          <section className="rounded-2xl border border-hairline bg-canvas p-6 space-y-3 shadow-2xs">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-primary-dark">
+              <Store className="h-4 w-4" aria-hidden="true" />
+              <span>Microsoft Store</span>
+            </div>
+            <h2 className="font-google-display text-lg font-semibold text-ink">
+              {pick(
+                'ຊ່ອງທາງ Microsoft Store (ກຳລັງກຽມພ້ອມ)',
+                'ช่องทาง Microsoft Store (กำลังเตรียมเปิดให้โหลด)',
+                'Microsoft Store Channel (Coming Soon)'
+              )}
+            </h2>
+            <p className="text-sm text-ink-muted leading-relaxed">
+              {pick(
+                'ນອກຈາກຕົວຕິດຕັ້ງແບບດາວໂຫຼດຟຣີຂ້າງເທິງແລ້ວ ພວກເຮົາກຳລັງກຽມເປີດໃຫ້ຕິດຕັ້ງຜ່ານ Microsoft Store ເພື່ອໃຫ້ກົດຕິດຕັ້ງໄດ້ໃນຄລິກດຽວ ໂດຍບໍ່ມີໜ້າຕ່າງແຈ້ງເຕືອນຈາກ Windows',
+                'นอกจากตัวติดตั้งด้านบนที่ใช้งานแบบออฟไลน์ได้ทันทีแล้ว เรากำลังเตรียมเปิดให้โหลดผ่าน Microsoft Store เพื่อให้ติดตั้งได้ในคลิกเดียวโดยไม่ติดหน้าต่างเตือนความปลอดภัย',
+                'Alongside our standalone offline installer, we are preparing a Microsoft Store listing for one-click installs with zero Windows security prompts.'
+              )}
+            </p>
+          </section>
         </div>
       </div>
     </div>

@@ -30,6 +30,13 @@ import {
 } from 'firebase/firestore';
 import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
 import type { PortalLocale } from '../i18n/portal-i18n.tsx';
+import {
+  CONTACT_EMAIL,
+  isIosSafariBrowser,
+  isRunningStandalonePwa,
+} from './portal-config.ts';
+
+export { CONTACT_EMAIL, isIosSafariBrowser, isRunningStandalonePwa };
 
 export interface OwnerAlertPrefs {
   voidOrder: boolean;
@@ -123,10 +130,6 @@ export interface StoreEventRecord {
 }
 
 const env = import.meta.env;
-
-export const CONTACT_EMAIL =
-  (typeof env.VITE_CONTACT_EMAIL === 'string' && env.VITE_CONTACT_EMAIL.trim()) ||
-  'support@rubepos.com';
 
 function detectUseEmulators(): boolean {
   if (env.VITE_USE_FIREBASE_EMULATORS === 'true') return true;
@@ -417,22 +420,6 @@ export function detectDevicePlatform(): 'ios_pwa' | 'android_pwa' | 'desktop_web
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios_pwa';
   if (/Android/i.test(ua)) return 'android_pwa';
   return 'desktop_web';
-}
-
-export function isIosSafariBrowser(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  const isIos = /iPhone|iPad|iPod/i.test(ua);
-  const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
-  return isIos && isSafari;
-}
-
-export function isRunningStandalonePwa(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    window.matchMedia?.('(display-mode: standalone)').matches === true ||
-    Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
-  );
 }
 
 /**

@@ -35,9 +35,10 @@ apps/web-portal/.env.local
 apps/web-portal/public/releases/*.exe
 apps/web-portal/public/releases/*.msi
 
-# OS & Editor
+# OS, Editor & Local Agent Skills
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.agents/
 
