@@ -13,6 +13,14 @@ sha2.workspace = true
 hmac.workspace = true
 hex.workspace = true
 rusqlite.workspace = true
+aes-gcm.workspace = true
+argon2.workspace = true
+zeroize.workspace = true
+subtle.workspace = true
+getrandom.workspace = true
+obfstr.workspace = true
+
+[dev-dependencies]
 
 
 

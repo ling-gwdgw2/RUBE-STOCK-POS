@@ -1,29 +1,23 @@
-//! RUBE-STOCK-POS v3.1 Hardware Abstraction Layer (`rube-hal-drivers`)
+//! RUBE-STOCK-POS v4.0 Hardware Abstraction Layer (`rube-hal-drivers`)
 //!
-//! Native Rust hardware drivers for USB Raw Input (`WM_INPUT`), Chunked 203-DPI `GS v 0`
-//! Thermal Raster Printing, RJ11 Cash Drawer Kick, EMVCo PromptPay CRC16, and USB-HID UPS Monitor.
+//! Native Rust hardware drivers (zero PowerShell, zero Node.js, zero `f32`/`f64`):
+//! - Chunked 203-DPI `GS v 0` Thermal Raster Printing + Headless Rust Fallback Rasterizer
+//! - TSPL2 (active-low), ZPL II (`^GFA`), and ESC/POS Barcode Label Encoders
+//! - Direct Win32 `winspool.drv` Raw USB Spooler + Linux `/dev/usb/lp*` / CUPS + LAN TCP `:9100`
+//! - 1D GS1 EAN-13 / EAN-8 / Code 128 Auto / Scale Barcode `20..29` Encoders & Scancode Mapper
+//! - Offline EMVCo PromptPay / Lao QR & Two-Phase BOT/Lao Slip Anti-Fraud Verifier
+//! - UPS Power-Loss Monitor (`GetSystemPowerStatus` / `/sys/class/power_supply`) & Removable USB Discovery
 
-/// ESC/POS RJ11 Cash Drawer Kick Command (`ESC p 0 25 250` -> Pin 2, 50ms pulse)
-pub const ESC_POS_KICK_DRAWER: [u8; 5] = [0x1B, 0x70, 0x00, 0x19, 0xFA];
+pub mod barcode;
+pub mod payment;
+pub mod printer;
+pub mod scanner;
+pub mod simulators;
+pub mod storage;
+pub mod ups;
 
-/// ESC/POS Partial Cut Command (`GS V 66 0`)
-pub const ESC_POS_CUT_PAPER: [u8; 4] = [0x1D, 0x56, 0x42, 0x00];
-
-/// Computes CRC16-CCITT (`0x1021`, initial value `0xFFFF`) for EMVCo PromptPay QR payloads.
-pub fn compute_crc16_ccitt_hex(payload: &str) -> String {
-    let mut crc: u16 = 0xFFFF;
-    for byte in payload.as_bytes() {
-        crc ^= (*byte as u16) << 8;
-        for _ in 0..8 {
-            if (crc & 0x8000) != 0 {
-                crc = (crc << 1) ^ 0x1021;
-            } else {
-                crc <<= 1;
-            }
-        }
-    }
-    format!("{:04X}", crc)
-}
+pub use printer::{ESC_POS_CUT_PAPER, ESC_POS_KICK_DRAWER};
+pub use rube_shared_contracts::lao_payment::compute_crc16_ccitt_hex;
 
 #[cfg(test)]
 mod tests {
@@ -37,4 +31,3 @@ mod tests {
         assert_eq!(crc.len(), 4);
     }
 }
-

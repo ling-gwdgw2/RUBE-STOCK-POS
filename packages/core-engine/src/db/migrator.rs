@@ -93,6 +93,73 @@ pub fn execute_fk_safe_migration(
     Ok(checksum)
 }
 
+/// Runs all embedded v4.0 core schema migrations (`0001` locked v3.1 schema + `0002` construction
+/// materials extension) idempotently, verifying `0001`'s LF-normalized SHA-256 checksum first.
+pub fn run_all_core_migrations(writer_conn: &Connection) -> Result<(), String> {
+    let schema_0001 = include_str!("../../migrations/0001_initial_v3_1_schema.sql");
+    let expected_0001 = include_str!("../../migrations/0001_initial_v3_1_schema.sha256")
+        .trim()
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    let actual_0001 = compute_migration_checksum_hex(schema_0001);
+    if actual_0001 != expected_0001 {
+        return Err(format!(
+            "0001_initial_v3_1_schema.sql checksum lock mismatch (expected {expected_0001}, got {actual_0001})"
+        ));
+    }
+
+    let has_migrations_table: i64 = writer_conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations';",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    if has_migrations_table == 0 {
+        execute_fk_safe_migration(writer_conn, 1, "0001_initial_v3_1_schema.sql", schema_0001)?;
+    }
+
+    let has_v2: i64 = writer_conn
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 2;",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    if has_v2 == 0 {
+        let schema_0002 = include_str!("../../migrations/0002_construction_materials.sql");
+        execute_fk_safe_migration(
+            writer_conn,
+            2,
+            "0002_construction_materials.sql",
+            schema_0002,
+        )?;
+    }
+
+    let has_v3: i64 = writer_conn
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 3;",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    if has_v3 == 0 {
+        let schema_0003 = include_str!("../../migrations/0003_cloud_outbox_and_staff_scanner.sql");
+        execute_fk_safe_migration(
+            writer_conn,
+            3,
+            "0003_cloud_outbox_and_staff_scanner.sql",
+            schema_0003,
+        )?;
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

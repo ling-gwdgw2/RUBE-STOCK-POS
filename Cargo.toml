@@ -5,13 +5,13 @@ members = [
     "packages/core-engine",
     "packages/hal-drivers",
     "packages/cluster-gateway",
+    "packages/app-server",
+    "src-tauri",
 ]
 
 [workspace.package]
-version = "3.3.1"
+version = "4.0.0"
 edition = "2021"
-license = "Proprietary"
-authors = ["RUBE-STOCK-POS Engineering Team"]
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -21,7 +21,40 @@ uuid = { version = "1.11", features = ["v4", "serde"] }
 sha2 = "0.10"
 hmac = "0.12"
 hex = "0.4"
-rusqlite = { version = "0.32", features = ["bundled", "backup", "functions"] }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "backup", "functions", "blob"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+zeroize = { version = "1.8", features = ["derive"] }
+subtle = "2.6"
+getrandom = "0.2"
+obfstr = "0.4"
+rcgen = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs"] }
+tokio-util = "0.7"
+axum = { version = "0.7", features = ["json", "query", "matched-path", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+base64 = "0.22"
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json", "charset", "http2"] }
+ed25519-dalek = { version = "2", features = ["pkcs8", "pem"] }
+if-addrs = "0.13"
+
+[patch.crates-io]
+libsqlite3-sys = { path = "vendor/libsqlite3-sys" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 
 
 

@@ -4,7 +4,10 @@
 //! In Standalone Mode, zero TCP ports are bound on loopback or network interfaces.
 //! All commands flow strictly over Tauri's native IPC channel.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum NetworkOperatingMode {
     /// 100% IPC-Only Isolation (Default for single-terminal stores; zero open TCP ports)
     StandaloneIpcOnly,

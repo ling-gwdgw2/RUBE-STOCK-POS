@@ -142,3 +142,51 @@ if (actualChecksum !== expectedChecksum) {
 console.log('✅ PR Gatekeeping Rule 1 PASSED: Zero f32/f64/parseFloat & i128/BigInt math verified across', rustFiles.length, 'Rust files and', tsFiles.length, 'TS files.');
 console.log('✅ PR Gatekeeping Rule 2 PASSED: Rust <-> TypeScript shared-contracts symbols verified:', requiredContractSymbols.join(', '));
 console.log('✅ PR Gatekeeping Rule 3 PASSED: SQLite v3.1 Schema SHA-256 Checksum verified:', actualChecksum);
+
+// Rule 4: SQLCipher Enforcement Check in Root Cargo.toml
+const rootCargoToml = readFileSync(join(rootDir, 'Cargo.toml'), 'utf8');
+const rusqliteLine = rootCargoToml
+  .split(/\r?\n/)
+  .find((l) => /^\s*rusqlite\s*=/.test(l));
+if (!rusqliteLine || !rusqliteLine.includes('bundled-sqlcipher') || /"bundled"/.test(rusqliteLine)) {
+  console.error(
+    '❌ PR Gatekeeping Rule 4 FAILED: Root Cargo.toml rusqlite dependency MUST enable "bundled-sqlcipher" and NOT plain "bundled".'
+  );
+  process.exit(1);
+}
+console.log('✅ PR Gatekeeping Rule 4 PASSED: SQLCipher static encryption feature verified in Cargo.toml.');
+
+// Rule 5: v4.0 Single-Binary IP Protection & Zero-Node Desktop Shell Guard
+const tauriCargo = readFileSync(join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
+const tauriCargoCodeOnly = tauriCargo
+  .split(/\r?\n/)
+  .map((l) => l.split('#')[0] ?? '')
+  .join('\n');
+if (/\bdevtools\b/.test(tauriCargoCodeOnly)) {
+  console.error('❌ PR Gatekeeping Rule 5 FAILED: src-tauri/Cargo.toml must NOT enable Tauri devtools feature.');
+  process.exit(1);
+}
+if (!tauriCargo.includes('rube-app-server')) {
+  console.error('❌ PR Gatekeeping Rule 5 FAILED: src-tauri/Cargo.toml must embed rube-app-server directly.');
+  process.exit(1);
+}
+const tauriMain = readFileSync(join(rootDir, 'src-tauri/src/main.rs'), 'utf8');
+if (tauriMain.includes('node.exe') || tauriMain.includes('start-pos-app.ts')) {
+  console.error('❌ PR Gatekeeping Rule 5 FAILED: src-tauri/src/main.rs must NOT spawn Node.js or start-pos-app.ts.');
+  process.exit(1);
+}
+if (!tauriMain.includes('register_asynchronous_uri_scheme_protocol') || !tauriMain.includes('rubeipc')) {
+  console.error('❌ PR Gatekeeping Rule 5 FAILED: src-tauri/src/main.rs must register in-memory rubeipc custom protocol.');
+  process.exit(1);
+}
+const viteCfg = readFileSync(join(rootDir, 'packages/ui-presentation/vite.config.mjs'), 'utf8');
+if (!/sourcemap\s*:\s*false/.test(viteCfg)) {
+  console.error('❌ PR Gatekeeping Rule 5 FAILED: vite.config.mjs must enforce sourcemap: false.');
+  process.exit(1);
+}
+const installerScript = readFileSync(join(rootDir, 'scripts/build-desktop-installer.ts'), 'utf8');
+if (installerScript.includes("'node.exe'") || installerScript.includes("'start-pos-app.ts'")) {
+  console.error('❌ PR Gatekeeping Rule 5 FAILED: build-desktop-installer.ts must NOT stage node.exe or start-pos-app.ts.');
+  process.exit(1);
+}
+console.log('✅ PR Gatekeeping Rule 5 PASSED: Single-Binary v4.0 IP Hardening (Zero Node.js, rubeipc, no devtools, no sourcemaps) verified.');

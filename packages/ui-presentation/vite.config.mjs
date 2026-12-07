@@ -6,7 +6,7 @@ import { defineConfig } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   root: __dirname,
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -29,10 +29,19 @@ export default defineConfig({
       },
     },
   },
+  esbuild:
+    command === 'build'
+      ? {
+          drop: ['console', 'debugger'],
+          legalComments: 'none',
+        }
+      : undefined,
   build: {
     outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: true,
     target: 'es2022',
+    sourcemap: false,
+    minify: 'esbuild',
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -53,4 +62,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

@@ -1,0 +1,46 @@
+[package]
+name = "rube-app-server"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "rube_app_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rube-pos-headless"
+path = "src/bin/rube-pos-headless.rs"
+
+[dependencies]
+rube-shared-contracts = { path = "../shared-contracts" }
+rube-core-engine = { path = "../core-engine" }
+rube-hal-drivers = { path = "../hal-drivers" }
+rube-cluster-gateway = { path = "../cluster-gateway" }
+
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+if-addrs.workspace = true
+obfstr.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+uuid.workspace = true
+zeroize.workspace = true

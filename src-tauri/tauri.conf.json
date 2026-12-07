@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RUBE-STOCK-POS",
-  "version": "3.3.1",
+  "version": "4.0.0",
   "identifier": "com.rube.stockpos",
   "build": {
     "beforeDevCommand": "npm run dev:ui",
-    "devUrl": "http://127.0.0.1:4173",
+    "devUrl": "http://localhost:5173",
     "beforeBuildCommand": "npm run build:ui",
     "frontendDist": "../packages/ui-presentation/dist"
   },
@@ -13,7 +13,7 @@
     "withGlobalTauri": true,
     "windows": [],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' http://rubeipc.localhost rubeipc://localhost data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://rubeipc.localhost rubeipc://localhost data: blob:; font-src 'self' http://rubeipc.localhost rubeipc://localhost data:; connect-src 'self' http://rubeipc.localhost rubeipc://localhost http://127.0.0.1:*; frame-src 'self' http://rubeipc.localhost rubeipc://localhost blob: data:; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

@@ -1,12 +1,13 @@
 /**
- * RUBE-STOCK-POS v3.3.1 Customer Desktop & Installer Build Pipeline (`npm run build:installer`)
+ * RUBE-STOCK-POS v4.0.0 Pure Native Rust + SQLCipher Customer Desktop & Installer Build Pipeline (`npm run build:installer`)
  *
- * Produces ready-to-deploy Windows installer & desktop shell artifacts in `dist-installer/`:
- *   1. `RubeStockPOS-DesktopShell.exe`         — Native Rust (std) x64 desktop/kiosk shell
- *   2. `RubeStockPOS_3.3.1_x64_Setup.exe`      — Standalone Windows GUI + Silent Installer (.exe)
- *                                                bundling the UI, Node backend, SQLite migrations & DesktopShell
- *   3. `RubeStockPOS_3.3.1_x64_AirGapped.msi`  — Air-Gapped offline Windows Installer package
- *   4. `RubeStockPOS_3.3.1_x64_AirGapped.manifest.json` — EV Authenticode & Schema SHA-256 verification manifest
+ * Produces ready-to-deploy, IP-hardened single-binary Windows installer & desktop shell artifacts in `dist-installer/`:
+ *   1. `RubeStockPOS-DesktopShell.exe`         — Single-Binary Native Rust + SQLCipher 4.x + Tauri v2 desktop/kiosk app
+ *                                                (ZERO Node.js, ZERO plaintext .ts/.sql files, ZERO localhost TCP :4173)
+ *   2. `RubeStockPOS_4.0.0_x64_Setup.exe`      — Standalone Windows GUI + Silent Installer (.exe)
+ *                                                staging ONLY RubeStockPOS-DesktopShell.exe, WebView2Loader.dll & Uninstall.exe
+ *   3. `RubeStockPOS_4.0.0_x64_AirGapped.msi`  — Air-Gapped offline Windows Installer package
+ *   4. `RubeStockPOS_4.0.0_x64_AirGapped.manifest.json` — EV Authenticode & Schema SHA-256 verification manifest
  */
 
 import { execFileSync } from 'node:child_process';
@@ -21,7 +22,7 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT_DIR, 'dist-installer');
 const STAGE_DIR = path.join(OUT_DIR, '_staging');
-const APP_VERSION = '3.3.1';
+const APP_VERSION = '4.0.0';
 
 /**
  * Writes a classic uncompressed 32-bit BGRA BMP-DIB Windows `.ico` (32x32)
@@ -104,26 +105,6 @@ function writeClassicWin32Icon(icoPath: string): void {
 
   fs.mkdirSync(path.dirname(icoPath), { recursive: true });
   fs.writeFileSync(icoPath, Buffer.concat([iconDir, entry, dib, pixels, mask]));
-}
-
-function copyFilteredRecursive(src: string, dest: string): void {
-  const stat = fs.statSync(src);
-  if (stat.isDirectory()) {
-    const base = path.basename(src);
-    if (base === 'node_modules' || base === 'target' || base === '.git') {
-      return;
-    }
-    fs.mkdirSync(dest, { recursive: true });
-    for (const entry of fs.readdirSync(src)) {
-      copyFilteredRecursive(path.join(src, entry), path.join(dest, entry));
-    }
-    return;
-  }
-  if (src.endsWith('.rs') || src.endsWith('Cargo.toml')) {
-    return;
-  }
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(src, dest);
 }
 
 function findCscCompiler(): string {
@@ -1981,6 +1962,13 @@ async function main(): Promise<void> {
   fs.rmSync(STAGE_DIR, { recursive: true, force: true });
   fs.mkdirSync(STAGE_DIR, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
+  // Purge any leftover debug symbols (.pdb) or legacy plaintext/source files from prior builds
+  for (const existing of fs.readdirSync(OUT_DIR)) {
+    const lower = existing.toLowerCase();
+    if (lower.endsWith('.pdb') || lower.endsWith('.map') || lower.endsWith('.ts') || lower.endsWith('.sql')) {
+      fs.rmSync(path.join(OUT_DIR, existing), { force: true });
+    }
+  }
 
   // 2. Write standard BMP-DIB Win32 icon and compile native Tauri v2 Windows Desktop App (.exe)
   console.log('[2/5] Compiling Tauri v2 Native Windows App (src-tauri -> RubeStockPOS-DesktopShell.exe)...');
@@ -1989,14 +1977,13 @@ async function main(): Promise<void> {
   fs.copyFileSync(win32IcoPath, path.join(ROOT_DIR, 'src-tauri', 'icons', 'icon.ico'));
 
   const cargoExe = findCargoCompiler();
-  const tauriManifest = path.join(ROOT_DIR, 'src-tauri', 'Cargo.toml');
   execFileSync(
     cargoExe,
-    ['build', '--release', '--features', 'custom-protocol', '--manifest-path', tauriManifest],
+    ['build', '--release', '-p', 'rube-stock-pos-desktop', '--features', 'custom-protocol'],
     { cwd: ROOT_DIR, stdio: 'inherit' }
   );
 
-  const tauriReleaseDir = path.join(ROOT_DIR, 'src-tauri', 'target', 'release');
+  const tauriReleaseDir = path.join(ROOT_DIR, 'target', 'release');
   const tauriBuiltExe = path.join(tauriReleaseDir, 'rube-stock-pos-desktop.exe');
   if (!fs.existsSync(tauriBuiltExe)) {
     throw new Error(`Expected Tauri release binary missing: ${tauriBuiltExe}`);
@@ -2010,48 +1997,15 @@ async function main(): Promise<void> {
   }
 
   execFileSync(shellExeOut, ['--check-only'], { cwd: ROOT_DIR });
-  console.log(`   -> Built & smoke-tested Tauri v2 native app: ${shellExeOut}`);
+  console.log(`   -> Built & smoke-tested Tauri v2 + SQLCipher single-binary app: ${shellExeOut}`);
 
-  // 3. Stage clean customer runtime payload (including bundled Node.js executable!)
-  console.log('[3/5] Staging standalone customer runtime payload...');
+  // 3. Stage IP-Hardened Single-Binary Payload (ZERO node runtime, ZERO .ts/.js/.sql/.map/.pdb files!)
+  console.log('[3/5] Staging IP-hardened single-binary customer payload...');
   fs.copyFileSync(shellExeOut, path.join(STAGE_DIR, 'RubeStockPOS-DesktopShell.exe'));
   if (webView2Dll) {
     fs.copyFileSync(webView2Dll, path.join(STAGE_DIR, 'WebView2Loader.dll'));
   }
   fs.copyFileSync(win32IcoPath, path.join(STAGE_DIR, 'icon.ico'));
-  fs.copyFileSync(path.join(ROOT_DIR, 'package.json'), path.join(STAGE_DIR, 'package.json'));
-  copyFilteredRecursive(
-    path.join(ROOT_DIR, 'scripts', 'start-pos-app.ts'),
-    path.join(STAGE_DIR, 'scripts', 'start-pos-app.ts')
-  );
-  for (const pkg of [
-    'shared-contracts',
-    'core-engine',
-    'hal-drivers',
-    'cluster-gateway',
-  ]) {
-    copyFilteredRecursive(
-      path.join(ROOT_DIR, 'packages', pkg),
-      path.join(STAGE_DIR, 'packages', pkg)
-    );
-  }
-  copyFilteredRecursive(
-    path.join(ROOT_DIR, 'packages', 'ui-presentation', 'dist'),
-    path.join(STAGE_DIR, 'packages', 'ui-presentation', 'dist')
-  );
-  copyFilteredRecursive(
-    path.join(ROOT_DIR, 'packages', 'ui-presentation', 'src'),
-    path.join(STAGE_DIR, 'packages', 'ui-presentation', 'src')
-  );
-  copyFilteredRecursive(
-    path.join(ROOT_DIR, 'packages', 'ui-presentation', 'package.json'),
-    path.join(STAGE_DIR, 'packages', 'ui-presentation', 'package.json')
-  );
-
-  // Include bundled Node executable so customer Windows PCs need zero separate Node.js install
-  const runtimeDir = path.join(STAGE_DIR, 'runtime');
-  fs.mkdirSync(runtimeDir, { recursive: true });
-  fs.copyFileSync(process.execPath, path.join(runtimeDir, 'node.exe'));
 
   // Compile native Windows WPF GUI + Silent Uninstaller (`Uninstall.exe`) into staging payload
   const cscExe = findCscCompiler();

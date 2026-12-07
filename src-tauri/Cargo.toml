@@ -1,12 +1,9 @@
 [package]
 name = "rube-stock-pos-desktop"
-version = "3.3.1"
-description = "RUBE-STOCK-POS v3.1 Windows Native Desktop & Kiosk Application"
-authors = ["RUBE-STOCK-POS"]
+version = "4.0.0"
+description = "RUBE-STOCK-POS v4.0 Single-Binary Native Rust + SQLCipher Enterprise Desktop & Kiosk Application"
+authors = ["RUBE-STOCK-POS Engineering Team"]
 edition = "2021"
-
-# Standalone Cargo workspace so root Rust core engine tests remain isolated and fast
-[workspace]
 
 [features]
 default = ["custom-protocol"]
@@ -16,6 +13,23 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Explicitly NO `devtools` feature for maximum release IP protection
 tauri = { version = "2", features = [] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+rube-app-server = { path = "../packages/app-server" }
+rube-core-engine = { path = "../packages/core-engine" }
+rube-shared-contracts = { path = "../packages/shared-contracts" }
+tokio = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+bytes = { workspace = true }
+hex = { workspace = true }
+getrandom = { workspace = true }
+obfstr = { workspace = true }
+subtle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"

@@ -1,5 +1,8 @@
-//! RUBE-STOCK-POS v3.1 Core Storage & Domain Business Engine (`rube-core-engine`)
+//! RUBE-STOCK-POS v4.0 Core Storage & Domain Business Engine (`rube-core-engine`)
 
 pub mod db;
 pub mod domains;
+pub mod repositories;
+
+pub use repositories::CoreEngine;
 

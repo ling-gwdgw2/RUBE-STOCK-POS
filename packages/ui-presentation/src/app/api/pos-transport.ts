@@ -163,14 +163,29 @@ function resolveApiBase(): string {
     window.location.protocol === 'file:' ||
     '__TAURI_INTERNALS__' in win
   ) {
-    return 'http://127.0.0.1:4173';
+    // v4.0 Tauri custom URI scheme (zero localhost TCP port 4173)
+    const isWindows =
+      typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent || '');
+    return isWindows ? 'http://rubeipc.localhost' : 'rubeipc://localhost';
   }
   return '';
 }
 
+function resolveIpcNonce(): string | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { __RUBE_IPC_NONCE__?: string };
+  const raw = typeof win.__RUBE_IPC_NONCE__ === 'string' ? win.__RUBE_IPC_NONCE__.trim() : '';
+  return raw.length > 0 ? raw : null;
+}
+
 export function resolveBackendAssetUrl(assetPath: string | null | undefined): string | null {
   if (!assetPath) return null;
-  if (assetPath.startsWith('http://') || assetPath.startsWith('https://') || assetPath.startsWith('data:')) {
+  if (
+    assetPath.startsWith('http://') ||
+    assetPath.startsWith('https://') ||
+    assetPath.startsWith('rubeipc://') ||
+    assetPath.startsWith('data:')
+  ) {
     return assetPath;
   }
   return `${resolveApiBase()}${assetPath}`;
@@ -198,6 +213,8 @@ async function requestJson<T>(
     customHeaders['X-Rube-Override-Token'] || customHeaders['x-rube-override-token']
   );
 
+  const ipcNonce = resolveIpcNonce();
+
   try {
     const res = await fetch(url, {
       ...init,
@@ -205,6 +222,7 @@ async function requestJson<T>(
       headers: {
         'Content-Type': 'application/json',
         'X-Rube-Locale': activeRequestLocale,
+        ...(ipcNonce ? { 'X-Rube-Ipc-Nonce': ipcNonce } : {}),
         ...(activeTerminalId ? { 'X-Rube-Terminal-Id': activeTerminalId } : {}),
         ...(activeSessionToken ? { Authorization: `Bearer ${activeSessionToken}` } : {}),
         ...customHeaders,
