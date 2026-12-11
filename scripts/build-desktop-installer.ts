@@ -1057,6 +1057,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
@@ -1087,6 +1088,7 @@ namespace RubeStockPosSetup
             bool createDesktopShortcut = true;
             bool createKioskShortcut = true;
             bool enableAutoStart = false;
+            bool skipWebView2 = false;
 
             foreach (string arg in args)
             {
@@ -1104,6 +1106,10 @@ namespace RubeStockPosSetup
                     createDesktopShortcut = false;
                     createKioskShortcut = false;
                 }
+                else if (arg.Equals("--skip-webview2", StringComparison.OrdinalIgnoreCase))
+                {
+                    skipWebView2 = true;
+                }
             }
 
             string defaultDir = IoPath.Combine(
@@ -1117,7 +1123,7 @@ namespace RubeStockPosSetup
             {
                 try
                 {
-                    PerformInstall(targetDir, createDesktopShortcut, createKioskShortcut, enableAutoStart, "en", null);
+                    PerformInstall(targetDir, createDesktopShortcut, createKioskShortcut, enableAutoStart, skipWebView2, "en", null);
                     return 0;
                 }
                 catch (Exception ex)
@@ -1130,8 +1136,199 @@ namespace RubeStockPosSetup
             try { SetProcessDPIAware(); } catch { }
             Application app = new Application();
             app.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            app.Run(new SetupWindow(targetDir));
+            app.Run(new SetupWindow(targetDir, skipWebView2));
             return 0;
+        }
+
+        private const string WebView2ClientKey = @"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        private const string WebView2BootstrapperUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+
+        internal static bool IsValidWebView2Version(string pv)
+        {
+            if (string.IsNullOrWhiteSpace(pv)) return false;
+            string trimmed = pv.Trim();
+            if (trimmed == "0.0.0.0") return false;
+            return char.IsDigit(trimmed[0]);
+        }
+
+        private static string QueryWebView2Pv(RegistryHive hive, RegistryView view)
+        {
+            try
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, view))
+                using (RegistryKey subKey = baseKey.OpenSubKey(WebView2ClientKey, false))
+                {
+                    if (subKey == null) return null;
+                    object val = subKey.GetValue("pv");
+                    string s = val != null ? val.ToString() : null;
+                    return IsValidWebView2Version(s) ? s.Trim() : null;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static string DetectWebView2Version()
+        {
+            try
+            {
+                string fixedDir = Environment.GetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER");
+                if (!string.IsNullOrWhiteSpace(fixedDir) && Directory.Exists(fixedDir))
+                    return "fixed-version";
+            }
+            catch { }
+
+            string v = QueryWebView2Pv(RegistryHive.LocalMachine, RegistryView.Registry32);
+            if (v != null) return v;
+            v = QueryWebView2Pv(RegistryHive.LocalMachine, RegistryView.Registry64);
+            if (v != null) return v;
+            v = QueryWebView2Pv(RegistryHive.CurrentUser, RegistryView.Registry32);
+            if (v != null) return v;
+            return QueryWebView2Pv(RegistryHive.CurrentUser, RegistryView.Registry64);
+        }
+
+        internal static bool HasEmbeddedWebView2Installer()
+        {
+            try
+            {
+                Assembly asm = Assembly.GetExecutingAssembly();
+                using (Stream s = asm.GetManifestResourceStream("WebView2OfflineInstaller.exe"))
+                {
+                    return s != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static string FindSidecarWebView2Installer()
+        {
+            try
+            {
+                string exeDir = IoPath.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                if (string.IsNullOrWhiteSpace(exeDir)) return null;
+                string[] names = new[]
+                {
+                    "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+                    "MicrosoftEdgeWebView2RuntimeInstaller.exe",
+                    "MicrosoftEdgeWebView2Setup.exe"
+                };
+                foreach (string name in names)
+                {
+                    string candidate = IoPath.Combine(exeDir, name);
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static bool RunWebView2InstallerExe(string installerPath)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(installerPath, "/silent /install")
+            {
+                UseShellExecute = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using (Process p = Process.Start(psi))
+            {
+                if (p == null) return false;
+                if (!p.WaitForExit(10 * 60 * 1000))
+                {
+                    try { p.Kill(); } catch { }
+                    return false;
+                }
+                return p.ExitCode == 0 || DetectWebView2Version() != null;
+            }
+        }
+
+        internal static void EnsureWebView2RuntimeInstalled(string lang, bool skipWebView2, Action<string, int> onProgress)
+        {
+            if (skipWebView2) return;
+            if (DetectWebView2Version() != null) return;
+
+            if (onProgress != null) onProgress(L(lang,
+                "ไม่พบ WebView2 Runtime — กำลังเตรียมติดตั้งอัตโนมัติ...",
+                "ບໍ່ພົບ WebView2 Runtime — ກຳລັງຕິດຕັ້ງອັດຕະໂນມັດ...",
+                "WebView2 Runtime missing — preparing automatic setup..."), 10);
+
+            // 1. Embedded offline Evergreen Standalone installer (built with --offline-webview2)
+            Assembly asm = Assembly.GetExecutingAssembly();
+            using (Stream embStream = asm.GetManifestResourceStream("WebView2OfflineInstaller.exe"))
+            {
+                if (embStream != null)
+                {
+                    string tempEmb = IoPath.Combine(IoPath.GetTempPath(), "rube_wv2_offline_" + Guid.NewGuid().ToString("N") + ".exe");
+                    try
+                    {
+                        if (onProgress != null) onProgress(L(lang,
+                            "กำลังติดตั้ง Microsoft Edge WebView2 (โหมดออฟไลน์ในตัว)...",
+                            "ກຳລັງຕິດຕັ້ງ Microsoft Edge WebView2 (ໂໝດອອບໄລນ໌)...",
+                            "Installing bundled offline WebView2 Runtime..."), 14);
+                        using (FileStream fs = new FileStream(tempEmb, FileMode.Create, FileAccess.Write))
+                        {
+                            embStream.CopyTo(fs);
+                        }
+                        if (RunWebView2InstallerExe(tempEmb) && DetectWebView2Version() != null) return;
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tempEmb)) File.Delete(tempEmb); } catch { }
+                    }
+                }
+            }
+
+            // 2. Offline sidecar file placed next to Setup.exe
+            string sidecar = FindSidecarWebView2Installer();
+            if (!string.IsNullOrEmpty(sidecar))
+            {
+                if (onProgress != null) onProgress(L(lang,
+                    "กำลังติดตั้ง WebView2 ออฟไลน์จากไฟล์ข้างเคียง...",
+                    "ກຳລັງຕິດຕັ້ງ WebView2 ອອບໄລນ໌ຈາກໄຟລ໌ຂ້າງຄຽງ...",
+                    "Installing offline WebView2 Runtime from sidecar..."), 14);
+                if (RunWebView2InstallerExe(sidecar) && DetectWebView2Version() != null) return;
+            }
+
+            // 3. Online Evergreen Bootstrapper fallback (for Windows 10 PCs with internet access)
+            string tempBootstrap = IoPath.Combine(IoPath.GetTempPath(), "MicrosoftEdgeWebView2Setup_" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                if (onProgress != null) onProgress(L(lang,
+                    "กำลังดาวน์โหลด Microsoft Edge WebView2 Runtime...",
+                    "ກຳລັງດາວໂຫຼດ Microsoft Edge WebView2 Runtime...",
+                    "Downloading Microsoft Edge WebView2 Runtime..."), 14);
+                try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)12288; }
+                catch { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; }
+                using (WebClient wc = new WebClient())
+                {
+                    wc.Headers.Add("User-Agent", "RubeStockPOS-Setup/${APP_VERSION}");
+                    wc.DownloadFile(WebView2BootstrapperUrl, tempBootstrap);
+                }
+                FileInfo fi = new FileInfo(tempBootstrap);
+                if (fi.Exists && fi.Length > 100 * 1024)
+                {
+                    if (onProgress != null) onProgress(L(lang,
+                        "กำลังติดตั้ง Microsoft Edge WebView2 Runtime (รอสักครู่)...",
+                        "ກຳລັງຕິດຕັ້ງ Microsoft Edge WebView2 Runtime...",
+                        "Installing Microsoft Edge WebView2 Runtime..."), 18);
+                    if (RunWebView2InstallerExe(tempBootstrap) && DetectWebView2Version() != null) return;
+                }
+            }
+            catch { }
+            finally
+            {
+                try { if (File.Exists(tempBootstrap)) File.Delete(tempBootstrap); } catch { }
+            }
+
+            throw new InvalidOperationException(L(lang,
+                "ไม่พบ Microsoft Edge WebView2 Runtime บนเครื่อง Windows นี้ และไม่สามารถดาวน์โหลดแบบออนไลน์ได้\\nกรุณาวางไฟล์ MicrosoftEdgeWebView2RuntimeInstallerX64.exe ไว้ในโฟลเดอร์เดียวกับตัวติดตั้งนี้ (หรือใช้ไฟล์รุ่น Setup_OfflineFull.exe) แล้วลองติดตั้งใหม่อีกครั้ง",
+                "ບໍ່ພົບ Microsoft Edge WebView2 Runtime ໃນເຄື່ອງ Windows ນີ້ ແລະ ບໍ່ສາມາດດາວໂຫຼດອອນໄລນ໌ໄດ້\\nກະລຸນາວາງໄຟລ໌ MicrosoftEdgeWebView2RuntimeInstallerX64.exe ໄວ້ໃນໂຟນເດີດຽວກັນແລ້ວຕິດຕັ້ງໃໝ່",
+                "Microsoft Edge WebView2 Runtime is required on Windows 10/11 and could not be downloaded offline.\\nPlace MicrosoftEdgeWebView2RuntimeInstallerX64.exe next to this Setup.exe (or use Setup_OfflineFull.exe) and retry."
+            ));
         }
 
         internal static string L(string lang, string th, string lo, string en)
@@ -1146,11 +1343,13 @@ namespace RubeStockPosSetup
             bool createDesktopShortcut,
             bool createKioskShortcut,
             bool enableAutoStart,
+            bool skipWebView2,
             string lang,
             Action<string, int> onProgress
         )
         {
             if (onProgress != null) onProgress(L(lang, "กำลังเตรียมพื้นที่ติดตั้ง...", "ກຳລັງກຽມພື້ນທີ່ຕິດຕັ້ງ...", "Preparing installation folder..."), 8);
+            EnsureWebView2RuntimeInstalled(lang, skipWebView2, onProgress);
             try
             {
                 foreach (Process proc in Process.GetProcessesByName("RubeStockPOS-DesktopShell"))
@@ -1443,9 +1642,12 @@ namespace RubeStockPosSetup
         private Button _launchBtn;
         private Button _doneCloseBtn;
 
-        public SetupWindow(string defaultDir)
+        private readonly bool _skipWebView2;
+
+        public SetupWindow(string defaultDir, bool skipWebView2)
         {
             _installedDir = defaultDir;
+            _skipWebView2 = skipWebView2;
             string iso = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
             _lang = iso == "lo" ? "lo" : (iso == "en" ? "en" : "th");
 
@@ -1911,7 +2113,34 @@ namespace RubeStockPosSetup
             _dirLabel.Text = Program.L(_lang, "ตำแหน่งโฟลเดอร์สำหรับติดตั้ง", "ຕຳແໜ່ງໂຟນເດີສຳລັບຕິດຕັ້ງ", "Installation folder");
             _browseBtn.Content = Program.L(_lang, "เปลี่ยนโฟลเดอร์...", "ປ່ຽນໂຟນເດີ...", "Browse...");
 
-            _trustBadgeText.Text = Program.L(_lang, "พร้อมใช้งานออฟไลน์ 100% · ไม่ต้องต่อเน็ต", "ພ້ອມໃຊ້ງານອອບໄລນ໌ 100% · ບໍ່ຕ້ອງຕໍ່ເນັດ", "100% offline ready · No internet needed");
+            string wv2Ver = Program.DetectWebView2Version();
+            if (wv2Ver != null)
+            {
+                _trustBadgeText.Text = Program.L(
+                    _lang,
+                    "พร้อมใช้งานออฟไลน์ 100% · WebView2 พร้อมแล้ว",
+                    "ພ້ອມໃຊ້ງານອອບໄລນ໌ 100% · WebView2 ພ້ອມແລ້ວ",
+                    "100% offline ready · WebView2 detected"
+                );
+            }
+            else if (Program.HasEmbeddedWebView2Installer() || Program.FindSidecarWebView2Installer() != null)
+            {
+                _trustBadgeText.Text = Program.L(
+                    _lang,
+                    "พร้อมติดตั้ง WebView2 ออฟไลน์อัตโนมัติ (Win10/11)",
+                    "ພ້ອມຕິດຕັ້ງ WebView2 ອອບໄລນ໌ອັດຕະໂນມັດ",
+                    "Offline WebView2 auto-install ready (Win10/11)"
+                );
+            }
+            else
+            {
+                _trustBadgeText.Text = Program.L(
+                    _lang,
+                    "จะติดตั้ง WebView2 Runtime เพิ่มเติมอัตโนมัติ",
+                    "ຈະຕິດຕັ້ງ WebView2 Runtime ເພີ່ມເຕີມອັດຕະໂນມັດ",
+                    "Will install Microsoft Edge WebView2 automatically"
+                );
+            }
             _installBtn.Content = Program.L(_lang, "ติดตั้งเลย", "ຕິດຕັ້ງເລີຍ", "Install Now");
 
             _progTitle.Text = Program.L(_lang, "กำลังติดตั้ง RUBE POS", "ກຳລັງຕິດຕັ້ງ RUBE POS", "Installing RUBE POS");
@@ -1945,7 +2174,7 @@ namespace RubeStockPosSetup
             {
                 try
                 {
-                    Program.PerformInstall(targetDir, createDesktop, createKiosk, enableStartup, activeLang, (msg, pct) =>
+                    Program.PerformInstall(targetDir, createDesktop, createKiosk, enableStartup, _skipWebView2, activeLang, (msg, pct) =>
                     {
                         Dispatcher.BeginInvoke(new Action(() =>
                         {
@@ -2122,24 +2351,57 @@ async function main(): Promise<void> {
   const setupExePath = path.join(OUT_DIR, `RubeStockPOS_${APP_VERSION}_x64_Setup.exe`);
   fs.writeFileSync(setupCsPath, buildInstallerCSharpSource(), 'utf8');
 
+  const commonCscArgs = [
+    '/nologo',
+    '/codepage:65001',
+    '/target:winexe',
+    '/optimize+',
+    `/win32icon:${win32IcoPath}`,
+    `/resource:${payloadZip},RubePayload.zip`,
+    ...wpfRefs,
+    `/r:${path.join(netFrameworkDir, 'System.Windows.Forms.dll')}`,
+    `/r:${path.join(netFrameworkDir, 'System.IO.Compression.dll')}`,
+    `/r:${path.join(netFrameworkDir, 'System.IO.Compression.FileSystem.dll')}`,
+  ];
+
   execFileSync(
     cscExe,
-    [
-      '/nologo',
-      '/codepage:65001',
-      '/target:winexe',
-      '/optimize+',
-      `/win32icon:${win32IcoPath}`,
-      `/resource:${payloadZip},RubePayload.zip`,
-      ...wpfRefs,
-      `/r:${path.join(netFrameworkDir, 'System.Windows.Forms.dll')}`,
-      `/r:${path.join(netFrameworkDir, 'System.IO.Compression.dll')}`,
-      `/r:${path.join(netFrameworkDir, 'System.IO.Compression.FileSystem.dll')}`,
-      `/out:${setupExePath}`,
-      setupCsPath,
-    ],
+    [...commonCscArgs, `/out:${setupExePath}`, setupCsPath],
     { stdio: 'inherit' }
   );
+
+  // Optional Full-Offline Installer embedding MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+  // Usage: `tsx scripts/build-desktop-installer.ts --offline-webview2=path/to/MicrosoftEdgeWebView2RuntimeInstallerX64.exe`
+  //    or: `RUBE_OFFLINE_WEBVIEW2_EXE=path/to/MicrosoftEdgeWebView2RuntimeInstallerX64.exe npm run build:installer`
+  const offlineWv2Arg = process.argv.find((a) => a.startsWith('--offline-webview2='));
+  const offlineWv2Raw =
+    offlineWv2Arg?.slice('--offline-webview2='.length).trim() ||
+    process.env.RUBE_OFFLINE_WEBVIEW2_EXE?.trim() ||
+    '';
+  let offlineFullSetupExePath: string | null = null;
+  if (offlineWv2Raw) {
+    const resolvedWv2Path = path.resolve(ROOT_DIR, offlineWv2Raw);
+    if (!fs.existsSync(resolvedWv2Path)) {
+      throw new Error(`Offline WebView2 installer not found at: ${resolvedWv2Path}`);
+    }
+    offlineFullSetupExePath = path.join(
+      OUT_DIR,
+      `RubeStockPOS_${APP_VERSION}_x64_Setup_OfflineFull.exe`
+    );
+    console.log(
+      `   -> Compiling Full-Offline Setup embedding WebView2 Standalone (${path.basename(resolvedWv2Path)})...`
+    );
+    execFileSync(
+      cscExe,
+      [
+        ...commonCscArgs,
+        `/resource:${resolvedWv2Path},WebView2OfflineInstaller.exe`,
+        `/out:${offlineFullSetupExePath}`,
+        setupCsPath,
+      ],
+      { stdio: 'inherit' }
+    );
+  }
 
   // Clean up temporary staging & intermediate files
   fs.rmSync(STAGE_DIR, { recursive: true, force: true });
@@ -2254,7 +2516,14 @@ async function main(): Promise<void> {
       'คำสั่งสำหรับช่างติดตั้ง / ถอนการติดตั้งแบบ Silent Unattended:',
       `  RubeStockPOS_${APP_VERSION}_x64_Setup.exe --silent`,
       `  RubeStockPOS_${APP_VERSION}_x64_Setup.exe --silent --install-dir="D:\\POS\\RubeStockPOS"`,
+      `  RubeStockPOS_${APP_VERSION}_x64_Setup.exe --silent --skip-webview2`,
       '  "%LOCALAPPDATA%\\Programs\\RubeStockPOS\\Uninstall.exe" --silent [--purge-data]',
+      '',
+      'หมายเหตุสำหรับเครื่อง Windows 10 เก่าที่ไม่ได้ต่ออินเทอร์เน็ต (Air-Gapped):',
+      '  - ตัวติดตั้งจะตรวจหา Microsoft Edge WebView2 Runtime ให้อัตโนมัติ',
+      '  - หากเครื่องยังไม่มี WebView2 ให้วางไฟล์ MicrosoftEdgeWebView2RuntimeInstallerX64.exe ไว้ในโฟลเดอร์เดียวกับ Setup.exe',
+      '    ตัวติดตั้งจะสั่งติดตั้ง WebView2 แบบออฟไลน์ (/silent /install) ให้อัตโนมัติทันที',
+      `  - หรือใช้ไฟล์รุ่น RubeStockPOS_${APP_VERSION}_x64_Setup_OfflineFull.exe (บิลด์ด้วย --offline-webview2=<path>)`,
       '',
       `Schema SHA-256: ${schemaChecksumSha256}`,
     ].join('\r\n'),
@@ -2265,6 +2534,10 @@ async function main(): Promise<void> {
   console.log('✅ Customer Desktop & Installer Artifacts Built Successfully:');
   console.log(`   • ${shellExeOut}`);
   console.log(`   • ${setupExePath} (${Math.round(setupBytes.byteLength / (1024 * 1024))} MB)`);
+  if (offlineFullSetupExePath && fs.existsSync(offlineFullSetupExePath)) {
+    const fullMb = Math.round(fs.statSync(offlineFullSetupExePath).size / (1024 * 1024));
+    console.log(`   • ${offlineFullSetupExePath} (${fullMb} MB — includes Offline WebView2)`);
+  }
   console.log(`   • ${msiOutPath}`);
   console.log(`   • ${manifestPath}`);
   console.log(`   • ${guidePath}`);

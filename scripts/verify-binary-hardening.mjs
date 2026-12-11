@@ -187,8 +187,8 @@ if (!existsSync(installerDir)) {
     );
   }
 
-  // Inspect embedded RubePayload.zip inside Setup.exe (and any standalone .zip)
-  const setupExes = files.filter((f) => /_Setup\.exe$/i.test(basename(f)));
+  // Inspect embedded RubePayload.zip inside Setup.exe (and optional Setup_OfflineFull.exe)
+  const setupExes = files.filter((f) => /_Setup(?:_OfflineFull)?\.exe$/i.test(basename(f)));
   if (requireInstaller && setupExes.length === 0) {
     fail('Expected RubeStockPOS_*_Setup.exe in dist-installer/ while --require-installer is enabled.');
   }

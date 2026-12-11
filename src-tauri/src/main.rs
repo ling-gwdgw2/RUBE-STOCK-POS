@@ -121,11 +121,48 @@ fn build_low_spec_tokio_runtime() -> Result<Runtime, String> {
         .map_err(|e| format!("Failed to build Tokio runtime: {e}"))
 }
 
+fn is_valid_webview2_version(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0.0.0.0" {
+        return false;
+    }
+    trimmed
+        .chars()
+        .next()
+        .map(|c| c.is_ascii_digit())
+        .unwrap_or(false)
+}
+
 #[cfg(target_os = "windows")]
 mod win32 {
     use std::ffi::c_void;
 
     pub const SW_RESTORE: i32 = 9;
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
+    const KEY_READ: u32 = 0x0002_0019;
+    const REG_SZ: u32 = 1;
+    const ERROR_SUCCESS: i32 = 0;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        pub fn RegOpenKeyExW(
+            h_key: isize,
+            lp_sub_key: *const u16,
+            ul_options: u32,
+            sam_desired: u32,
+            phk_result: *mut isize,
+        ) -> i32;
+        pub fn RegQueryValueExW(
+            h_key: isize,
+            lp_value_name: *const u16,
+            lp_reserved: *mut u32,
+            lp_type: *mut u32,
+            lp_data: *mut u8,
+            lpcb_data: *mut u32,
+        ) -> i32;
+        pub fn RegCloseKey(h_key: isize) -> i32;
+    }
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -209,6 +246,79 @@ mod win32 {
         unsafe {
             let _ = MessageBoxW(0, msg_w.as_ptr(), title_w.as_ptr(), MB_OK_ICONERROR);
         }
+    }
+
+    fn query_registry_sz(root_hkey: isize, subkey: &str, value_name: &str) -> Option<String> {
+        let subkey_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let val_w: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut hkey: isize = 0;
+        let open_rc = unsafe {
+            RegOpenKeyExW(root_hkey, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey)
+        };
+        if open_rc != ERROR_SUCCESS || hkey == 0 {
+            return None;
+        }
+        let mut buf = [0u16; 128];
+        let mut cb_data = (buf.len() * 2) as u32;
+        let mut reg_type: u32 = 0;
+        let query_rc = unsafe {
+            RegQueryValueExW(
+                hkey,
+                val_w.as_ptr(),
+                std::ptr::null_mut(),
+                &mut reg_type,
+                buf.as_mut_ptr() as *mut u8,
+                &mut cb_data,
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        if query_rc != ERROR_SUCCESS || reg_type != REG_SZ || cb_data < 2 {
+            return None;
+        }
+        let u16_len = ((cb_data as usize) / 2).min(buf.len());
+        let raw = String::from_utf16_lossy(&buf[..u16_len]);
+        let trimmed = raw.trim_end_matches('\0').trim().to_string();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    }
+
+    /// Detects Microsoft Edge WebView2 Evergreen Runtime (system-wide or per-user) or an explicit
+    /// Fixed Version runtime folder before launching Tauri so legacy offline Windows 10 PCs show a
+    /// clear localized guidance dialog instead of failing silently.
+    pub fn detect_webview2_runtime_version() -> Option<String> {
+        if let Some(folder) = std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER") {
+            let p = std::path::PathBuf::from(folder);
+            if p.is_dir() {
+                return Some("fixed-version".to_string());
+            }
+        }
+        const CANDIDATES: &[(isize, &str)] = &[
+            (
+                HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            ),
+            (
+                HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            ),
+            (
+                HKEY_CURRENT_USER,
+                r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            ),
+        ];
+        for &(root, subkey) in CANDIDATES {
+            if let Some(pv) = query_registry_sz(root, subkey, "pv") {
+                if super::is_valid_webview2_version(&pv) {
+                    return Some(pv);
+                }
+            }
+        }
+        None
     }
 
     #[cfg(not(debug_assertions))]
@@ -500,6 +610,22 @@ fn main() {
         return;
     }
 
+    #[cfg(target_os = "windows")]
+    if win32::detect_webview2_runtime_version().is_none() {
+        win32::show_fatal_error_dialog(
+            "RUBE-STOCK-POS — ต้องติดตั้ง Microsoft Edge WebView2",
+            "ไม่พบ Microsoft Edge WebView2 Runtime บนเครื่อง Windows นี้\n\
+             (เครื่อง Windows 10 รุ่นเก่าที่ไม่ได้เชื่อมต่ออินเทอร์เน็ตอาจยังไม่มีตัวรันไทม์นี้)\n\n\
+             วิธีแก้ไข:\n\
+             1) รันไฟล์ติดตั้ง RubeStockPOS_4.0.0_x64_Setup.exe ใหม่อีกครั้ง\n\
+                (หากเครื่องไม่มีอินเทอร์เน็ต ให้วางไฟล์ MicrosoftEdgeWebView2RuntimeInstallerX64.exe ไว้ในโฟลเดอร์เดียวกับตัวติดตั้ง หรือใช้รุ่น Setup_OfflineFull.exe)\n\
+             2) หรือติดตั้ง Microsoft Edge WebView2 Evergreen Standalone (x64) แล้วเปิดโปรแกรมใหม่อีกครั้ง\n\n\
+             [EN] Microsoft Edge WebView2 Runtime was not detected on this Windows PC.\n\
+             Re-run RubeStockPOS_4.0.0_x64_Setup.exe (with MicrosoftEdgeWebView2RuntimeInstallerX64.exe next to it for offline PCs) or install Microsoft Edge WebView2 Runtime (x64).",
+        );
+        std::process::exit(2);
+    }
+
     let (_single_instance_mutex, already_running) = try_acquire_single_instance_mutex();
     if already_running {
         #[cfg(target_os = "windows")]
@@ -763,5 +889,29 @@ mod tests {
 
         rt.block_on(state.shutdown());
         let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn test_webview2_version_validation_rules() {
+        assert!(!is_valid_webview2_version(""));
+        assert!(!is_valid_webview2_version("   "));
+        assert!(!is_valid_webview2_version("0.0.0.0"));
+        assert!(!is_valid_webview2_version(" 0.0.0.0 "));
+        assert!(!is_valid_webview2_version("invalid"));
+        assert!(is_valid_webview2_version("131.0.2903.86"));
+        assert!(is_valid_webview2_version("120.0.2210.91"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_detect_webview2_runtime_on_windows_host() {
+        // Exercises Win32 advapi32 RegOpenKeyExW/RegQueryValueExW FFI safely.
+        // If WebView2 is present on the host, the detected version must pass validation.
+        if let Some(ver) = win32::detect_webview2_runtime_version() {
+            assert!(
+                ver == "fixed-version" || is_valid_webview2_version(&ver),
+                "unexpected detected WebView2 version: {ver}"
+            );
+        }
     }
 }
