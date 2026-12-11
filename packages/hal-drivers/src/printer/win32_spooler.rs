@@ -11,6 +11,7 @@ use crate::printer::DiscoveredSystemPrinter;
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
+use std::time::Duration;
 
 const PRINTER_ENUM_LOCAL: u32 = 0x0000_0002;
 const PRINTER_ENUM_CONNECTIONS: u32 = 0x0000_0004;
@@ -166,23 +167,36 @@ pub fn list_installed_system_printers() -> Vec<DiscoveredSystemPrinter> {
         if needed == 0 {
             return Vec::new();
         }
-        // Align allocation safely for PrinterInfo2W
-        let mut buffer = vec![0u8; needed as usize];
+        // Allocate with at least `align_of::<PrinterInfo2W>()` alignment (`usize` >= pointer alignment).
+        let elem_size = std::mem::size_of::<PrinterInfo2W>();
+        let elem_align = std::mem::align_of::<PrinterInfo2W>();
+        debug_assert!(std::mem::align_of::<usize>() >= elem_align);
+        let word_size = std::mem::size_of::<usize>();
+        let word_count = (needed as usize).div_ceil(word_size).max(1);
+        let mut buffer = vec![0usize; word_count];
+        let buf_bytes = buffer.len().saturating_mul(word_size);
+        let cb_buf = u32::try_from(buf_bytes).unwrap_or(u32::MAX);
         let ok = EnumPrintersW(
             flags,
             ptr::null(),
             2,
-            buffer.as_mut_ptr(),
-            needed,
+            buffer.as_mut_ptr() as *mut u8,
+            cb_buf,
             &mut needed,
             &mut returned,
         );
         if ok == 0 || returned == 0 {
             return Vec::new();
         }
+        let returned_count = returned as usize;
+        let required_bytes = match returned_count.checked_mul(elem_size) {
+            Some(v) if v <= buf_bytes => v,
+            _ => return Vec::new(),
+        };
+        let _ = required_bytes;
         let info_slice = std::slice::from_raw_parts(
             buffer.as_ptr() as *const PrinterInfo2W,
-            returned as usize,
+            returned_count,
         );
         let mut out = Vec::with_capacity(info_slice.len());
         for p in info_slice {
@@ -254,11 +268,14 @@ pub fn send_raw_bytes_to_usb_spooler(
                     let err = GetLastError();
                     return Err(format!("StartPagePrinter failed (Win32={err})"));
                 }
+                // Stream in <= 4KB chunks with brief inter-chunk pacing to prevent
+                // 4KB receive-buffer overflows on budget USB thermal printers.
+                const USB_WRITE_CHUNK_BYTES: usize = 4096;
                 let mut total_written: usize = 0;
                 let write_res = (|| -> Result<usize, String> {
                     while total_written < payload.len() {
                         let remaining = &payload[total_written..];
-                        let chunk_len = remaining.len().min(u32::MAX as usize) as u32;
+                        let chunk_len = remaining.len().min(USB_WRITE_CHUNK_BYTES) as u32;
                         let mut written: u32 = 0;
                         if WritePrinter(
                             h_printer,
@@ -274,6 +291,9 @@ pub fn send_raw_bytes_to_usb_spooler(
                             return Err("WritePrinter wrote 0 bytes before payload finished".to_string());
                         }
                         total_written += written as usize;
+                        if total_written < payload.len() {
+                            std::thread::sleep(Duration::from_millis(8));
+                        }
                     }
                     Ok(total_written)
                 })();

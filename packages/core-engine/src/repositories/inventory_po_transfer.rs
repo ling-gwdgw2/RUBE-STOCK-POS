@@ -21,18 +21,29 @@ use rube_shared_contracts::fixed_point::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordStockDeltaInput {
+    #[serde(default)]
     pub outlet_id: String,
     pub variant_id: String,
+    #[serde(default)]
     pub transaction_type: String, // 'SALE_DIRECT' | 'SALE_BOM' | 'SALE_MODIFIER' | 'ADJUSTMENT'
     pub quantity_delta_milli: MilliUnit,
+    #[serde(default)]
     pub reference_type: String,
+    #[serde(default)]
     pub reference_id: String,
+    #[serde(default)]
     pub performed_by_user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_negative_stock: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,9 +73,11 @@ pub struct LedgerConservationResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterOutletInput {
+    #[serde(default)]
     pub id: String,
     pub code: String,
     pub name: String,
+    #[serde(default)]
     pub is_warehouse: Option<bool>,
 }
 
@@ -207,7 +220,9 @@ impl CoreEngine {
             for (line, alloc) in normalized.iter().zip(allocated.iter()) {
                 let (stock_before, mac_before) =
                     rolling.get(&line.variant_id).copied().unwrap_or((0, 0));
-                let stock_after = stock_before + line.received_qty_milli;
+                let stock_after = stock_before
+                    .checked_add(line.received_qty_milli)
+                    .ok_or_else(|| "HTTP 400 Stock receive overflow".to_string())?;
                 let mac_after = compute_new_mac(
                     stock_before,
                     mac_before,
@@ -330,7 +345,9 @@ impl CoreEngine {
 
                 let (stock_before, mac_before) =
                     rolling.get(&line.variant_id).copied().unwrap_or((0, 0));
-                let stock_after = stock_before + line.received_qty_milli;
+                let stock_after = stock_before
+                    .checked_add(line.received_qty_milli)
+                    .ok_or_else(|| "HTTP 400 Stock receive overflow".to_string())?;
                 let mac_after = compute_new_mac(
                     stock_before,
                     mac_before,
@@ -406,7 +423,11 @@ impl CoreEngine {
         &self,
         input: RecordStockDeltaInput,
     ) -> Result<RecordStockDeltaResult, String> {
-        let tx_type = input.transaction_type.trim().to_ascii_uppercase();
+        let tx_type = if input.transaction_type.trim().is_empty() {
+            "ADJUSTMENT".to_string()
+        } else {
+            input.transaction_type.trim().to_ascii_uppercase()
+        };
         if !matches!(
             tx_type.as_str(),
             "SALE_DIRECT" | "SALE_BOM" | "SALE_MODIFIER" | "ADJUSTMENT"
@@ -434,7 +455,87 @@ impl CoreEngine {
                 return Err(format!("HTTP 404 Variant not found: {}", input.variant_id));
             };
             let stock_before_milli = cur_stock_opt.unwrap_or(0);
-            let stock_after_milli = stock_before_milli + input.quantity_delta_milli;
+            let stock_after_milli = stock_before_milli
+                .checked_add(input.quantity_delta_milli)
+                .ok_or_else(|| "HTTP 400 Stock adjustment overflow".to_string())?;
+            if stock_after_milli < 0 && input.allow_negative_stock != Some(true) {
+                return Err(format!(
+                    "HTTP 409 Insufficient stock for variant {}: available {}, delta {}",
+                    input.variant_id, stock_before_milli, input.quantity_delta_milli
+                ));
+            }
+
+            let mut effective_ref_type = input.reference_type.clone();
+            let mut effective_ref_id = input.reference_id.clone();
+            if tx_type == "ADJUSTMENT" {
+                let raw_reason = input
+                    .reason_code
+                    .as_deref()
+                    .unwrap_or(&input.reference_type)
+                    .trim()
+                    .to_ascii_uppercase();
+                let normalized_reason = match raw_reason.as_str() {
+                    "DAMAGED" | "EXPIRED" | "INTERNAL_USE" | "THEFT_LOSS" | "FOUND_SURPLUS"
+                    | "RE_COUNT" => raw_reason,
+                    _ => {
+                        if input.quantity_delta_milli > 0 {
+                            "FOUND_SURPLUS".to_string()
+                        } else {
+                            "INTERNAL_USE".to_string()
+                        }
+                    }
+                };
+                let adj_id = new_prefixed_id("ADJ");
+                let adj_num = format!("ADJ-{}", &adj_id[4..adj_id.len().min(16)]);
+                let adj_notes = input
+                    .notes
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .or_else(|| {
+                        let ref_combined =
+                            format!("{}:{}", input.reference_type.trim(), input.reference_id.trim());
+                        if ref_combined == ":" {
+                            None
+                        } else {
+                            Some(ref_combined)
+                        }
+                    });
+                db.execute(
+                    "INSERT INTO stock_adjustments (
+                       id, adjustment_number, outlet_id, reason_code, notes, created_by
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        adj_id,
+                        adj_num,
+                        input.outlet_id,
+                        normalized_reason,
+                        adj_notes,
+                        input.performed_by_user_id,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                db.execute(
+                    "INSERT INTO stock_adjustment_items (
+                       id, stock_adjustment_id, variant_id, quantity_delta_milli, unit_cost_micro_baht
+                     ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        new_prefixed_id("ADJI"),
+                        adj_id,
+                        input.variant_id,
+                        input.quantity_delta_milli,
+                        unit_cost_micro_baht,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                if effective_ref_type.trim().is_empty() {
+                    effective_ref_type = "STOCK_ADJUSTMENT".to_string();
+                }
+                if effective_ref_id.trim().is_empty() {
+                    effective_ref_id = adj_id;
+                }
+            }
 
             db.execute(
                 "INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
@@ -467,8 +568,8 @@ impl CoreEngine {
                     stock_before_milli,
                     stock_after_milli,
                     unit_cost_micro_baht,
-                    input.reference_type,
-                    input.reference_id,
+                    effective_ref_type,
+                    effective_ref_id,
                     input.performed_by_user_id
                 ],
             )
@@ -541,14 +642,24 @@ impl CoreEngine {
     }
 
     pub fn register_outlet(&self, input: RegisterOutletInput) -> Result<(), String> {
+        let eff_code = input.code.trim().to_ascii_uppercase();
+        let eff_name = input.name.trim().to_string();
+        if eff_code.is_empty() || eff_name.is_empty() {
+            return Err("HTTP 400 Outlet code and name are required".to_string());
+        }
+        let eff_id = if input.id.trim().is_empty() {
+            format!("OUTLET-{eff_code}")
+        } else {
+            input.id.trim().to_string()
+        };
         self.pool.execute_write_immediate(|db| {
             db.execute(
                 "INSERT OR IGNORE INTO outlets (id, code, name, is_warehouse)
                  VALUES (?1, ?2, ?3, ?4)",
                 params![
-                    input.id,
-                    input.code,
-                    input.name,
+                    eff_id,
+                    eff_code,
+                    eff_name,
                     bool_to_sqlite(input.is_warehouse == Some(true))
                 ],
             )
@@ -569,24 +680,19 @@ impl CoreEngine {
         }
 
         self.pool.execute_write_immediate(|db| {
-            let transfer_order_id = new_prefixed_id("TR");
-            db.execute(
-                "INSERT INTO transfer_orders (
-                   id, transfer_number, source_outlet_id, destination_outlet_id, status, dispatched_at
-                 ) VALUES (?1, ?2, ?3, ?4, 'IN_TRANSIT', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-                params![
-                    transfer_order_id,
-                    input.transfer_number,
-                    input.source_outlet_id,
-                    input.destination_outlet_id
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-
-            let mut dispatched_items = Vec::with_capacity(input.items.len());
+            // Pre-validate duplicate variants & sufficient stock at source outlet BEFORE any DB mutation
+            let mut seen_variants: HashSet<String> = HashSet::new();
+            let mut validated_items: Vec<(String, MilliUnit, MilliUnit, MilliUnit, MicroBaht)> =
+                Vec::with_capacity(input.items.len());
             for item in &input.items {
                 assert_positive_i64(item.quantity_milli, "items[].quantityMilli")
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| format!("HTTP 400 {e}"))?;
+                if !seen_variants.insert(item.variant_id.clone()) {
+                    return Err(format!(
+                        "HTTP 400 Duplicate variantId in transfer order: {}",
+                        item.variant_id
+                    ));
+                }
                 let lvl: Option<(Option<MilliUnit>, MicroBaht)> = db
                     .query_row(
                         "SELECT il.in_stock_milli,
@@ -603,8 +709,40 @@ impl CoreEngine {
                     return Err(format!("HTTP 404 Variant not found: {}", item.variant_id));
                 };
                 let stock_before = stock_opt.unwrap_or(0);
-                let stock_after = stock_before - item.quantity_milli;
+                let stock_after = stock_before
+                    .checked_sub(item.quantity_milli)
+                    .ok_or_else(|| "HTTP 400 Transfer stock subtraction overflow".to_string())?;
+                if stock_after < 0 {
+                    return Err(format!(
+                        "HTTP 409 Insufficient stock at source outlet {} for variant {}: available {}, requested {}",
+                        input.source_outlet_id, item.variant_id, stock_before, item.quantity_milli
+                    ));
+                }
+                validated_items.push((
+                    item.variant_id.clone(),
+                    item.quantity_milli,
+                    stock_before,
+                    stock_after,
+                    unit_cost_micro,
+                ));
+            }
 
+            let transfer_order_id = new_prefixed_id("TR");
+            db.execute(
+                "INSERT INTO transfer_orders (
+                   id, transfer_number, source_outlet_id, destination_outlet_id, status, dispatched_at
+                 ) VALUES (?1, ?2, ?3, ?4, 'IN_TRANSIT', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![
+                    transfer_order_id,
+                    input.transfer_number,
+                    input.source_outlet_id,
+                    input.destination_outlet_id
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+
+            let mut dispatched_items = Vec::with_capacity(validated_items.len());
+            for (variant_id, quantity_milli, stock_before, stock_after, unit_cost_micro) in validated_items {
                 db.execute(
                     "INSERT INTO transfer_order_items (
                        id, transfer_order_id, variant_id, quantity_milli, transfer_unit_cost_micro_baht
@@ -612,8 +750,8 @@ impl CoreEngine {
                     params![
                         new_prefixed_id("TOI"),
                         transfer_order_id,
-                        item.variant_id,
-                        item.quantity_milli,
+                        variant_id,
+                        quantity_milli,
                         unit_cost_micro
                     ],
                 )
@@ -626,9 +764,9 @@ impl CoreEngine {
                        in_stock_milli = excluded.in_stock_milli,
                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
                     params![
-                        format!("INV-{}-{}", input.source_outlet_id, item.variant_id),
+                        format!("INV-{}-{}", input.source_outlet_id, variant_id),
                         input.source_outlet_id,
-                        item.variant_id,
+                        variant_id,
                         stock_after,
                         unit_cost_micro
                     ],
@@ -644,8 +782,8 @@ impl CoreEngine {
                     params![
                         new_prefixed_id("TX"),
                         input.source_outlet_id,
-                        item.variant_id,
-                        -item.quantity_milli,
+                        variant_id,
+                        -quantity_milli,
                         stock_before,
                         stock_after,
                         unit_cost_micro,
@@ -656,8 +794,8 @@ impl CoreEngine {
                 .map_err(|e| e.to_string())?;
 
                 dispatched_items.push(TransferDispatchedItemDto {
-                    variant_id: item.variant_id.clone(),
-                    quantity_milli: item.quantity_milli,
+                    variant_id,
+                    quantity_milli,
                     transfer_unit_cost_micro_baht: unit_cost_micro,
                     source_stock_after_milli: stock_after,
                 });
@@ -732,7 +870,9 @@ impl CoreEngine {
                     .optional()
                     .map_err(|e| e.to_string())?;
                 let (stock_before, mac_before) = dst_lvl.unwrap_or((0, 0));
-                let stock_after = stock_before + qty_milli;
+                let stock_after = stock_before
+                    .checked_add(qty_milli)
+                    .ok_or_else(|| "HTTP 400 Transfer receive stock overflow".to_string())?;
                 let mac_after = compute_new_mac(stock_before, mac_before, qty_milli, unit_cost_micro)
                     .map_err(|e| e.to_string())?;
 
@@ -806,6 +946,17 @@ impl CoreEngine {
     ) -> Result<InventoryCountResult, String> {
         if input.items.is_empty() {
             return Err("executePhysicalInventoryCount requires at least 1 item".to_string());
+        }
+        let mut seen_count_variants: HashSet<&str> = HashSet::new();
+        for item in &input.items {
+            assert_non_negative_i64(item.counted_stock_milli, "items[].countedStockMilli")
+                .map_err(|e| format!("HTTP 400 {e}"))?;
+            if !seen_count_variants.insert(item.variant_id.trim()) {
+                return Err(format!(
+                    "HTTP 400 Duplicate variantId in inventory count: {}",
+                    item.variant_id
+                ));
+            }
         }
 
         self.pool.execute_write_immediate(|db| {

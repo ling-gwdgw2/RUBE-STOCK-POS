@@ -1,11 +1,13 @@
 //! Modular Axum Routes: Onboarding, Health, Cluster & Bootstrap (`onboarding_bootstrap.rs`).
 
 use crate::auth_rbac::{
-    filter_server_kds_tickets_for_profile, is_privileged_role, is_server_category_in_profile,
-    is_server_variant_in_profile, resolve_profile_feature_flags, sanitize_catalog_variants_for_role,
+    check_pin_lockout, filter_server_kds_tickets_for_profile, is_privileged_role,
+    is_server_category_in_profile, is_server_variant_in_profile, resolve_profile_feature_flags,
+    sanitize_catalog_variants_for_role, sanitize_drawer_movements_for_role,
     sanitize_recent_orders_for_role, sanitize_shift_for_role, sanitize_z_report_for_role,
     AuthTokenPurpose,
 };
+use rube_core_engine::repositories::epoch_millis_now;
 use crate::error_i18n::{ApiError, ApiResult};
 use crate::media_usb_reports::{
     format_abb_report_for_ui, format_margin_report_for_ui, format_valuation_report_for_ui,
@@ -42,6 +44,11 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/bootstrap", get(bootstrap_handler))
         .route("/api/cluster/status", get(cluster_status_handler))
         .route("/api/cluster/open-pin", post(cluster_open_pin_handler))
+        .route("/api/cluster/stop", post(cluster_stop_handler))
+        .route(
+            "/api/cluster/recover-quarantine",
+            post(cluster_recover_quarantine_handler),
+        )
 }
 
 async fn health_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
@@ -460,10 +467,16 @@ async fn bootstrap_handler(
             "storeSettings": {
                 "storeName": store_settings.store_name,
                 "branchCode": store_settings.branch_code,
+                "outletCode": store_settings.outlet_code,
+                "taxId": store_settings.tax_id,
                 "businessProfile": active_profile,
                 "fiscalConfig": fiscal,
             },
             "fiscalConfig": fiscal,
+            "printerConfig": {
+                "paperWidthMm": 80,
+            },
+            "ledgerInvariant": null,
             "profile": active_profile,
             "businessProfile": active_profile,
             "featureFlags": resolve_profile_feature_flags(active_profile),
@@ -591,10 +604,15 @@ async fn bootstrap_handler(
         .iter()
         .map(|s| sanitize_shift_for_role(Some(s), su, state.enforce_api_session_auth))
         .collect();
-    let drawer_movements = active_shift
+    let drawer_movements_raw = active_shift
         .as_ref()
         .and_then(|s| state.ipc.list_cash_drawer_movements(&s.id).ok())
         .unwrap_or_default();
+    let drawer_movements = sanitize_drawer_movements_for_role(
+        &drawer_movements_raw,
+        su,
+        state.enforce_api_session_auth,
+    );
     let ledger_invariant = state
         .ipc
         .verify_ledger_conservation_invariant(&outlet_id)
@@ -666,7 +684,22 @@ async fn bootstrap_handler(
         serde_json::Value::Null
     };
 
-    let qr_config = state.ipc.get_qr_ordering_config().unwrap_or_default();
+    let can_view_wifi_password = is_priv;
+    let can_view_table_qr = is_priv
+        || matches!(
+            session_user.as_ref().map(|u| u.role),
+            Some(UserRole::Cashier)
+        );
+    let can_view_staff_pairing = is_priv
+        || matches!(
+            session_user.as_ref().map(|u| u.role),
+            Some(UserRole::Warehouse)
+        );
+
+    let mut qr_config = state.ipc.get_qr_ordering_config().unwrap_or_default();
+    if !can_view_wifi_password {
+        qr_config.wifi_password.clear();
+    }
     let qr_status = state.guest_qr.get_runtime_status(Some(&qr_config));
     let guest_orders = if feature_flags.enable_guest_qr_ordering {
         state.ipc.list_guest_orders(&outlet_id).unwrap_or_default()
@@ -684,18 +717,39 @@ async fn bootstrap_handler(
 
     let printer_config = state.get_printer_config();
     let barcode_label_config = state.get_barcode_label_config();
-    let usb_backup_config = state.usb_backup.get_config_status(false);
-    let usb_backup_files = state.usb_backup.list_backup_files();
+    let usb_backup_config = if is_priv {
+        serde_json::to_value(state.usb_backup.get_config_status(false))
+            .unwrap_or(serde_json::Value::Null)
+    } else {
+        serde_json::Value::Null
+    };
+    let usb_backup_files = if is_priv {
+        state.usb_backup.list_backup_files()
+    } else {
+        Vec::new()
+    };
     let staff_scanner_cfg = state.engine.get_staff_scanner_config().unwrap_or_default();
-    let staff_scanner_status = state
+    let mut staff_scanner_status = state
         .staff_scanner
         .get_runtime_status(Some(&staff_scanner_cfg));
-    let cloud_status = state.cloud_worker.get_status().ok();
+    if !can_view_staff_pairing {
+        staff_scanner_status.pairing_code.clear();
+        staff_scanner_status.pairing_qr_url.clear();
+    }
+    let cloud_status = if is_priv {
+        state.cloud_worker.get_status().ok()
+    } else {
+        None
+    };
 
-    let qr_table_sessions = state
-        .ipc
-        .list_table_qr_sessions(&outlet_id, Some(&qr_status.base_url))
-        .unwrap_or_default();
+    let qr_table_sessions = if feature_flags.enable_guest_qr_ordering && can_view_table_qr {
+        state
+            .ipc
+            .list_table_qr_sessions(&outlet_id, Some(&qr_status.base_url))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let system_printers = list_installed_system_printers();
     let cluster_status = serde_json::json!({
         "operatingMode": state.cluster_coordinator.get_operating_mode(),
@@ -758,7 +812,7 @@ async fn bootstrap_handler(
         "printerSpooler": {
             "ready": printer_ready,
             "pendingQueueLength": printer_pending,
-            "completedHistoryCount": state.printer_spooler.get_completed_print_history().len(),
+            "completedHistoryCount": state.printer_spooler.get_completed_print_history_len(),
         },
         "upsState": state.ups_monitor.get_protection_state(),
         "upsBanner": ups_banner,
@@ -804,6 +858,7 @@ async fn cluster_status_handler(
         .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
         .map_err(|e| ApiError::from_message(e, locale))?;
 
+    let listener_status = state.cluster_listener.get_status();
     Ok(Json(serde_json::json!({
         "cluster": {
             "operatingMode": state.cluster_coordinator.get_operating_mode(),
@@ -812,6 +867,11 @@ async fn cluster_status_handler(
             "terminalId": state.cluster_coordinator.get_terminal_id(),
             "globalTxSeq": state.cluster_coordinator.get_global_tx_seq(),
             "shouldBindTcpListener": state.cluster_coordinator.should_bind_tcp_listener(),
+            "listenerRunning": listener_status.running,
+            "boundPort": listener_status.bound_port,
+            "mdnsActive": listener_status.mdns_active,
+            "mdnsBroadcastCount": listener_status.mdns_broadcast_count,
+            "caFingerprintSha256": listener_status.ca_fingerprint_sha256,
         },
         "ipcReadsRouted": state.ipc.total_reads_routed(),
         "ipcWritesRouted": state.ipc.total_writes_routed(),
@@ -820,9 +880,17 @@ async fn cluster_status_handler(
     })))
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenClusterPinBody {
+    bind_host: Option<String>,
+    port: Option<u16>,
+}
+
 async fn cluster_open_pin_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    body: Option<Json<OpenClusterPinBody>>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
@@ -831,7 +899,16 @@ async fn cluster_open_pin_handler(
     state
         .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
         .map_err(|e| ApiError::from_message(e, locale))?;
+    let opts = body.map(|b| b.0).unwrap_or_default();
+    let bind_host = opts.bind_host.as_deref().unwrap_or("0.0.0.0");
+    let requested_port = opts.port.unwrap_or(4443);
+
     state.cluster_coordinator.enable_multi_terminal_lan_cluster();
+    let listener_status = state
+        .cluster_listener
+        .start_if_needed(bind_host, requested_port)
+        .await
+        .map_err(|e| ApiError::from_message(e, locale))?;
     let pin = state
         .cluster_coordinator
         .open_pairing_window_with_6_digit_pin(None)
@@ -842,15 +919,110 @@ async fn cluster_open_pin_handler(
         .unwrap_or_else(|| "127.0.0.1".to_string());
     let mdns = state
         .cluster_coordinator
-        .build_mdns_leader_advertisement(&ip, 4443);
+        .build_mdns_leader_advertisement(&ip, listener_status.bound_port);
     Ok(Json(serde_json::json!({
         "pairingPin": pin,
         "operatingMode": state.cluster_coordinator.get_operating_mode(),
+        "listenerRunning": listener_status.running,
+        "boundPort": listener_status.bound_port,
+        "caCertPem": listener_status.ca_cert_pem,
+        "caFingerprintSha256": listener_status.ca_fingerprint_sha256,
+        "mdnsActive": listener_status.mdns_active,
         "mdnsAdvertisement": {
             "serviceType": mdns.service_type,
             "ipAddress": mdns.ip_address,
             "port": mdns.port,
             "txtRecords": mdns.txt_records,
         },
+    })))
+}
+
+async fn cluster_stop_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    let locale = state.get_safe_request_locale(&headers);
+    let session_user = state
+        .resolve_session_user(&headers)
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    state
+        .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    state.cluster_listener.stop().await;
+    state.cluster_coordinator.disable_lan_cluster_to_standalone();
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "operatingMode": state.cluster_coordinator.get_operating_mode(),
+        "listenerRunning": false,
+    })))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverClusterQuarantineBody {
+    owner_pin: Option<String>,
+}
+
+async fn cluster_recover_quarantine_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<RecoverClusterQuarantineBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let locale = state.get_safe_request_locale(&headers);
+    let _guard = state.pin_auth_lock.lock().await;
+    let session_user = state
+        .resolve_session_user(&headers)
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    state
+        .require_role(session_user.as_ref(), &[UserRole::Owner])
+        .map_err(|e| ApiError::from_message(e, locale))?;
+
+    let pin = body.owner_pin.unwrap_or_default().trim().to_string();
+    if pin.len() < 4 {
+        return Err(ApiError::from_message(
+            "HTTP 400 Bad Request: กรุณาระบุรหัส PIN ของ OWNER เพื่อยืนยันการปลดสถานะ Read-Only Quarantine",
+            locale,
+        ));
+    }
+
+    let owner_user_id = session_user.as_ref().map(|u| u.id.as_str());
+    let mut lock_keys = vec!["GLOBAL_OVERRIDE_PIN".to_string()];
+    if let Some(uid) = owner_user_id {
+        lock_keys.push(format!("USER:{uid}"));
+    }
+    let now_ms = epoch_millis_now();
+    {
+        let mut trackers = state
+            .pin_fail_trackers
+            .lock()
+            .map_err(|_| ApiError::from_message("Internal tracker lock error", locale))?;
+        check_pin_lockout(&mut trackers, &lock_keys, now_ms)
+            .map_err(|e| ApiError::from_message(e, locale))?;
+    }
+
+    let verified_owner = state
+        .ipc
+        .authenticate_staff_by_pin(&pin, None, owner_user_id)
+        .ok()
+        .filter(|u| u.role == UserRole::Owner);
+    let Some(owner) = verified_owner else {
+        state.record_pin_failure_and_persist(&lock_keys, now_ms);
+        return Err(ApiError::from_message(
+            "HTTP 403 Forbidden: รหัส PIN ของเจ้าของร้าน (OWNER) ไม่ถูกต้อง",
+            locale,
+        ));
+    };
+    state.clear_pin_failures_and_persist(&[format!("USER:{}", owner.id)]);
+
+    let outcome = state
+        .cluster_coordinator
+        .recover_from_quarantine(&owner.id)
+        .map_err(|e| ApiError::from_message(e, locale))?;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "roleState": state.cluster_coordinator.get_role_state(),
+        "clusterEpoch": outcome.new_cluster_epoch,
+        "leaderTerminalId": outcome.new_leader_terminal_id,
     })))
 }

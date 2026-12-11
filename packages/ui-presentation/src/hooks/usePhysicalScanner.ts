@@ -15,6 +15,7 @@ export interface KeystrokeSample {
   code: string;
   timestampMs: number;
   shiftKey?: boolean | undefined;
+  capsLock?: boolean | undefined;
 }
 
 const IGNORED_MODIFIER_CODES = new Set([
@@ -34,15 +35,25 @@ const IGNORED_MODIFIER_CODES = new Set([
 ]);
 
 export class PhysicalScannerStreamBuffer {
-  private bufferCodes: Array<{ code: string; shiftKey?: boolean | undefined }> = [];
+  private bufferCodes: Array<{
+    code: string;
+    shiftKey?: boolean | undefined;
+    capsLock?: boolean | undefined;
+  }> = [];
   private lastKeyTimestampMs = 0;
   private rolledBackFirstLeakedChar = false;
   private readonly interKeyThresholdMs: number;
   private readonly minBarcodeLength: number;
+  private readonly minBurstBeforeRollback: number;
 
-  constructor(interKeyThresholdMs: number = 50, minBarcodeLength: number = 4) {
+  constructor(
+    interKeyThresholdMs: number = 50,
+    minBarcodeLength: number = 4,
+    minBurstBeforeRollback: number = 2
+  ) {
     this.interKeyThresholdMs = interKeyThresholdMs;
     this.minBarcodeLength = minBarcodeLength;
+    this.minBurstBeforeRollback = Math.max(2, minBurstBeforeRollback);
   }
 
   public pushKeystroke(
@@ -56,8 +67,13 @@ export class PhysicalScannerStreamBuffer {
     }
 
     const deltaMs = sample.timestampMs - this.lastKeyTimestampMs;
+    // Allow slightly wider inter-packet gap once a 2D QR burst is already well underway (e.g. wireless HID packets)
+    const activeThresholdMs =
+      this.bufferCodes.length >= 6
+        ? Math.max(this.interKeyThresholdMs, 85)
+        : this.interKeyThresholdMs;
 
-    if (this.bufferCodes.length > 0 && deltaMs > this.interKeyThresholdMs) {
+    if (this.bufferCodes.length > 0 && deltaMs > activeThresholdMs) {
       // Previous keystroke was manual human typing, reset buffer
       this.bufferCodes = [];
       this.rolledBackFirstLeakedChar = false;
@@ -81,21 +97,28 @@ export class PhysicalScannerStreamBuffer {
     }
 
     this.lastKeyTimestampMs = sample.timestampMs;
-    this.bufferCodes.push({ code: sample.code, shiftKey: sample.shiftKey });
+    this.bufferCodes.push({
+      code: sample.code,
+      shiftKey: sample.shiftKey,
+      capsLock: sample.capsLock,
+    });
 
     if (this.bufferCodes.length === 1) {
       onFirstKeyCapture?.();
     }
 
-    // When the 2nd character arrives within `< 50ms`, roll back the 1st character that leaked into `<input>`
-    if (this.bufferCodes.length === 2 && !this.rolledBackFirstLeakedChar) {
+    // Trigger rollback only once the burst reaches `minBurstBeforeRollback` consecutive fast keys
+    if (
+      this.bufferCodes.length >= this.minBurstBeforeRollback &&
+      !this.rolledBackFirstLeakedChar
+    ) {
       this.rolledBackFirstLeakedChar = true;
       onRollbackFirstChar?.();
     }
 
     return {
       completedBarcode: null,
-      shouldPreventDefault: this.bufferCodes.length >= 2,
+      shouldPreventDefault: this.bufferCodes.length >= this.minBurstBeforeRollback,
     };
   }
 }

@@ -6,11 +6,14 @@
 
 #![cfg(not(target_os = "windows"))]
 
-use crate::printer::DiscoveredSystemPrinter;
+use crate::printer::{
+    validate_linux_printer_target, DiscoveredSystemPrinter, ValidatedLinuxPrinterTarget,
+};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 pub fn list_installed_system_printers() -> Vec<DiscoveredSystemPrinter> {
     let mut printers = Vec::new();
@@ -54,39 +57,58 @@ pub fn send_raw_bytes_to_usb_spooler(
     payload: &[u8],
     doc_name: &str,
 ) -> Result<usize, String> {
-    let target = printer_name.trim();
-    if target.is_empty() {
-        return Err("Printer device path or CUPS queue name is required".to_string());
-    }
-    if target.starts_with("/dev/") {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .open(target)
-            .map_err(|e| format!("Failed to open raw printer device '{target}': {e}"))?;
-        f.write_all(payload)
-            .map_err(|e| format!("Failed to write raw bytes to '{target}': {e}"))?;
-        f.flush()
-            .map_err(|e| format!("Failed to flush '{target}': {e}"))?;
-        return Ok(payload.len());
-    }
+    let validated = validate_linux_printer_target(printer_name)?;
+    let safe_doc_name: String = doc_name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let final_doc = if safe_doc_name.is_empty() || safe_doc_name.starts_with('-') {
+        "RUBE-STOCK-POS".to_string()
+    } else {
+        safe_doc_name
+    };
 
-    let mut child = Command::new("lp")
-        .args(["-d", target, "-o", "raw", "-t", doc_name])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn CUPS 'lp' for '{target}': {e}"))?;
+    match validated {
+        ValidatedLinuxPrinterTarget::DirectUsbDevice(dev_path) => {
+            const RAW_USB_CHUNK_BYTES: usize = 2048;
+            let mut f = OpenOptions::new()
+                .write(true)
+                .open(&dev_path)
+                .map_err(|e| format!("Failed to open raw printer device '{dev_path}': {e}"))?;
+            let chunks: Vec<&[u8]> = payload.chunks(RAW_USB_CHUNK_BYTES).collect();
+            for (idx, chunk) in chunks.iter().enumerate() {
+                f.write_all(chunk)
+                    .map_err(|e| format!("Failed to write raw bytes to '{dev_path}': {e}"))?;
+                f.flush()
+                    .map_err(|e| format!("Failed to flush '{dev_path}': {e}"))?;
+                if idx + 1 < chunks.len() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            Ok(payload.len())
+        }
+        ValidatedLinuxPrinterTarget::CupsQueue(queue_name) => {
+            let mut child = Command::new("lp")
+                .args(["-d", &queue_name, "-o", "raw", "-t", &final_doc, "--"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn CUPS 'lp' for '{queue_name}': {e}"))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(payload)
-            .map_err(|e| format!("Failed to stream raw job to CUPS 'lp': {e}"))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(payload)
+                    .map_err(|e| format!("Failed to stream raw job to CUPS 'lp': {e}"))?;
+            }
+            let output = child.wait_with_output().map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                let err_msg = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("CUPS raw print failed for '{queue_name}': {err_msg}"));
+            }
+            Ok(payload.len())
+        }
     }
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        let err_msg = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("CUPS raw print failed for '{target}': {err_msg}"));
-    }
-    Ok(payload.len())
 }

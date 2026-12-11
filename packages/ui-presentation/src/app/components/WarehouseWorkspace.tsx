@@ -422,28 +422,48 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
   };
 
   useEffect(() => {
+    let cancelled = false;
     if (subTab === 'PO_LANDED') {
-      void posTransport.listPoHistory(outletId).then((r) => setPoHistory(r.purchaseOrders));
+      void posTransport
+        .listPoHistory(outletId)
+        .then((r) => {
+          if (!cancelled) setPoHistory(r.purchaseOrders);
+        })
+        .catch(() => {});
       if (bootstrap.profile === 'CONSTRUCTION') {
         void posTransport
           .listVariantUomPacks()
-          .then((r) => setConstructionUomPacks(r.uomPacks))
-          .catch(() => setConstructionUomPacks([]));
+          .then((r) => {
+            if (!cancelled) setConstructionUomPacks(r.uomPacks);
+          })
+          .catch(() => {
+            if (!cancelled) setConstructionUomPacks([]);
+          });
       }
     } else if (subTab === 'STOCKTAKE_TRANSFER') {
-      void posTransport.listTransfers().then((r) => {
-        setTransfersList(r.transfers);
-        const secondary = r.outlets.find((o) => o.id !== outletId);
-        if (secondary && (!trDestOutletId || trDestOutletId === outletId)) {
-          setTrDestOutletId(secondary.id);
-        }
-      });
+      void posTransport
+        .listTransfers()
+        .then((r) => {
+          if (cancelled) return;
+          setTransfersList(r.transfers);
+          const secondary = r.outlets.find((o) => o.id !== outletId);
+          if (secondary) {
+            setTrDestOutletId((prev) => (!prev || prev === outletId ? secondary.id : prev));
+          }
+        })
+        .catch(() => {});
     } else if (subTab === 'LEDGER') {
       void posTransport
         .listInventoryLedger(outletId, ledgerVariantFilter || undefined)
-        .then((r) => setLedgerRows(r.ledger));
+        .then((r) => {
+          if (!cancelled) setLedgerRows(r.ledger);
+        })
+        .catch(() => {});
     }
-  }, [subTab, ledgerVariantFilter, outletId, trDestOutletId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrap.profile, subTab, ledgerVariantFilter, outletId]);
 
   const profileMeta = useMemo(
     () => getProfileMeta(bootstrap.profile, locale),
@@ -717,7 +737,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
 
       const activeDialogs =
         typeof document !== 'undefined'
-          ? document.querySelectorAll('[role="dialog"], [role="alertdialog"]')
+          ? document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]')
           : null;
       if (listenInCatalog && activeDialogs && activeDialogs.length > 0) {
         return;
@@ -741,6 +761,18 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         listenInCatalog &&
         target &&
         target.tagName === 'INPUT' &&
+        !isAnyCatalogScanTarget
+      ) {
+        return;
+      }
+
+      // Inside ProductVariantEditorModal: never hijack fast keystrokes or Playwright fill() on normal form inputs
+      // (only intercept direct barcode scans when focus is on the barcode field or outside inputs).
+      if (
+        listenInModal &&
+        target &&
+        target.tagName === 'INPUT' &&
+        target.id !== `${uid}-prod-barcode` &&
         !isAnyCatalogScanTarget
       ) {
         return;

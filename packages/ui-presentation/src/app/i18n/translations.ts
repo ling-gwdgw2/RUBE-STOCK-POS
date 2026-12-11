@@ -415,9 +415,9 @@ export const SETTINGS_SEARCH_KEYWORDS = {
     en: 'hil hardware simulation developer demo bench controls',
   },
   about_system: {
-    th: 'เกี่ยวกับ เวอร์ชัน ระบบ ข้อมูลระบบ',
-    lo: 'ກ່ຽວກັບ ເວີຊັນ ລະບົບ ຂໍ້ມູນລະບົບ',
-    en: 'about rube pos version sqlite ledger invariant outlet info',
+    th: 'เกี่ยวกับ เวอร์ชัน ระบบ ข้อมูลระบบ สัญญาอนุญาต ลิขสิทธิ์ ประกาศสิทธิ์',
+    lo: 'ກ່ຽວກັບ ເວີຊັນ ລະບົບ ຂໍ້ມູນລະບົບ ໃບອະນຸຍາດ ລິຂະສິດ',
+    en: 'about rube pos version sqlite ledger invariant outlet info license copyright notice polyform shield anousith rubepos',
   },
 } as const satisfies Record<string, LocalizedTriple>;
 

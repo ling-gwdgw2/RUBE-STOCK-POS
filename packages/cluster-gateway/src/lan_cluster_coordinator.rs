@@ -10,12 +10,19 @@
 
 use crate::ipc_router::NetworkOperatingMode;
 use crate::mdns_discovery::{format_mdns_txt_record, MDNS_SERVICE_TYPE};
-use crate::mtls_ca::{validate_pairing_pin_format, InternalClusterCa};
+use crate::mtls_ca::{validate_pairing_pin_format, InternalClusterCa, IssuedTerminalCert};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use rube_core_engine::db::platform_sealer::{OsPlatformSecretSealer, PlatformSecretSealer};
 use rube_core_engine::CoreEngine;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -122,6 +129,57 @@ impl Default for LanClusterCoordinatorOptions {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedClusterCaFile {
+    outlet_id: String,
+    ca_cert_pem: String,
+    ca_fingerprint_sha256_hex: String,
+    sealed_ca_key_base64: String,
+}
+
+fn write_restricted_cluster_ca_file(path: &Path, json: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create cluster CA directory: {e}"))?;
+    }
+    let tmp = path.with_extension("json.part");
+    fs::write(&tmp, json).map_err(|e| format!("Failed to write temp cluster CA file: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    fs::rename(&tmp, path).map_err(|e| format!("Failed to commit persisted cluster CA file: {e}"))?;
+    Ok(())
+}
+
+fn normalize_san_list(san_hosts_and_ips: &[String]) -> Vec<String> {
+    let mut sans = vec!["127.0.0.1".to_string(), "localhost".to_string()];
+    for ip in san_hosts_and_ips {
+        let clean = ip.trim();
+        if !clean.is_empty() && !sans.iter().any(|s| s == clean) {
+            sans.push(clean.to_string());
+        }
+    }
+    sans.sort();
+    sans
+}
+
+pub const MAX_LOGICAL_TX_LOG_FRAMES: usize = 2_000;
+const PAIRING_PIN_TTL_MS: i64 = 5 * 60 * 1_000; // R3-M01: 5-minute TTL
+const MAX_PAIRING_PIN_FAILED_ATTEMPTS: u8 = 5;  // R3-M01: Auto-close after 5 wrong guesses
+
+fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 struct CoordinatorInner {
     terminal_id: String,
     mode: NetworkOperatingMode,
@@ -129,8 +187,12 @@ struct CoordinatorInner {
     current_epoch: u64,
     global_tx_seq: u64,
     active_pairing_pin: Option<String>,
-    logical_tx_log: Vec<LogicalTransactionFrame>,
+    active_pairing_pin_expires_at_ms: i64,
+    active_pairing_pin_failed_attempts: u8,
+    logical_tx_log: VecDeque<LogicalTransactionFrame>,
     ca: Option<InternalClusterCa>,
+    leader_server_cert: Option<IssuedTerminalCert>,
+    leader_server_cert_sans: Vec<String>,
 }
 
 pub struct LanClusterCoordinator {
@@ -166,19 +228,146 @@ impl LanClusterCoordinator {
                 current_epoch: options.initial_epoch.max(1),
                 global_tx_seq: 0,
                 active_pairing_pin: None,
-                logical_tx_log: Vec::new(),
+                active_pairing_pin_expires_at_ms: 0,
+                active_pairing_pin_failed_attempts: 0,
+                logical_tx_log: VecDeque::new(),
                 ca: None,
+                leader_server_cert: None,
+                leader_server_cert_sans: Vec::new(),
             }),
         }
     }
 
+    fn cluster_ca_file_path(&self) -> PathBuf {
+        self.engine.state_dir().join("cluster-ca.json")
+    }
+
+    /// Loads the persisted, OS-sealed Cluster Root CA from `<state_dir>/cluster-ca.json`,
+    /// or generates & atomically seals a new one if none exists yet.
+    /// Never silently overwrites a corrupted/unreadable existing CA file.
+    fn load_or_create_persisted_ca(&self) -> Result<InternalClusterCa, String> {
+        let ca_path = self.cluster_ca_file_path();
+        let sealer = OsPlatformSecretSealer::new(self.engine.state_dir());
+        if ca_path.exists() {
+            let raw = fs::read_to_string(&ca_path)
+                .map_err(|e| format!("Failed to read persisted Cluster Root CA file: {e}"))?;
+            let parsed: PersistedClusterCaFile = serde_json::from_str(&raw)
+                .map_err(|e| format!("Corrupted persisted Cluster Root CA JSON: {e}"))?;
+            if parsed.outlet_id != self.outlet_id {
+                return Err(format!(
+                    "Persisted Cluster Root CA outlet mismatch (expected '{}', found '{}')",
+                    self.outlet_id, parsed.outlet_id
+                ));
+            }
+            let sealed_blob = STANDARD
+                .decode(parsed.sealed_ca_key_base64.as_bytes())
+                .map_err(|e| format!("Invalid base64 in persisted Cluster Root CA key: {e}"))?;
+            let plain_bytes = sealer
+                .unseal_bytes(&sealed_blob)
+                .map_err(|e| format!("Failed to unseal persisted Cluster Root CA key: {e}"))?;
+            let key_pem = Zeroizing::new(
+                String::from_utf8(plain_bytes.to_vec())
+                    .map_err(|e| format!("Invalid UTF-8 in unsealed Cluster Root CA key: {e}"))?,
+            );
+            return InternalClusterCa::from_persisted_pem(
+                &self.outlet_id,
+                &parsed.ca_cert_pem,
+                &key_pem,
+                &parsed.ca_fingerprint_sha256_hex,
+            );
+        }
+
+        let ca = InternalClusterCa::generate(&self.outlet_id)?;
+        let key_pem = ca.ca_private_key_pem();
+        let sealed = sealer
+            .seal_bytes(key_pem.as_bytes())
+            .map_err(|e| format!("Failed to OS-seal Cluster Root CA private key: {e}"))?;
+        let record = PersistedClusterCaFile {
+            outlet_id: self.outlet_id.clone(),
+            ca_cert_pem: ca.ca_cert_pem().to_string(),
+            ca_fingerprint_sha256_hex: ca.ca_fingerprint_sha256_hex().to_string(),
+            sealed_ca_key_base64: STANDARD.encode(sealed),
+        };
+        let json = serde_json::to_string_pretty(&record)
+            .map_err(|e| format!("Failed to serialize persisted Cluster Root CA: {e}"))?;
+        write_restricted_cluster_ca_file(&ca_path, &json)?;
+        Ok(ca)
+    }
+
+    fn lock_inner(&self) -> Result<std::sync::MutexGuard<'_, CoordinatorInner>, String> {
+        self.inner
+            .lock()
+            .map_err(|_| "HTTP 500 Internal cluster coordinator state lock poisoned".to_string())
+    }
+
     pub fn get_operating_mode(&self) -> NetworkOperatingMode {
-        self.inner.lock().expect("cluster lock").mode
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mode
     }
 
     pub fn enable_multi_terminal_lan_cluster(&self) {
-        self.inner.lock().expect("cluster lock").mode =
-            NetworkOperatingMode::MultiTerminalLanCluster;
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mode = NetworkOperatingMode::MultiTerminalLanCluster;
+    }
+
+    pub fn disable_lan_cluster_to_standalone(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.mode = NetworkOperatingMode::StandaloneIpcOnly;
+        g.active_pairing_pin = None;
+        g.active_pairing_pin_expires_at_ms = 0;
+        g.active_pairing_pin_failed_attempts = 0;
+    }
+
+    pub fn outlet_id(&self) -> &str {
+        &self.outlet_id
+    }
+
+    /// Initializes (or loads persisted) Internal Root CA (ECDSA P-256) and issues/caches the
+    /// Leader's mTLS server certificate with the given LAN SAN IPs/hostnames.
+    /// Automatically re-issues the leaf server cert under the same Root CA if SANs change (DHCP).
+    pub fn ensure_leader_tls_identity(
+        &self,
+        san_hosts_and_ips: &[String],
+    ) -> Result<(IssuedTerminalCert, String), String> {
+        let mut g = self.lock_inner()?;
+        if g.ca.is_none() {
+            g.ca = Some(self.load_or_create_persisted_ca()?);
+        }
+        let ca_fp = g
+            .ca
+            .as_ref()
+            .ok_or_else(|| "Cluster Root CA failed to initialize".to_string())?
+            .ca_fingerprint_sha256_hex()
+            .to_string();
+        let sans = normalize_san_list(san_hosts_and_ips);
+        if let Some(ref existing) = g.leader_server_cert {
+            if g.leader_server_cert_sans == sans {
+                return Ok((existing.clone(), ca_fp));
+            }
+        }
+        let term_id = g.terminal_id.clone();
+        let issued = g
+            .ca
+            .as_ref()
+            .ok_or_else(|| "Cluster Root CA failed to initialize".to_string())?
+            .issue_terminal_certificate(&self.outlet_id, &term_id, sans.clone())?;
+        g.leader_server_cert = Some(issued.clone());
+        g.leader_server_cert_sans = sans;
+        Ok((issued, ca_fp))
+    }
+
+    /// Verifies that an incoming mTLS client certificate SHA-256 DER fingerprint belongs
+    /// to an active paired follower terminal pinned in SQLCipher `pos_terminals`.
+    pub fn verify_paired_client_cert_fingerprint(
+        &self,
+        fingerprint_sha256: &str,
+    ) -> Result<Option<(String, String)>, String> {
+        self.engine
+            .lookup_paired_cluster_terminal_by_fingerprint(&self.outlet_id, fingerprint_sha256)
     }
 
     pub fn should_bind_tcp_listener(&self) -> bool {
@@ -186,24 +375,37 @@ impl LanClusterCoordinator {
     }
 
     pub fn get_role_state(&self) -> ClusterNodeRoleState {
-        self.inner.lock().expect("cluster lock").role_state
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .role_state
     }
 
     pub fn get_current_epoch(&self) -> u64 {
-        self.inner.lock().expect("cluster lock").current_epoch
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .current_epoch
     }
 
     pub fn get_terminal_id(&self) -> String {
-        self.inner.lock().expect("cluster lock").terminal_id.clone()
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .terminal_id
+            .clone()
     }
 
     pub fn get_global_tx_seq(&self) -> u64 {
-        self.inner.lock().expect("cluster lock").global_tx_seq
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .global_tx_seq
     }
 
     /// Enforces Epoch Fencing before executing any write on a Leader node.
     pub fn assert_write_allowed_on_leader(&self) -> Result<(), String> {
-        let g = self.inner.lock().expect("cluster lock");
+        let g = self.lock_inner()?;
         match g.role_state {
             ClusterNodeRoleState::ActiveLeader => Ok(()),
             ClusterNodeRoleState::ReadOnlyQuarantine => Err(format!(
@@ -218,7 +420,7 @@ impl LanClusterCoordinator {
     }
 
     pub fn build_mdns_leader_advertisement(&self, ip_address: &str, port: u16) -> MdnsServicePacket {
-        let g = self.inner.lock().expect("cluster lock");
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         MdnsServicePacket {
             service_type: MDNS_SERVICE_TYPE.to_string(),
             ip_address: ip_address.to_string(),
@@ -266,7 +468,10 @@ impl LanClusterCoordinator {
         if !validate_pairing_pin_format(&pin) {
             return Err("Pairing PIN must be exactly 6 ASCII digits".to_string());
         }
-        self.inner.lock().expect("cluster lock").active_pairing_pin = Some(pin.clone());
+        let mut g = self.lock_inner()?;
+        g.active_pairing_pin = Some(pin.clone());
+        g.active_pairing_pin_expires_at_ms = now_epoch_ms().saturating_add(PAIRING_PIN_TTL_MS);
+        g.active_pairing_pin_failed_attempts = 0;
         Ok(pin)
     }
 
@@ -277,23 +482,63 @@ impl LanClusterCoordinator {
         self.assert_write_allowed_on_leader()?;
 
         let (epoch, issued) = {
-            let mut g = self.inner.lock().expect("cluster lock");
+            let mut g = self.lock_inner()?;
+            let now_ms = now_epoch_ms();
+            if g.active_pairing_pin.is_some()
+                && g.active_pairing_pin_expires_at_ms > 0
+                && now_ms > g.active_pairing_pin_expires_at_ms
+            {
+                g.active_pairing_pin = None;
+                g.active_pairing_pin_expires_at_ms = 0;
+                g.active_pairing_pin_failed_attempts = 0;
+                return Err(
+                    "HTTP 401 Pairing window expired (5-minute TTL) — please open a new pairing window"
+                        .to_string(),
+                );
+            }
             let Some(ref expected_pin) = g.active_pairing_pin else {
                 return Err("HTTP 401 Pairing window is closed or PIN format is invalid".to_string());
             };
             if !validate_pairing_pin_format(&input.submitted_pin) {
+                g.active_pairing_pin_failed_attempts =
+                    g.active_pairing_pin_failed_attempts.saturating_add(1);
+                if g.active_pairing_pin_failed_attempts >= MAX_PAIRING_PIN_FAILED_ATTEMPTS {
+                    g.active_pairing_pin = None;
+                    g.active_pairing_pin_expires_at_ms = 0;
+                    g.active_pairing_pin_failed_attempts = 0;
+                    return Err(
+                        "HTTP 429 Pairing window automatically closed after 5 failed PIN attempts"
+                            .to_string(),
+                    );
+                }
                 return Err("HTTP 401 Pairing window is closed or PIN format is invalid".to_string());
             }
             if !bool::from(expected_pin.as_bytes().ct_eq(input.submitted_pin.as_bytes())) {
+                g.active_pairing_pin_failed_attempts =
+                    g.active_pairing_pin_failed_attempts.saturating_add(1);
+                if g.active_pairing_pin_failed_attempts >= MAX_PAIRING_PIN_FAILED_ATTEMPTS {
+                    g.active_pairing_pin = None;
+                    g.active_pairing_pin_expires_at_ms = 0;
+                    g.active_pairing_pin_failed_attempts = 0;
+                    return Err(
+                        "HTTP 429 Pairing window automatically closed after 5 failed PIN attempts"
+                            .to_string(),
+                    );
+                }
                 return Err("HTTP 401 Invalid 6-digit mTLS Pairing PIN".to_string());
             }
             // Consume single-use pairing PIN
             g.active_pairing_pin = None;
+            g.active_pairing_pin_expires_at_ms = 0;
+            g.active_pairing_pin_failed_attempts = 0;
 
             if g.ca.is_none() {
-                g.ca = Some(InternalClusterCa::generate(&self.outlet_id)?);
+                g.ca = Some(self.load_or_create_persisted_ca()?);
             }
-            let ca = g.ca.as_ref().expect("CA initialized");
+            let ca = g
+                .ca
+                .as_ref()
+                .ok_or_else(|| "Cluster Root CA failed to initialize".to_string())?;
             let mut sans = vec!["localhost".to_string(), "127.0.0.1".to_string()];
             let clean_ip = input.ip_address.trim();
             if !clean_ip.is_empty() && !sans.iter().any(|s| s == clean_ip) {
@@ -339,7 +584,7 @@ impl LanClusterCoordinator {
         self.assert_write_allowed_on_leader()?;
 
         let frame = {
-            let mut g = self.inner.lock().expect("cluster lock");
+            let mut g = self.lock_inner()?;
             g.global_tx_seq += 1;
             let frame = LogicalTransactionFrame {
                 global_tx_seq: g.global_tx_seq,
@@ -349,7 +594,10 @@ impl LanClusterCoordinator {
                 reference_id: reference_id.to_string(),
                 committed_at: current_epoch_iso(),
             };
-            g.logical_tx_log.push(frame.clone());
+            while g.logical_tx_log.len() >= MAX_LOGICAL_TX_LOG_FRAMES {
+                g.logical_tx_log.pop_front();
+            }
+            g.logical_tx_log.push_back(frame.clone());
             frame
         };
 
@@ -364,7 +612,7 @@ impl LanClusterCoordinator {
     pub fn get_missing_logical_tx_frames_since(&self, last_seq: u64) -> Vec<LogicalTransactionFrame> {
         self.inner
             .lock()
-            .expect("cluster lock")
+            .unwrap_or_else(|e| e.into_inner())
             .logical_tx_log
             .iter()
             .filter(|f| f.global_tx_seq > last_seq)
@@ -377,7 +625,7 @@ impl LanClusterCoordinator {
         new_leader_terminal_id: Option<&str>,
     ) -> Result<LeaderPromotionOutcome, String> {
         let (leader_id, next_epoch) = {
-            let mut g = self.inner.lock().expect("cluster lock");
+            let mut g = self.lock_inner()?;
             if g.role_state == ClusterNodeRoleState::ReadOnlyQuarantine {
                 return Err(
                     "Quarantined node cannot self-promote to Active Leader without recovery"
@@ -411,7 +659,7 @@ impl LanClusterCoordinator {
     ) -> Result<ClusterNodeRoleState, String> {
         let mut quarantine_audit: Option<(String, u64)> = None;
         let next_role = {
-            let mut g = self.inner.lock().expect("cluster lock");
+            let mut g = self.lock_inner()?;
             if peer_leader_terminal_id == g.terminal_id {
                 return Ok(g.role_state);
             }
@@ -436,5 +684,40 @@ impl LanClusterCoordinator {
         }
 
         Ok(next_role)
+    }
+
+    /// CRIT-03: Owner-authorized recovery from `ReadOnlyQuarantine`.
+    /// Advances `cluster_epoch` by 1, transitions back to `ActiveLeader`, updates `pos_terminals`,
+    /// and logs `'SPLIT_BRAIN_QUARANTINE_RECOVERED'` into SQLCipher `security_audit_logs`.
+    pub fn recover_from_quarantine(
+        &self,
+        actor_user_id: &str,
+    ) -> Result<LeaderPromotionOutcome, String> {
+        let (leader_id, prev_epoch, next_epoch) = {
+            let mut g = self.lock_inner()?;
+            if g.role_state != ClusterNodeRoleState::ReadOnlyQuarantine {
+                return Err(
+                    "HTTP 409 Conflict: Node is not in READ_ONLY_QUARANTINE state".to_string(),
+                );
+            }
+            let prev = g.current_epoch;
+            g.current_epoch = prev.saturating_add(1);
+            g.role_state = ClusterNodeRoleState::ActiveLeader;
+            (g.terminal_id.clone(), prev, g.current_epoch)
+        };
+
+        self.engine
+            .promote_cluster_leader_terminal(&self.outlet_id, &leader_id, next_epoch)?;
+        self.engine.record_split_brain_quarantine_recovery_audit(
+            actor_user_id,
+            &leader_id,
+            prev_epoch,
+            next_epoch,
+        )?;
+
+        Ok(LeaderPromotionOutcome {
+            new_leader_terminal_id: leader_id,
+            new_cluster_epoch: next_epoch,
+        })
     }
 }

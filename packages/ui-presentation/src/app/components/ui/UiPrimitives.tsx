@@ -255,6 +255,18 @@ export function handleModalFocusTrapKeyDown(
   }
 }
 
+const openNativeDialogStack: HTMLDialogElement[] = [];
+
+function syncNativeDialogTopmostAttr(): void {
+  const top =
+    openNativeDialogStack.length > 0
+      ? openNativeDialogStack[openNativeDialogStack.length - 1]
+      : null;
+  for (const dlg of openNativeDialogStack) {
+    dlg.setAttribute('data-rube-modal-topmost', dlg === top ? 'true' : 'false');
+  }
+}
+
 /**
  * Shared hook that synchronizes a native `<dialog>` element with React `open` state
  * using `showModal()`, native top-layer focus/inert management, `cancel` interception,
@@ -275,6 +287,15 @@ function useNativeModalDialog(
     const dialog = dialogRef.current;
     if (!dialog) return;
 
+    const removeFromStack = () => {
+      const idx = openNativeDialogStack.indexOf(dialog);
+      if (idx >= 0) {
+        openNativeDialogStack.splice(idx, 1);
+      }
+      dialog.removeAttribute('data-rube-modal-topmost');
+      syncNativeDialogTopmostAttr();
+    };
+
     if (open) {
       if (!dialog.open) {
         try {
@@ -283,9 +304,20 @@ function useNativeModalDialog(
           dialog.setAttribute('open', '');
         }
       }
-    } else if (dialog.open) {
+      const existingIdx = openNativeDialogStack.indexOf(dialog);
+      if (existingIdx >= 0) {
+        openNativeDialogStack.splice(existingIdx, 1);
+      }
+      openNativeDialogStack.push(dialog);
+      syncNativeDialogTopmostAttr();
+      return removeFromStack;
+    }
+
+    if (dialog.open) {
       dialog.close();
     }
+    removeFromStack();
+    return undefined;
   }, [dialogRef, open]);
 
   useEffect(() => {
@@ -375,6 +407,8 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   return (
     <dialog
       ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
       open={isSsr ? true : undefined}
       data-rube-modal-backdrop="true"
       aria-labelledby={labelledBy}
@@ -429,6 +463,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   return (
     <dialog
       ref={dialogRef}
+      role="alertdialog"
+      aria-modal="true"
       open={isSsr ? true : undefined}
       data-rube-modal-backdrop="true"
       aria-labelledby={titleId}

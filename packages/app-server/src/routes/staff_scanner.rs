@@ -11,7 +11,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rube_core_engine::repositories::epoch_millis_now;
 use rube_core_engine::repositories::staff_scanner::{
-    ApproveStaffDraftPatch, StaffDraftFilter, UpdateStaffScannerConfigInput,
+    StaffDraftFilter, UpdateStaffScannerConfigInput,
 };
 use rube_core_engine::repositories::types::UpsertCatalogVariantInput;
 use rube_shared_contracts::construction::{
@@ -437,6 +437,7 @@ fn approve_single_draft(
             is_composite: matched_existing.map(|e| e.base.is_composite),
             use_production: matched_existing.map(|e| e.base.use_production),
             is_weighted_scale: matched_existing.map(|e| e.base.is_weighted_scale),
+            track_stock: matched_existing.and_then(|e| e.base.track_stock),
             low_stock_threshold_milli: matched_existing.map(|e| e.low_stock_threshold_milli),
             optimal_stock_milli: matched_existing.map(|e| e.optimal_stock_milli),
             active: Some(matched_existing.map(|e| e.active).unwrap_or(true)),
@@ -462,15 +463,29 @@ fn approve_single_draft(
             performed_by_user_id: Some(actor_user_id.to_string()),
         };
 
-        let upserted = state.ipc.upsert_catalog_variant(upsert_input)?;
+        // Read pending photo BEFORE atomic approval so draft image is available for post-commit disk save
+        let pending_photo_data_url = state
+            .engine
+            .read_staff_pending_draft_image_data_url(&fresh.draft_id)
+            .ok()
+            .flatten();
+
+        // Single atomic SQLite transaction: verify PENDING -> upsert variant + MAC stock -> mark APPROVED
+        let (mut updated_draft, upserted) = state.ipc.approve_staff_draft_atomic(
+            &fresh.draft_id,
+            actor_user_id,
+            upsert_input,
+            Some(resolved_cat_name),
+            Some(cost_micro_baht),
+            Some(receive_qty_milli),
+            Some(notes),
+        )?;
 
         let mut image_save_warning: Option<String> = None;
-        if let Ok(Some(photo_data_url)) =
-            state.engine.read_staff_pending_draft_image_data_url(&fresh.draft_id)
-        {
+        if let Some(ref photo_data_url) = pending_photo_data_url {
             if let Err(err) = state.media.save_or_remove_product_image(
                 &upserted.base.id,
-                Some(&photo_data_url),
+                Some(photo_data_url),
                 actor_user_id,
             ) {
                 image_save_warning = Some(localize_server_message(&err, locale));
@@ -489,24 +504,12 @@ fn approve_single_draft(
             .and_then(|v| v.as_str())
             .map(str::to_string);
 
-        let updated_draft = state.engine.mark_staff_draft_approved(
-            &fresh.draft_id,
-            actor_user_id,
-            &upserted.base.id,
-            approved_img_url,
-            Some(ApproveStaffDraftPatch {
-                outlet_id: Some(target_outlet_id),
-                item_name: Some(upserted.base.item_name),
-                sku: Some(upserted.base.sku),
-                category_id: upserted.category_id,
-                category_name: Some(resolved_cat_name),
-                unit_name: Some(upserted.base.unit_name),
-                price_satang: Some(upserted.base.price_satang),
-                cost_micro_baht: Some(cost_micro_baht),
-                receive_qty_milli: Some(receive_qty_milli),
-                notes: Some(notes),
-            }),
-        )?;
+        if let Ok(Some(finalized)) = state
+            .ipc
+            .finalize_staff_draft_approved_image(&fresh.draft_id, approved_img_url)
+        {
+            updated_draft = finalized;
+        }
 
         let mut out = serde_json::json!({
             "draft": updated_draft,

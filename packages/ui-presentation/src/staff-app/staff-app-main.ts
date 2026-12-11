@@ -728,6 +728,7 @@ function bootStaffScannerApp(): void {
     try {
       res = await fetch(path, {
         ...init,
+        credentials: 'same-origin',
         headers,
         signal: timeoutController.signal,
       });
@@ -746,6 +747,7 @@ function bootStaffScannerApp(): void {
 
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.status === 401 && path !== '/staff-api/pair') {
+      const hadActiveSession = Boolean(session || token);
       token = '';
       session = null;
       sessionLoadFailedNetwork = false;
@@ -757,7 +759,9 @@ function bootStaffScannerApp(): void {
       stopCamera();
       resetForm();
       render();
-      showBanner(tr('revokedNotice'), 'error');
+      if (hadActiveSession) {
+        showBanner(tr('revokedNotice'), 'error');
+      }
       throw new Error(String(data.error || 'Unauthorized'));
     }
     if (!res.ok) {
@@ -1278,15 +1282,21 @@ function bootStaffScannerApp(): void {
         savedPairDeviceName = deviceName;
         if (btn) btn.disabled = true;
         try {
-          const res = await apiFetch<{ deviceToken: string }>('/staff-api/pair', {
+          const res = await apiFetch<{ deviceToken?: string }>('/staff-api/pair', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ pairingCode, deviceName }),
           });
-          token = res.deviceToken;
+          // R3-M02: Pure-Rust server authenticates via HttpOnly cookie (no deviceToken in JSON);
+          // retain optional localStorage fallback only when legacy TS server supplies deviceToken.
+          token = typeof res.deviceToken === 'string' ? res.deviceToken : '';
           savedPairCode = '';
           try {
-            window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+            if (token) {
+              window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+            } else {
+              window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+            }
             window.localStorage.setItem(STAFF_NAME_STORAGE_KEY, deviceName);
           } catch {
             // ignore
@@ -1707,22 +1717,21 @@ function bootStaffScannerApp(): void {
   };
 
   const loadSession = async () => {
-    if (!token) {
-      sessionLoadFailedNetwork = false;
-      render();
-      return;
-    }
     try {
       const payload = await apiFetch<StaffSessionPayload>('/staff-api/session');
       session = payload;
       sessionLoadFailedNetwork = false;
       render();
     } catch (err) {
-      // Only show reconnect view when token is still intact (i.e. NOT 401 unauthorized/revoked).
-      if (token) {
+      // Only show reconnect view when session failed due to network error (not unauthenticated 401).
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg !== 'Unauthorized' && (session || token)) {
         sessionLoadFailedNetwork = true;
         render();
-        showBanner(err instanceof Error ? err.message : String(err), 'error');
+        showBanner(msg, 'error');
+      } else {
+        sessionLoadFailedNetwork = false;
+        render();
       }
     }
   };

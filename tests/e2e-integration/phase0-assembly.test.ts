@@ -23,6 +23,11 @@ import {
   verifyOfflineBotSlipMiniQr,
   VirtualHardwareBench,
 } from '../../packages/hal-drivers/src/index.ts';
+import {
+  computeCrc16CcittHex,
+  formatEmvTlv,
+  tryFormatEmvTlv,
+} from '../../packages/shared-contracts/src/lao-payment.ts';
 import { PhysicalScannerStreamBuffer } from '../../packages/ui-presentation/src/hooks/usePhysicalScanner.ts';
 import { resolveProfileFeatureFlags } from '../../packages/ui-presentation/src/profiles/profile-config.ts';
 
@@ -179,6 +184,24 @@ describe('Phase 0 Integration Assembly Checkpoint (v3.1)', () => {
     const truncatedSlip = '00410006000001010300402252026110512345';
     const invalidTlvCheck = verifyOfflineBotSlipMiniQr(truncatedSlip, 6_500, usedSlips);
     assert.equal(invalidTlvCheck.validFormat, false);
+
+    // L4 Parity: EMVCo TLV <= 99-byte guard + multi-tag BOT Mini-QR (`5102TH9104<CRC16>`) validation
+    const oversized = 'A'.repeat(120);
+    assert.equal(formatEmvTlv('59', oversized).slice(0, 4), '5999');
+    assert.equal(formatEmvTlv('59', oversized).length, 4 + 99);
+    assert.throws(() => tryFormatEmvTlv('59', oversized), /exceeds maximum 99 bytes/);
+
+    const botPrefix51 = '0033000600000101030040212BOTTS51910005102TH9104';
+    const validMultiTagBot = `${botPrefix51}${computeCrc16CcittHex(botPrefix51)}`;
+    const corruptMultiTagBot = `${botPrefix51}FFFF`;
+    assert.equal(
+      verifyOfflineBotSlipMiniQr(validMultiTagBot, 6_500, new Set()).validFormat,
+      true
+    );
+    assert.equal(
+      verifyOfflineBotSlipMiniQr(corruptMultiTagBot, 6_500, new Set()).validFormat,
+      false
+    );
   });
 
   it('6. Simulates UPS Power-Loss checkpoint and 14-Shift USB Ring-Buffer rotation', () => {

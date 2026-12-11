@@ -11,6 +11,8 @@ pub const SCALE_SATANG: i128 = 100;
 pub const SCALE_MICRO_BAHT: i128 = 1_000_000;
 pub const SCALE_BASIS_POINTS: i128 = 10_000;
 pub const SATANG_TO_MICRO_BAHT: i128 = 10_000;
+/// Exact JavaScript `Number.MAX_SAFE_INTEGER` (2^53 - 1) boundary for lossless JSON IPC transport.
+pub const JS_MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum FixedPointError {
@@ -18,6 +20,8 @@ pub enum FixedPointError {
     DivisionByZero,
     #[error("Fixed-point result {0} overflows 64-bit signed integer (i64)")]
     OverflowI64(i128),
+    #[error("Fixed-point result {0} exceeds JavaScript Number.MAX_SAFE_INTEGER (2^53 - 1)")]
+    OverflowJsSafeInt(i64),
     #[error("Invalid non-positive quantity: {0}")]
     NonPositiveQuantity(i64),
     #[error("Invalid negative cost or amount: {0}")]
@@ -61,6 +65,22 @@ pub fn round_div_i128(numerator: i128, denominator: i128) -> Result<i128, FixedP
 pub fn round_div_to_i64(numerator: i128, denominator: i128) -> Result<i64, FixedPointError> {
     let val = round_div_i128(numerator, denominator)?;
     i64::try_from(val).map_err(|_| FixedPointError::OverflowI64(val))
+}
+
+/// Returns true iff `val` can be represented losslessly as an IEEE-754 JSON Number (`|val| <= 2^53 - 1`).
+#[inline]
+pub const fn is_js_safe_i64(val: i64) -> bool {
+    val >= -JS_MAX_SAFE_INTEGER && val <= JS_MAX_SAFE_INTEGER
+}
+
+/// Asserts that `val` fits within JavaScript `Number.MAX_SAFE_INTEGER` (`[-2^53+1, 2^53-1]`).
+#[inline]
+pub fn assert_js_safe_i64(val: i64) -> Result<i64, FixedPointError> {
+    if is_js_safe_i64(val) {
+        Ok(val)
+    } else {
+        Err(FixedPointError::OverflowJsSafeInt(val))
+    }
 }
 
 #[cfg(test)]

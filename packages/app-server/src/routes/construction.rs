@@ -493,7 +493,16 @@ async fn upsert_customer_handler(
         .unwrap_or(false)
     {
         let mgr = state
-            .resolve_optional_override_approver(&headers, session_user.as_ref())
+            .resolve_optional_override_approver_for_scopes(
+                &headers,
+                session_user.as_ref(),
+                Some(&[
+                    "CUSTOMER_CREDIT_OVERRIDE",
+                    "CREDIT_LIMIT",
+                    "UPSERT_CUSTOMER",
+                    "CONSTRUCTION_OVERRIDE",
+                ]),
+            )
             .map_err(|e| ApiError::from_message(e, locale))?;
         if mgr.is_none() {
             let existing = body
@@ -826,7 +835,17 @@ async fn upsert_quotation_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let mgr = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&[
+                "QUOTATION_OVERRIDE",
+                "QUOTATION",
+                "DISCOUNT",
+                "PRICE_OVERRIDE",
+                "CONSTRUCTION_OVERRIDE",
+            ]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let allow_override = mgr.is_some()
         || (!state.enforce_api_session_auth && session_user.is_none());
@@ -1061,7 +1080,11 @@ async fn update_delivery_status_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let mgr = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&["CANCEL_DELIVERY", "DELIVERY_OVERRIDE", "CONSTRUCTION_OVERRIDE"]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let allow_cancel = session_user.is_none()
         || matches!(
@@ -1178,7 +1201,11 @@ async fn record_ar_payment_handler(
         .unwrap_or_else(|| state.default_outlet_id.clone());
     let terminal_id = state.resolve_terminal_id(&headers, body.terminal_id.as_deref());
     let mgr = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&["AR_PAYMENT", "DISCOUNT", "CONSTRUCTION_OVERRIDE"]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?;
     if body.shift_id.is_none() {
         let _ = state
@@ -1254,7 +1281,11 @@ async fn reverse_ar_payment_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let Some(mgr_id) = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&["AR_PAYMENT_REVERSAL", "CONSTRUCTION_OVERRIDE"]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?
     else {
         return Err(ApiError::from_message(
@@ -1266,6 +1297,10 @@ async fn reverse_ar_payment_handler(
         .outlet_id
         .unwrap_or_else(|| state.default_outlet_id.clone());
     let terminal_id = state.resolve_terminal_id(&headers, body.terminal_id.as_deref());
+    let slip_hashes_to_evict = state
+        .ipc
+        .list_ar_payment_slip_hashes(&body.ar_payment_id)
+        .unwrap_or_default();
     let reversal = state
         .ipc
         .reverse_ar_payment(ReverseArPaymentInput {
@@ -1281,6 +1316,7 @@ async fn reverse_ar_payment_handler(
             authorized_by_manager_id: mgr_id,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
+    state.evict_slip_hashes(&slip_hashes_to_evict);
     Ok(Json(serde_json::json!({ "reversal": reversal })))
 }
 
@@ -1455,7 +1491,11 @@ async fn create_return_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let Some(mgr_id) = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&["SALES_RETURN", "CREDIT_NOTE", "CONSTRUCTION_OVERRIDE"]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?
     else {
         return Err(ApiError::from_message(
@@ -1523,7 +1563,11 @@ async fn reverse_return_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let Some(mgr_id) = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&["CREDIT_NOTE_REVERSAL", "SALES_RETURN", "CONSTRUCTION_OVERRIDE"]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?
     else {
         return Err(ApiError::from_message(

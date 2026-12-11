@@ -14,6 +14,7 @@ pub mod assets;
 pub mod auth_rbac;
 pub mod auto_update;
 pub mod cloud_sync;
+pub mod cluster_mtls_listener;
 pub mod error_i18n;
 pub mod guest_qr_listener;
 pub mod media_usb_reports;

@@ -317,7 +317,7 @@ RUBE-STOCK-POS/
 
 ### 5.2 โครงสร้างตารางฐานข้อมูลทั้งหมด (57 Encrypted Tables + 4 Immutable Triggers)
 
-> **คำเตือนสำคัญสำหรับนักพัฒนา:** ไฟล์ `packages/core-engine/migrations/0001_initial_v3_1_schema.sql` ถูกล็อก Checksum ด้วย SHA-256 (`866a600d3e5eaf0351712c2e7d3085dc6abd68f39f800a1dc7d7ada1895b8d37`) ใน `0001_initial_v3_1_schema.sha256` **ห้ามแก้ไขไฟล์ `0001` โดยตรง** การเพิ่มข้อมูลรุ่นใหม่ให้เก็บใน `store_config` (ลงลายเซ็น `HMAC-SHA256` สำหรับค่าสำคัญ) หรือสร้างไฟล์ Migration ใหม่แบบ Additive (`0004_*.sql`) พร้อม `CREATE TABLE IF NOT EXISTS`
+> **คำเตือนสำคัญสำหรับนักพัฒนา:** ไฟล์ `packages/core-engine/migrations/0001_initial_v3_1_schema.sql` ถูกล็อก Checksum ด้วย SHA-256 (`866a600d3e5eaf0351712c2e7d3085dc6abd68f39f800a1dc7d7ada1895b8d37`) ใน `0001_initial_v3_1_schema.sha256` **ห้ามแก้ไขไฟล์ `0001` โดยตรง** การเพิ่มข้อมูลรุ่นใหม่ให้เก็บใน `store_config` (ลงลายเซ็น `HMAC-SHA256` สำหรับค่าสำคัญ) หรือสร้างไฟล์ Migration ใหม่แบบ Additive (`0005_*.sql`) พร้อม `CREATE TABLE IF NOT EXISTS` และอัปเดต checksum ใน `verify-schema-checksum.mjs`
 
 | กลุ่มตาราง | ไฟล์ Migration & รายชื่อตาราง | หน้าที่หลัก |
 |---|---|---|
@@ -558,25 +558,27 @@ sequenceDiagram
 | `npm run tauri:dev` | รันแอป Desktop Rust + SQLCipher + WebView2 แบบเต็มรูปแบบ (In-Memory `rubeipc://`) |
 | `npm run start:headless` | รันเซิร์ฟเวอร์ Pure-Rust Headless (`rube-pos-headless`) ที่ `127.0.0.1:4173` (ใช้คู่กับ `npm run dev:ui` หรือรันบน Linux Server) |
 | `npm run dev:ui` | เปิด Vite HMR Dev Server (`:5173`) พร้อม Proxy `/api` ไปที่ `rube-pos-headless` (`:4173`) |
-| `npm run build:ui` | คอมไพล์ Guest Bundle + Staff Bundle + React 19 Production Bundle (`sourcemap: false`) |
-| `npm run test:rust` | รันชุดทดสอบ Rust ทั้ง Workspace (`cargo test --workspace` — **72 Tests** ครบทั้ง 6 Crates) |
+| `npm run build:ui` | คอมไพล์ Guest Bundle + Staff Bundle + ซิงก์เข้า `packages/app-server/assets/` อัตโนมัติ + React 19 Production Bundle (`sourcemap: false`) |
+| `npm run typecheck:ui` | ตรวจชนิดข้อมูล TypeScript ของ UI หลัก (`packages/ui-presentation/tsconfig.json`) |
+| `npm run test:rust` | รันชุดทดสอบ Rust ทั้ง Workspace (`cargo test --workspace` — **102 Tests** ครบทั้ง 6 Crates, 0 warnings) |
+| `npm run test:rust:blackbox` | รัน Black-Box HTTP E2E กับไบนารี `rube-pos-headless` จริงบน ephemeral port (`tests/e2e-integration/rust-headless-blackbox.test.ts`) |
 | `npm run build:desktop` | Build UI + คอมไพล์ Release Single Binary `target/release/rube-stock-pos-desktop.exe` |
-| `npm run build:headless` | คอมไพล์ Release Headless Binary `target/release/rube-pos-headless.exe` (~8.71 MB) |
-| `npm run build:installer` | สร้างตัวติดตั้ง Windows ครบชุด (`Setup.exe` ~6.6 MB, `AirGapped.msi`, `DesktopShell.exe`) ใน `dist-installer/` |
-| `npm run verify:pr-gatekeeping` | **บังคับรันก่อน PR:** ตรวจครบทั้ง 5 กฎ (0 Float/parseFloat, Rust↔TS Parity, Schema SHA-256, SQLCipher Feature, Single-Binary IP Hardening) |
-| `npm run verify:schema` | ตรวจ SHA-256 ของ `0001_initial_v3_1_schema.sql` (34 ตาราง + 4 Immutable Triggers) |
+| `npm run build:headless` | คอมไพล์ Release Headless Binary `target/release/rube-pos-headless.exe` (~9.9 MB) |
+| `npm run build:installer` | สร้างตัวติดตั้ง Windows ครบชุด (`Setup.exe` ~7 MB ใช้ Win32 COM `IShellLinkW`, `AirGapped.msi`, `DesktopShell.exe`) ใน `dist-installer/` |
+| `npm run verify:pr-gatekeeping` | **บังคับรันก่อน PR:** ตรวจครบทั้ง 5 กฎ (0 Float/parseFloat, Rust↔TS Parity, 4 Migration SHA-256 Locks, SQLCipher Root/Member/Lock, Single-Binary IP Hardening) |
+| `npm run verify:schema` | ตรวจ SHA-256 + จำนวนตาราง/Immutable Triggers ครบทั้ง 4 Migrations (`0001` 34 ตาราง + 4 Triggers, `0002` 19 ตาราง + 10 Triggers, `0003` 4 ตาราง, `0004` 2 ตาราง + 2 Triggers) |
 | `npm run verify:hardening` | ตรวจ Production UI (0 `.map`), สแกนไบนารี Release (0 plaintext `obfstr!` secrets), รัน `--check-only` SQLCipher test, และตรวจ `dist-installer/` (0 `.ts`/`.js`/`.sql`/`.pdb`/`node.exe`) |
-| `npm test` | รันชุดทดสอบ Legacy Node/TS Regression Tests (Property Invariants + Phase 0–13 + HIL) |
+| `npm test` | รันชุดทดสอบ Legacy Node/TS Regression Tests (**114 Tests** across 13 suites: Property Invariants + Phase 0–13 + HIL + Golden Contract Parity) |
 | `npm run portal:dev` / `portal:build` | พัฒนา / Build เว็บพอร์ทัลและ Owner Companion PWA (`apps/web-portal`) |
 | `npm run test:firebase:unit` / `emulator` | ทดสอบ Firebase Functions v2 และ Firestore Security Rules |
 
 ### 12.3 กฎ 5 ข้อของ PR Gatekeeping (`scripts/verify-pr-gatekeeping.mjs`)
 
-1. **Rule 1 — Zero Float & Mandatory `i128`/`BigInt` Math:** ห้ามมี `f32`/`f64` ใน `packages/**/*.rs` และห้ามมี `parseFloat()` ใน `packages/**/*.ts` พร้อมยืนยัน `round_div_i128` และ `roundDivBigInt`
+1. **Rule 1 — Zero Float & Mandatory `i128`/`BigInt` Math:** ห้ามมี `f32`/`f64` ใน `packages/**/*.rs` และ `src-tauri/src/**/*.rs` และห้ามมี `parseFloat()` ในไฟล์ `.ts`/`.tsx` ใต้ `packages/`, `apps/web-portal/src/` และ `firebase/functions/src/` พร้อมยืนยัน `round_div_i128` และ `roundDivBigInt`
 2. **Rule 2 — Cross-Language Contract Parity:** รักษาความตรงกันของ `MilliUnit`, `Satang`, `MicroBaht`, `BasisPoints`, `BusinessProfile`, `TaxMode`, `ComponentRole`, `ModifierMode` ระหว่าง Rust (`packages/shared-contracts/src/lib.rs`) และ TypeScript (`fixed-point.ts` / `ipc-commands.ts`)
 3. **Rule 3 — SQLite Schema Checksum Lock:** ห้ามแก้ไข `0001_initial_v3_1_schema.sql` (34 ตาราง + 4 Immutable Triggers, SHA-256 ล็อกตาย)
 4. **Rule 4 — Mandatory SQLCipher Static Encryption:** Root `Cargo.toml` ต้องเปิด `rusqlite` ด้วยฟีเจอร์ `bundled-sqlcipher` เท่านั้น (ห้ามใช้ `bundled` ธรรมดา)
-5. **Rule 5 — Single-Binary v4.0 IP Hardening:** `src-tauri/Cargo.toml` ต้องฝัง `rube-app-server` และห้ามเปิด `devtools`, `src-tauri/src/main.rs` ต้องใช้ `rubeipc` และห้ามสปอว์น `node.exe`, `vite.config.mjs` ต้องตั้ง `sourcemap: false`, และ `build-desktop-installer.ts` ต้องไม่แพ็ก `node.exe` หรือ `start-pos-app.ts`
+5. **Rule 5 — Single-Binary v4.0 IP Hardening & Embedded Asset Parity:** `src-tauri/Cargo.toml` ต้องฝัง `rube-app-server` และห้ามเปิด `devtools`, `src-tauri/src/main.rs` ต้องใช้ `rubeipc` และห้ามสปอว์น `node.exe`, `vite.config.mjs` ต้องตั้ง `sourcemap: false`, `build-desktop-installer.ts` ต้องไม่แพ็ก `node.exe` หรือ `start-pos-app.ts`, และไฟล์ใน `packages/app-server/assets/` ต้องตรง byte-for-byte กับผลลัพธ์ `build:guest` / `build:staff`
 
 ### 12.4 แผนที่นำทางด่วน: "อยากแก้เรื่องนี้ ต้องไปไฟล์ไหน?"
 
@@ -584,7 +586,7 @@ sequenceDiagram
 |---|---|
 | เพิ่ม/แก้ Endpoint API ของ POS, WMS, Construction, QR, Staff | `packages/app-server/src/routes/*.rs` + `packages/ui-presentation/src/app/api/pos-transport.ts` |
 | เพิ่ม/แก้ตรรกะขาย, สต็อก, PO, BOM, กะ, รายงาน, Construction B2B | `packages/core-engine/src/repositories/*.rs` + `domains/*.rs` + `packages/cluster-gateway/src/local_ipc_bridge.rs` |
-| แก้ระบบ SQLCipher Pool, Dual-KEK Keystore, หรือเพิ่ม Migration ใหม่ | `packages/core-engine/src/db/{pool,keyring,platform_sealer,migrator}.rs` + `packages/core-engine/migrations/0004_*.sql` |
+| แก้ระบบ SQLCipher Pool, Dual-KEK Keystore, หรือเพิ่ม Migration ใหม่ | `packages/core-engine/src/db/{pool,keyring,platform_sealer,migrator}.rs` + `packages/core-engine/migrations/0004_ar_active_slip_locks.sql` (หรือ `0005_*.sql`) |
 | แก้ On-Demand Guest QR Server (`:4174`) หรือหน้าเมนูมือถือลูกค้า | `packages/app-server/src/guest_qr_listener.rs`, `assets.rs` + `packages/ui-presentation/src/guest-app/*` (`npm run build:guest`) |
 | แก้ On-Demand Staff Scanner HTTPS (`:4175`) หรือแอปสแกนมือถือพนักงาน | `packages/app-server/src/staff_scanner_listener.rs`, `routes/staff_scanner.rs` + `packages/ui-presentation/src/staff-app/*` (`npm run build:staff`) |
 | ปรับระบบพิมพ์ใบเสร็จ / ฉลาก TSPL2-ZPL / ลิ้นชัก / เครื่องชั่ง / สแกนเนอร์ / UPS / USB | `packages/hal-drivers/src/*` + `packages/ui-presentation/src/app/utils/thai-canvas-rasterizer.ts` |

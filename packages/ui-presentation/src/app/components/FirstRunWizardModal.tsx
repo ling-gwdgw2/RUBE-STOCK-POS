@@ -141,6 +141,7 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
   const [laoQrPreviewUrl, setLaoQrPreviewUrl] = useState<string | null>(null);
   const [laoQrPreviewMeta, setLaoQrPreviewMeta] = useState<string | null>(null);
   const [validatingLaoQr, setValidatingLaoQr] = useState(false);
+  const [validatingStep1, setValidatingStep1] = useState(false);
   const [loadDemoSampleCatalog, setLoadDemoSampleCatalog] = useState(false);
 
   // Step 2: Owner Account & Recovery Passphrase
@@ -328,21 +329,27 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     void posTransport
       .listWindowsPrinters()
       .then((res) => {
+        if (cancelled) return;
         setDiscoveredPrinters(res.printers);
         const def = res.printers.find((p) => p.isDefault) ?? res.printers[0];
-        if (def && !windowsPrinterName) {
-          setWindowsPrinterName(def.name);
+        if (def) {
+          setWindowsPrinterName((prev) => prev || def.name);
         }
       })
       .catch(() => {});
-  }, [open, windowsPrinterName]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   if (!open) return null;
 
   const handleStep1Next = async () => {
+    if (validatingStep1) return;
     if (!storeName.trim()) {
       setErrorMsg(
         pick('กรุณากรอกชื่อร้านของคุณ', 'ກະລຸນາປ້ອນຊື່ຮ້ານຂອງທ່ານ', 'Please enter your store name')
@@ -362,19 +369,27 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
         return;
       }
     } else if (laoQrStaticTemplate.trim()) {
-      const check = await posTransport.validateLaoQrTemplate({
-        rawTemplate: laoQrStaticTemplate.trim(),
-      });
-      if (!check.valid) {
-        setErrorMsg(
-          check.errorReason ||
-            pick(
-              'รหัส QR รับโอนไม่ถูกต้อง กรุณาตรวจสอบหรือเว้นว่างไว้ก่อน',
-              'ລະຫັດ QR ຮັບໂອນບໍ່ຖືກຕ້ອງ ກະລຸນາກວດສອບ ຫຼື ປະວ່າງໄວ້ກ່ອນ',
-              'LAOQR template is invalid — please check or leave blank for now'
-            )
-        );
+      setValidatingStep1(true);
+      try {
+        const check = await posTransport.validateLaoQrTemplate({
+          rawTemplate: laoQrStaticTemplate.trim(),
+        });
+        if (!check.valid) {
+          setErrorMsg(
+            check.errorReason ||
+              pick(
+                'รหัส QR รับโอนไม่ถูกต้อง กรุณาตรวจสอบหรือเว้นว่างไว้ก่อน',
+                'ລະຫັດ QR ຮັບໂອນບໍ່ຖືກຕ້ອງ ກະລຸນາກວດສອບ ຫຼື ປະວ່າງໄວ້ກ່ອນ',
+                'LAOQR template is invalid — please check or leave blank for now'
+              )
+          );
+          return;
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
         return;
+      } finally {
+        setValidatingStep1(false);
       }
     }
     setErrorMsg(null);
@@ -1292,8 +1307,9 @@ export const FirstRunWizardModal: React.FC<FirstRunWizardModalProps> = ({
               <div className="flex justify-end pt-2">
                 <button
                   type="submit"
+                  disabled={validatingStep1}
                   enterKeyHint="next"
-                  className={`inline-flex h-12 items-center gap-2 rounded-full bg-primary px-7 font-google-display text-sm font-semibold text-white shadow-sm hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                  className={`inline-flex h-12 items-center gap-2 rounded-full bg-primary px-7 font-google-display text-sm font-semibold text-white shadow-sm hover:bg-primary-hover disabled:opacity-60 ${UI_INTERACTION.focusButtonPrimary}`}
                 >
                   <span>{pick('ถัดไป: ตั้งรหัสผ่าน', 'ຕໍ່ໄປ: ຕັ້ງລະຫັດຜ່ານ', 'Continue to Owner PIN')}</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />

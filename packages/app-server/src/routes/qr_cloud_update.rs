@@ -1,7 +1,7 @@
 //! Modular Axum Routes: Guest QR Management, Cloud Companion & Signed Auto-Updates (`qr_cloud_update.rs`).
 
 use crate::auth_rbac::{
-    check_pin_lockout, record_pin_failure, resolve_profile_feature_flags,
+    check_pin_lockout, is_privileged_role, resolve_profile_feature_flags,
 };
 use crate::error_i18n::{ApiError, ApiResult};
 use crate::network_util::percent_encode_uri_component;
@@ -21,8 +21,8 @@ use rube_shared_contracts::guest_brand_theme::GuestBrandThemeConfigDto;
 use rube_shared_contracts::ipc_commands::UserRole;
 use rube_shared_contracts::qr_ordering::{
     build_wifi_qr_payload, build_wifi_wsc_credential_bytes, encode_ndef_message_bytes,
-    encode_ndef_uri_record_spec, NdefRawRecordSpec, NfcRecordLayout, NfcTagChipType,
-    NfcTagMode, QrOrderingConfigDto,
+    encode_ndef_uri_record_spec, GuestServiceCallStatus, NdefRawRecordSpec, NfcRecordLayout,
+    NfcTagChipType, NfcTagMode, QrGuestOrderStatus, QrOrderingConfigDto,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -104,16 +104,21 @@ async fn qr_status_handler(
         .get("outletId")
         .map(String::as_str)
         .unwrap_or(&state.default_outlet_id);
-    let config = state
+    let mut config = state
         .ipc
         .get_qr_ordering_config()
         .map_err(|e| ApiError::from_message(e, locale))?;
     let status = state.guest_qr.get_runtime_status(Some(&config));
-    let wifi_qr = if config.wifi_ssid.trim().is_empty() {
+    let can_view_wifi_password = (!state.enforce_api_session_auth && session_user.is_none())
+        || is_privileged_role(session_user.as_ref().map(|u| u.role));
+    let wifi_qr = if config.wifi_ssid.trim().is_empty() || !can_view_wifi_password {
         String::new()
     } else {
         build_wifi_qr_payload(&config.wifi_ssid, &config.wifi_password, config.wifi_security)
     };
+    if !can_view_wifi_password {
+        config.wifi_password.clear();
+    }
     let table_sessions = state
         .ipc
         .list_table_qr_sessions(outlet_id, Some(&status.base_url))
@@ -132,6 +137,11 @@ async fn qr_status_handler(
         "orders": guest_orders,
         "serviceCalls": service_calls,
     })))
+}
+
+fn can_view_wifi_secrets(state: &AppState, role: Option<UserRole>) -> bool {
+    (!state.enforce_api_session_auth && role.is_none())
+        || matches!(role, Some(UserRole::Owner | UserRole::Manager | UserRole::Cashier))
 }
 
 async fn qr_update_config_handler(
@@ -160,10 +170,14 @@ async fn qr_update_config_handler(
         .ipc
         .get_qr_ordering_config()
         .unwrap_or_default();
+    let mut outlet_id = state.default_outlet_id.clone();
     let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| serde_json::json!({}));
     if let (Some(dst), Some(src)) = (merged.as_object_mut(), patch.as_object()) {
         for (k, v) in src {
             if k == "outletId" {
+                if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    outlet_id = s.to_string();
+                }
                 continue;
             }
             dst.insert(k.clone(), v.clone());
@@ -176,10 +190,15 @@ async fn qr_update_config_handler(
         .update_qr_ordering_config(body, actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
     let status = state.guest_qr.sync_with_config(&config).await;
+    let table_sessions = state
+        .ipc
+        .list_table_qr_sessions(&outlet_id, Some(&status.base_url))
+        .unwrap_or_default();
     Ok(Json(serde_json::json!({
         "ok": true,
         "config": config,
         "status": status,
+        "tableSessions": table_sessions,
     })))
 }
 
@@ -348,6 +367,20 @@ async fn qr_brand_preview_get_handler(
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let locale = state.get_safe_request_locale(&headers);
+    if let Err(e) = state.ensure_seeded_if_appropriate().await {
+        return ApiError::from_message(e, locale).into_response();
+    }
+    let session_user = match state.resolve_session_user(&headers) {
+        Ok(u) => u,
+        Err(e) => return ApiError::from_message(e, locale).into_response(),
+    };
+    if let Err(e) = state.require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
+    {
+        return ApiError::from_message(e, locale).into_response();
+    }
+    if let Err(err_resp) = assert_guest_qr_profile(&state, locale) {
+        return err_resp.into_response();
+    }
     let outlet_id = q
         .get("outletId")
         .map(String::as_str)
@@ -362,7 +395,12 @@ async fn qr_brand_preview_get_handler(
     {
         Ok(html) => (
             StatusCode::OK,
-            [("content-type", "text/html; charset=utf-8")],
+            [
+                ("content-type", "text/html; charset=utf-8"),
+                ("x-content-type-options", "nosniff"),
+                ("x-frame-options", "SAMEORIGIN"),
+                ("cache-control", "no-store"),
+            ],
             html,
         )
             .into_response(),
@@ -572,7 +610,36 @@ async fn list_guest_orders_handler(
         .ipc
         .list_guest_orders(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "orders": orders })))
+    let pending_count = orders
+        .iter()
+        .filter(|o| o.status == QrGuestOrderStatus::PendingConfirm)
+        .count();
+    let status = state.guest_qr.get_runtime_status(None);
+    let mut table_sessions = state
+        .ipc
+        .list_table_qr_sessions(outlet_id, Some(&status.base_url))
+        .unwrap_or_default();
+    if !can_view_wifi_secrets(&state, session_user.as_ref().map(|u| u.role)) {
+        for session in &mut table_sessions {
+            session.wifi_qr_payload.clear();
+        }
+    }
+    let service_calls = state
+        .ipc
+        .list_guest_service_calls(outlet_id)
+        .unwrap_or_default();
+    let pending_service_calls_count = service_calls
+        .iter()
+        .filter(|c| c.status == GuestServiceCallStatus::Pending)
+        .count();
+    Ok(Json(serde_json::json!({
+        "orders": orders,
+        "pendingCount": pending_count,
+        "tableSessions": table_sessions,
+        "status": status,
+        "serviceCalls": service_calls,
+        "pendingServiceCallsCount": pending_service_calls_count,
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -627,10 +694,23 @@ async fn accept_guest_order_handler(
             actor_name,
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
+    let orders = state
+        .ipc
+        .list_guest_orders(outlet_id)
+        .unwrap_or_default();
+    let mut payload = serde_json::json!({
         "ok": true,
-        "result": res,
-    })))
+        "orders": orders,
+        "result": &res,
+    });
+    if let (Some(dst), Ok(serde_json::Value::Object(src))) =
+        (payload.as_object_mut(), serde_json::to_value(&res))
+    {
+        for (k, v) in src {
+            dst.insert(k, v);
+        }
+    }
+    Ok(Json(payload))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1036,10 +1116,13 @@ async fn update_apply_handler(
     }
 
     // Enforce PIN lockout tracking on owner_pin verification to block offline brute-force.
-    let lock_keys = vec![
+    let mut lock_keys = vec![
         "GLOBAL_OVERRIDE_PIN".to_string(),
         "OWNER_UPDATE_PIN".to_string(),
     ];
+    if let Some(uid) = session_user.as_ref().map(|u| u.id.as_str()) {
+        lock_keys.push(format!("USER:{uid}"));
+    }
     let owner = {
         let _pin_guard = state.pin_auth_lock.lock().await;
         let now_ms = epoch_millis_now();
@@ -1057,19 +1140,17 @@ async fn update_apply_handler(
             .ok()
             .filter(|u| u.role == UserRole::Owner);
         let Some(owner_user) = verified else {
-            if let Ok(mut trackers) = state.pin_fail_trackers.lock() {
-                record_pin_failure(
-                    &mut trackers,
-                    &lock_keys,
-                    now_ms,
-                    state.pin_lockout_duration_ms,
-                );
-            }
+            state.record_pin_failure_and_persist(&lock_keys, now_ms);
             return Err(ApiError::from_message(
                 "HTTP 403 Forbidden: ต้องใช้รหัส PIN ของเจ้าของร้าน (OWNER) เท่านั้นในการติดตั้งอัปเดตโปรแกรม",
                 locale,
             ));
         };
+        // R3-H07: Clear OWNER_UPDATE_PIN and per-user bucket on verified Owner PIN (never GLOBAL_OVERRIDE_PIN)
+        state.clear_pin_failures_and_persist(&[
+            "OWNER_UPDATE_PIN".to_string(),
+            format!("USER:{}", owner_user.id),
+        ]);
         owner_user
     };
     let res = state

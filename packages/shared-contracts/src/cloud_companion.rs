@@ -4,7 +4,7 @@ use crate::fixed_point::{MilliUnit, Satang};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const CURRENT_RUBE_POS_VERSION: &str = "3.3.1";
+pub const CURRENT_RUBE_POS_VERSION: &str = "4.0.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]

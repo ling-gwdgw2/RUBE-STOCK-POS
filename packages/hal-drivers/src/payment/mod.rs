@@ -10,6 +10,7 @@ use rube_shared_contracts::fixed_point::Satang;
 use rube_shared_contracts::hal_events::BotSlipVerificationResult;
 use rube_shared_contracts::lao_payment::{
     compute_crc16_ccitt_hex, format_emv_tlv, get_lao_bank_display_name,
+    validate_bot_mini_qr_trailing_tlvs,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -192,6 +193,24 @@ pub fn verify_offline_bot_slip_mini_qr(
             error_reason: Some(
                 "ความยาว TLV หรือรหัสอ้างอิงธุรกรรม (TransRef) ใน Mini-QR ไม่สมบูรณ์".to_string(),
             ),
+        };
+    }
+
+    // Validate all optional trailing BOT TLV tags after Tag `00` (e.g. `5102TH`, `9104XXXX`,
+    // or `5102TH9104XXXX`) and strictly verify Tag `91` CRC16-CCITT whenever present.
+    let remainder_after_tag00 = &tail_payload[declared_len..];
+    if let Err(err_reason) = validate_bot_mini_qr_trailing_tlvs(trimmed, remainder_after_tag00) {
+        return BotSlipVerificationResult {
+            valid_format: false,
+            is_duplicate: false,
+            sender_bank_name_thai: thai_bank_name(&sender_bank_code),
+            sender_bank_code,
+            trans_ref: tail_payload[..declared_len].to_string(),
+            trans_ref_last4: String::new(),
+            trans_ref_sha256_hex: String::new(),
+            expected_amount_satang,
+            requires_visual_amount_confirmation: true,
+            error_reason: Some(err_reason),
         };
     }
 

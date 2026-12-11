@@ -111,6 +111,8 @@ pub struct ItemVariantDto {
     pub is_composite: bool,
     pub use_production: bool,
     pub is_weighted_scale: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_stock: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modifier_group_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

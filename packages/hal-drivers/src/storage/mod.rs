@@ -133,6 +133,70 @@ pub fn discover_removable_usb_drives() -> Vec<RemovableUsbDriveDto> {
     drives
 }
 
+/// Extracts the Linux sysfs base block device name from a `/dev/<name>` partition path (`R2-L01`).
+/// Examples: `"sda1" -> "sda"`, `"mmcblk0p1" -> "mmcblk0"`, `"nvme0n1p2" -> "nvme0n1"`.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn extract_linux_base_block_device(dev_name: &str) -> String {
+    let trimmed = dev_name.trim_start_matches("/dev/");
+    if trimmed.starts_with("mmcblk") || trimmed.starts_with("nvme") || trimmed.starts_with("loop") {
+        if let Some(p_idx) = trimmed.rfind('p') {
+            let suffix = &trimmed[p_idx + 1..];
+            if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+                return trimmed[..p_idx].to_string();
+            }
+        }
+        return trimmed.to_string();
+    }
+    trimmed.trim_end_matches(|c: char| c.is_ascii_digit()).to_string()
+}
+
+/// Unescapes `/proc/mounts` octal escape sequences (`\040` space, `\011` tab, `\012` newline, `\134` `\`).
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn unescape_proc_mount_path(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() {
+            let o1 = bytes[i + 1];
+            let o2 = bytes[i + 2];
+            let o3 = bytes[i + 3];
+            if (b'0'..=b'3').contains(&o1)
+                && (b'0'..=b'7').contains(&o2)
+                && (b'0'..=b'7').contains(&o3)
+            {
+                let val = ((o1 - b'0') << 6) | ((o2 - b'0') << 3) | (o3 - b'0');
+                out.push(val);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn query_unix_mount_space_bytes(path: &str) -> (u64, u64) {
+    let Ok(c_path) = std::ffi::CString::new(path) else {
+        return (0, 0);
+    };
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut st as *mut libc::statvfs) };
+    if rc != 0 {
+        return (0, 0);
+    }
+    let frsize = if st.f_frsize > 0 {
+        st.f_frsize as u64
+    } else {
+        st.f_bsize as u64
+    };
+    let total = (st.f_blocks as u64).saturating_mul(frsize);
+    let free = (st.f_bavail as u64).saturating_mul(frsize);
+    (free, total)
+}
+
 #[cfg(not(target_os = "windows"))]
 pub fn discover_removable_usb_drives() -> Vec<RemovableUsbDriveDto> {
     let Ok(mounts) = std::fs::read_to_string("/proc/mounts") else {
@@ -146,11 +210,10 @@ pub fn discover_removable_usb_drives() -> Vec<RemovableUsbDriveDto> {
         if !dev.starts_with("/dev/") {
             continue;
         }
-        let dev_name = dev.trim_start_matches("/dev/");
-        let base_block: String = dev_name
-            .chars()
-            .take_while(|c| !c.is_ascii_digit())
-            .collect();
+        let base_block = extract_linux_base_block_device(dev);
+        if base_block.is_empty() {
+            continue;
+        }
         let rem_path = format!("/sys/block/{base_block}/removable");
         let is_rem = std::fs::read_to_string(rem_path)
             .map(|s| s.trim() == "1")
@@ -158,18 +221,19 @@ pub fn discover_removable_usb_drives() -> Vec<RemovableUsbDriveDto> {
         if !is_rem {
             continue;
         }
-        let unescaped = mount_point.replace("\\040", " ");
+        let unescaped = unescape_proc_mount_path(mount_point);
         let p = Path::new(&unescaped);
         let volume_label = p
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("USB")
             .to_string();
+        let (free_bytes, total_bytes) = query_unix_mount_space_bytes(&unescaped);
         drives.push(RemovableUsbDriveDto {
             drive_path: unescaped.clone(),
             volume_label,
-            free_bytes: 0,
-            total_bytes: 0,
+            free_bytes,
+            total_bytes,
             is_writable: probe_dir_writable(p),
         });
     }
@@ -186,5 +250,12 @@ mod tests {
         for d in drives {
             assert!(!d.drive_path.is_empty());
         }
+        assert_eq!(extract_linux_base_block_device("/dev/sda1"), "sda");
+        assert_eq!(extract_linux_base_block_device("/dev/mmcblk0p1"), "mmcblk0");
+        assert_eq!(extract_linux_base_block_device("/dev/nvme0n1p2"), "nvme0n1");
+        assert_eq!(
+            unescape_proc_mount_path("/media/pi/USB\\040BACKUP\\1341"),
+            "/media/pi/USB BACKUP\\1"
+        );
     }
 }

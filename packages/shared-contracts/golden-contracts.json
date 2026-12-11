@@ -1,0 +1,229 @@
+{
+  "schemaVersion": "4.0.0",
+  "fixedPoint": {
+    "taxModes": ["NONE", "INCLUSIVE", "EXCLUSIVE"],
+    "roundDivVectors": [
+      { "numerator": 1, "denominator": 2, "expected": 1 },
+      { "numerator": -1, "denominator": 2, "expected": -1 },
+      { "numerator": 250, "denominator": 100, "expected": 3 },
+      { "numerator": 15555, "denominator": 100, "expected": 156 },
+      { "numerator": -15555, "denominator": 100, "expected": -156 }
+    ],
+    "vatInclusiveCase": {
+      "baseSatang": 10700,
+      "vatRateBps": 700,
+      "taxMode": "INCLUSIVE",
+      "expectedSubtotalSatang": 10000,
+      "expectedTaxSatang": 700,
+      "expectedTotalSatang": 10700
+    }
+  },
+  "currency": {
+    "countryCodes": ["TH", "LA"],
+    "currencyCodes": ["THB", "LAK"],
+    "localeCodes": ["th", "lo", "en"],
+    "laoQrPolicies": ["STRICT_REF", "VISUAL_CONFIRM_ALLOWED"],
+    "fxRatesConfig": {
+      "enabled": true,
+      "thbToLakRate": 645,
+      "usdToLakRate": 21800
+    },
+    "fxCashTender": {
+      "currency": "THB",
+      "foreignAmountSatang": 10000,
+      "exchangeRateWholeLak": 645,
+      "equivalentBaseSatang": 6450000,
+      "changeGivenBaseSatang": 450000
+    }
+  },
+  "laoPayment": {
+    "utf8CrcInput": "00020101021238500016A0052662846625775802LA5912ຮ້ານກາແຟລາວ6304",
+    "knownBankCodes": ["BCEL", "LDB", "JDB", "APB", "PSV", "MJB", "STB", "VTB", "OTHER"]
+  },
+  "qrOrdering": {
+    "approvalModes": ["CASHIER_CONFIRM", "AUTO_ACCEPT_SIGNED_TABLE"],
+    "entryChannels": ["QR", "NFC", "CAPTIVE", "DIRECT"],
+    "nfcChipTypes": ["NTAG213", "NTAG215", "NTAG216"],
+    "guestOrderStatuses": [
+      "PENDING_CONFIRM",
+      "ACCEPTED",
+      "PREPARING",
+      "READY",
+      "SERVED",
+      "SETTLED",
+      "REJECTED"
+    ],
+    "serviceCallTypes": ["CALL_STAFF", "REQUEST_BILL"],
+    "serviceCallStatuses": ["PENDING", "ACKNOWLEDGED"]
+  },
+  "guestBrandTheme": {
+    "config": {
+      "themePreset": "EMERALD_BISTRO",
+      "layoutPreset": "EDITORIAL_SHOWCASE",
+      "fontPairing": "EDITORIAL_DISPLAY",
+      "cornerRadius": "SOFT",
+      "customAccentHex": "#0F766E",
+      "heroTagline": "Fresh roasted daily",
+      "logoImageFile": "brand-logo.png",
+      "heroImageFile": null,
+      "showDishNumbers": true,
+      "methodHighlights": ["SINGLE_ORIGIN", "COLD_BREW"]
+    },
+    "contrastPairs": [
+      { "fg": "#0F766E", "bg": "#FFFFFF" },
+      { "fg": "#D4AF37", "bg": "#141210" },
+      { "fg": "#B93220", "bg": "#F7EBD4" }
+    ]
+  },
+  "staffScanner": {
+    "config": {
+      "enabled": true,
+      "port": 4175,
+      "useHttps": true,
+      "customHostOverride": "",
+      "enableOnlineOpenFoodFactsLookup": false,
+      "defaultOutletId": "OUTLET-HQ"
+    },
+    "pairedDevice": {
+      "deviceId": "DEV-001",
+      "deviceName": "Warehouse Scanner 1",
+      "pairedAtIso": "2026-01-01T00:00:00.000Z",
+      "lastSeenAtIso": "2026-01-01T00:05:00.000Z",
+      "draftsSubmittedCount": 3,
+      "revoked": false
+    },
+    "draftModes": ["CREATE", "UPDATE"],
+    "draftStatuses": ["PENDING", "APPROVED", "REJECTED"],
+    "lookupTiers": ["LOCAL_STORE", "OFFLINE_MASTER", "OPEN_FOOD_FACTS", "NOT_FOUND"]
+  },
+  "barcodePrinting": {
+    "symbologies": ["AUTO", "EAN_13", "EAN_8", "CODE_128", "QR_CODE"],
+    "targetModes": [
+      "A4_SHEET",
+      "THERMAL_LABEL_DIALOG",
+      "TSPL_RAW_USB",
+      "TSPL_LAN_9100",
+      "ZPL_RAW_USB",
+      "ZPL_LAN_9100",
+      "ESCPOS_RECEIPT_PRINTER"
+    ],
+    "sizePresets": [
+      "50x30mm",
+      "40x30mm",
+      "32x25mm",
+      "60x40mm",
+      "A4_30UP",
+      "A4_24UP",
+      "A4_44UP",
+      "RECEIPT_80MM",
+      "RECEIPT_58MM"
+    ]
+  },
+  "cloudCompanion": {
+    "currentAppVersion": "4.0.0",
+    "eventTypes": [
+      "VOID_ORDER",
+      "SHIFT_CLOSED",
+      "LOW_STOCK",
+      "UPS_POWER_ALERT",
+      "DAILY_SUMMARY_SNAPSHOT",
+      "TEST_ALERT"
+    ],
+    "outboxStatuses": ["PENDING", "DELIVERED", "FAILED_PERMANENT"],
+    "status": {
+      "config": {
+        "enabled": false,
+        "apiBaseUrl": "https://asia-southeast1-rube-pos-app.cloudfunctions.net",
+        "webPortalBaseUrl": "https://rube-pos-app.firebaseapp.com",
+        "linkedStoreId": "",
+        "linkedTerminalId": "",
+        "linkedOwnerLabel": "",
+        "linkedAtIso": null,
+        "syncIntervalSeconds": 30,
+        "alertToggles": {
+          "voidOrder": true,
+          "shiftClosed": true,
+          "lowStock": true,
+          "upsPowerAlert": true
+        },
+        "autoUpdateEnabled": false,
+        "releaseFeedUrl": "https://rube-pos-app.firebaseapp.com/releases/latest.json",
+        "allowedDownloadHosts": ["rubepos.com", "rube-pos-app.firebaseapp.com"],
+        "lastCheckedUpdateAtIso": null,
+        "lastDeliveredAtIso": null,
+        "lastSyncError": null
+      },
+      "hasTerminalToken": false,
+      "pendingOutboxCount": 0,
+      "deliveredOutboxCount": 0,
+      "failedOutboxCount": 0,
+      "workerRunning": false,
+      "pausedByUpsLowBattery": false,
+      "currentAppVersion": "4.0.0"
+    }
+  },
+  "construction": {
+    "priceTiers": ["RETAIL", "CONTRACTOR", "WHOLESALE"],
+    "yardStations": ["NONE", "CEMENT_SAND", "STEEL_PIPE", "PAINT_HARDWARE", "TIMBER_ROOF"],
+    "documentTypes": ["ABB_RECEIPT", "FULL_TAX_INVOICE"],
+    "paymentTermsModes": ["IMMEDIATE", "DEPOSIT", "CREDIT_AR"],
+    "deliveryDispatchModes": ["FULL_NOW", "HOLD_FOR_LATER", "PARTIAL_NOW"],
+    "returnConditions": ["RESELLABLE", "DAMAGED"],
+    "a4FormKinds": ["QT", "INV", "DN", "BL", "AR_RCP", "CN"],
+    "proratedReturnCase": {
+      "grossItemsReturnSatang": 50000,
+      "orderMerchandiseSubtotalSatang": 100000,
+      "orderManualDiscountSatang": 10000,
+      "restockingFeeSatang": 5000,
+      "vatRateBps": 700,
+      "taxMode": "INCLUSIVE",
+      "currencyCode": "THB",
+      "expectedProratedBillDiscountSatang": 5000,
+      "expectedTotalRefundSatang": 40000
+    }
+  },
+  "ipcCommands": {
+    "businessProfiles": ["RETAIL", "HOSPITALITY", "HYBRID", "CONSTRUCTION"],
+    "componentRoles": [
+      "STANDARD",
+      "SWEETENER",
+      "MILK_BASE",
+      "COFFEE_SHOT",
+      "TEA_BASE",
+      "TOPPING",
+      "PACKAGING"
+    ],
+    "modifierModes": ["FIXED_QTY_DELTA", "ROLE_SCALE_BPS"],
+    "terminalRoles": ["LEADER", "FOLLOWER_POS", "FOLLOWER_KDS"],
+    "userRoles": ["OWNER", "MANAGER", "CASHIER", "WAREHOUSE", "KITCHEN"]
+  },
+  "halEvents": {
+    "barcodeScanEvent": {
+      "rawBarcode": "2100123015007",
+      "sourceTier": "WM_INPUT_USB_RAW",
+      "hadThaiKeyboardLayoutInterference": false,
+      "parsedScaleData": {
+        "mode": "WEIGHT_EMBEDDED",
+        "prefix": "21",
+        "itemSku": "00123",
+        "weightMilliKg": 1500
+      },
+      "timestampIso": "2026-01-01T10:00:00.000Z"
+    },
+    "upsPowerEvent": {
+      "acPresent": false,
+      "batteryPercent": 18,
+      "triggeredWalCheckpoint": true,
+      "triggeredEmergencyUsbBackup": true,
+      "timestampIso": "2026-01-01T10:05:00.000Z"
+    },
+    "usbBackupRingEvent": {
+      "shiftNumber": "SH-20260101-0001",
+      "tempPartFilename": "backup.part",
+      "finalEncryptedFilename": "backup.rube.enc",
+      "fsyncCompleted": true,
+      "retainedRingFilesCount": 7,
+      "evictedOldestFilename": null
+    }
+  }
+}

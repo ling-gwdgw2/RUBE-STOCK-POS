@@ -114,6 +114,43 @@ export function sanitizeRecentOrdersForRole<
   }));
 }
 
+export function sanitizeSalesOrderForRole<
+  T extends {
+    totalCogsMicroBaht?: number | null;
+    totalCogsMicroBahtString?: string | null;
+    lines?: ReadonlyArray<{ lineCogsMicroBaht?: number | null } & Record<string, unknown>>;
+    stockDeductions?: ReadonlyArray<
+      { unitCostMicroBaht?: number | null; lineCogsMicroBaht?: number | null } & Record<string, unknown>
+    >;
+  }
+>(order: T, sessionUser: StaffUserDto | null): T {
+  if (canViewSensitiveFinancials(sessionUser)) {
+    return order;
+  }
+  return {
+    ...order,
+    totalCogsMicroBaht: null,
+    ...('totalCogsMicroBahtString' in order ? { totalCogsMicroBahtString: null } : {}),
+    ...(Array.isArray(order.lines)
+      ? {
+          lines: order.lines.map((line) => ({
+            ...line,
+            lineCogsMicroBaht: null,
+          })),
+        }
+      : {}),
+    ...(Array.isArray(order.stockDeductions)
+      ? {
+          stockDeductions: order.stockDeductions.map((ded) => ({
+            ...ded,
+            unitCostMicroBaht: null,
+            lineCogsMicroBaht: null,
+          })),
+        }
+      : {}),
+  };
+}
+
 export function sanitizeZReportForRole(
   zReport: Record<string, unknown> | null,
   sessionUser: StaffUserDto | null

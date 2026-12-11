@@ -87,6 +87,23 @@ const DEFAULT_API_TIMEOUT_MS = 15_000;
 
 let activeRequestLocale: LocaleCode = 'th';
 
+export type OverrideActionScope =
+  | 'VOID_ORDER'
+  | 'VOID_HELD_BILL'
+  | 'VOID_HELD_BILL_ITEM'
+  | 'POS_CHECKOUT'
+  | 'DISCOUNT'
+  | 'PRICE_OVERRIDE'
+  | 'CREDIT_LIMIT'
+  | 'CUSTOMER_CREDIT_OVERRIDE'
+  | 'QUOTATION_OVERRIDE'
+  | 'DELIVERY_OVERRIDE'
+  | 'AR_PAYMENT'
+  | 'AR_PAYMENT_REVERSAL'
+  | 'SALES_RETURN'
+  | 'CREDIT_NOTE_REVERSAL'
+  | 'CONSTRUCTION_OVERRIDE';
+
 export function getPosRequestLocale(): LocaleCode {
   return activeRequestLocale;
 }
@@ -347,7 +364,7 @@ export interface ReportsBundleDto {
       totalFormatted: string;
       createdAt: string;
     }>;
-  };
+  } | null;
   valuationReport: {
     outletId: string;
     totalWarehouseValuationFormatted: string;
@@ -526,16 +543,23 @@ export const posTransport = {
   },
 
   async verifyManagerOverridePin(
-    pin: string
+    pin: string,
+    overrideScope: OverrideActionScope
   ): Promise<{ user: StaffUserDto; overrideToken: string }> {
     const res = await requestJson<{
       user: StaffUserDto;
+      overrideToken?: string | null;
       sessionToken?: string;
     }>('/api/auth/pin-login', {
       method: 'POST',
-      body: JSON.stringify({ pin, statelessOverride: true }),
+      body: JSON.stringify({
+        pin,
+        statelessOverride: true,
+        purpose: 'OVERRIDE',
+        overrideScope,
+      }),
     });
-    return { user: res.user, overrideToken: res.sessionToken ?? '' };
+    return { user: res.user, overrideToken: res.overrideToken ?? res.sessionToken ?? '' };
   },
 
   async logoutSession(): Promise<void> {
@@ -1270,7 +1294,10 @@ export const posTransport = {
   }> {
     return requestJson('/api/warehouse/bom-preview', {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        ...input,
+        quantityMilli: input.qtyMilli,
+      }),
     });
   },
 
@@ -1431,6 +1458,9 @@ export const posTransport = {
     terminalId?: string;
     shiftId?: string | undefined;
     countedCashSatang: number;
+    countedForeignThbSatang?: number;
+    countedForeignUsdSatang?: number;
+    countedCashIsNativeOnly?: boolean;
     closedByUserId: string;
     reopenNextShift?: boolean;
     notes?: string;

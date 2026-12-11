@@ -25,7 +25,15 @@ use std::path::Path;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
-fn is_allowed_host(host: &str) -> bool {
+fn is_rfc1918_private_lan_host(bare_host: &str) -> bool {
+    let Ok(ip) = bare_host.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let [a, b, _, _] = ip.octets();
+    a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168)
+}
+
+fn is_allowed_host(host: &str, state: &AppState) -> bool {
     let trimmed = host.trim().to_ascii_lowercase();
     if trimmed.is_empty() {
         return true;
@@ -35,15 +43,22 @@ fn is_allowed_host(host: &str) -> bool {
     } else {
         trimmed.split(':').next().unwrap_or("")
     };
-    matches!(
+    if matches!(
         bare,
         "127.0.0.1" | "localhost" | "::1" | "rubeipc.localhost" | "tauri.localhost"
     ) || bare.ends_with(".tauri.localhost")
+    {
+        return true;
+    }
+    if state.allow_private_lan_hosts && is_rfc1918_private_lan_host(bare) {
+        return true;
+    }
+    state.allowed_lan_hosts.iter().any(|h| h == bare)
 }
 
-fn is_allowed_origin(origin: &str) -> bool {
+fn is_allowed_origin(origin: &str, state: &AppState) -> bool {
     let trimmed = origin.trim().to_ascii_lowercase();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed == "null" {
         return false;
     }
     if trimmed == "tauri://localhost" || trimmed == "rubeipc://localhost" {
@@ -52,18 +67,25 @@ fn is_allowed_origin(origin: &str) -> bool {
     if let Ok(parsed) = reqwest::Url::parse(&trimmed) {
         if matches!(parsed.scheme(), "http" | "https" | "tauri" | "rubeipc") {
             let host = parsed.host_str().unwrap_or("");
-            return matches!(
+            if matches!(
                 host,
                 "127.0.0.1" | "localhost" | "[::1]" | "rubeipc.localhost" | "tauri.localhost"
-            ) || host.ends_with(".tauri.localhost");
+            ) || host.ends_with(".tauri.localhost")
+            {
+                return true;
+            }
+            if state.allow_private_lan_hosts && is_rfc1918_private_lan_host(host) {
+                return true;
+            }
+            return state.allowed_lan_hosts.iter().any(|h| h == host);
         }
     }
     false
 }
 
-fn apply_cors_headers(resp: &mut Response, origin: Option<&str>) {
+fn apply_cors_headers(resp: &mut Response, origin: Option<&str>, state: &AppState) {
     if let Some(orig) = origin {
-        if is_allowed_origin(orig) {
+        if is_allowed_origin(orig, state) {
             if let Ok(hv) = HeaderValue::from_str(orig) {
                 resp.headers_mut().insert("access-control-allow-origin", hv);
             }
@@ -99,13 +121,13 @@ async fn security_guard_middleware(
     // 1. CORS Preflight
     if method == Method::OPTIONS {
         let mut resp = StatusCode::NO_CONTENT.into_response();
-        apply_cors_headers(&mut resp, origin.as_deref());
+        apply_cors_headers(&mut resp, origin.as_deref(), &state);
         return resp;
     }
 
-    // 2. Host DNS-Rebinding Guard (unless headless explicitly bound to LAN — still allows loopback/custom protocol)
+    // 2. Host DNS-Rebinding Guard (allows loopback/Tauri, plus RFC1918 LAN when explicitly bound in headless mode)
     if let Some(host_hdr) = req.headers().get("host").and_then(|v| v.to_str().ok()) {
-        if !is_allowed_host(host_hdr) {
+        if !is_allowed_host(host_hdr, &state) {
             let mut resp = (
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
@@ -113,18 +135,20 @@ async fn security_guard_middleware(
                 })),
             )
                 .into_response();
-            apply_cors_headers(&mut resp, origin.as_deref());
+            apply_cors_headers(&mut resp, origin.as_deref(), &state);
             return resp;
         }
     }
 
-    // 3. Origin & Sec-Fetch-Site CSRF Guard
+    // 3. Origin & Sec-Fetch-Site CSRF Guard (explicitly rejects `Origin: null` on all API/mutating routes;
+    //    allows static public offline WOFF2 fonts under GET `/fonts/*` so sandboxed `srcdoc` brand previews render offline fonts)
+    let is_public_static_font = method == Method::GET && path.starts_with("/fonts/");
     if let Some(ref orig) = origin {
-        if orig != "null" && !is_allowed_origin(orig) {
+        if !is_public_static_font && !is_allowed_origin(orig, &state) {
             return (
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
-                    "error": "HTTP 403 Forbidden: Foreign Origin is not permitted"
+                    "error": "HTTP 403 Forbidden: Foreign or null Origin is not permitted"
                 })),
             )
                 .into_response();
@@ -133,7 +157,7 @@ async fn security_guard_middleware(
     if matches!(method, Method::POST | Method::PUT | Method::DELETE) {
         let origin_is_trusted = origin
             .as_deref()
-            .map(is_allowed_origin)
+            .map(|o| is_allowed_origin(o, &state))
             .unwrap_or(false);
         let sec_site = req
             .headers()
@@ -158,7 +182,6 @@ async fn security_guard_middleware(
         let is_browser_embedded_get_asset = method == Method::GET
             && (path.starts_with("/api/catalog/image/")
                 || path.starts_with("/api/staff-scanner/draft-image/")
-                || path == "/api/qr-ordering/brand-preview"
                 || path.starts_with("/fonts/"));
         if path.starts_with("/api/") && !is_browser_embedded_get_asset {
             let provided = req
@@ -177,7 +200,7 @@ async fn security_guard_middleware(
                     })),
                 )
                     .into_response();
-                apply_cors_headers(&mut resp, origin.as_deref());
+                apply_cors_headers(&mut resp, origin.as_deref(), &state);
                 return resp;
             }
         }
@@ -200,13 +223,13 @@ async fn security_guard_middleware(
                 locale,
             );
             let mut resp = (StatusCode::LOCKED, Json(serde_json::json!({ "error": msg }))).into_response();
-            apply_cors_headers(&mut resp, origin.as_deref());
+            apply_cors_headers(&mut resp, origin.as_deref(), &state);
             return resp;
         }
     }
 
     let mut resp = next.run(req).await;
-    apply_cors_headers(&mut resp, origin.as_deref());
+    apply_cors_headers(&mut resp, origin.as_deref(), &state);
     resp
 }
 
@@ -218,6 +241,7 @@ async fn core_font_handler(AxumPath(filename): AxumPath<String>) -> Response {
             [
                 ("content-type", "font/woff2"),
                 ("cache-control", "public, max-age=86400"),
+                ("access-control-allow-origin", "*"),
                 ("x-content-type-options", "nosniff"),
             ],
             bytes,
@@ -264,36 +288,52 @@ async fn fallback_handler(State(state): State<Arc<AppState>>, req: Request<Body>
 
     if let Some(ref dist_dir) = state.ui_dist_dir {
         if req.method() == Method::GET {
+            const MAX_STATIC_ASSET_BYTES: u64 = 16 * 1024 * 1024;
             let rel = path.trim_start_matches('/');
             let safe_rel = if rel.is_empty() { "index.html" } else { rel };
             if !safe_rel.contains("..") {
-                let candidate = dist_dir.join(safe_rel);
-                if candidate.starts_with(dist_dir) && candidate.is_file() {
-                    if let Ok(bytes) = fs::read(&candidate) {
-                        return (
-                            StatusCode::OK,
-                            [
-                                ("content-type", content_type_for_ext(&candidate)),
-                                ("x-content-type-options", "nosniff"),
-                            ],
-                            bytes,
-                        )
-                            .into_response();
+                if let Ok(canon_root) = fs::canonicalize(dist_dir) {
+                    // R3-M04 & R3-L02: Canonical symlink escape check, 16 MiB size cap & async tokio::fs::read
+                    let candidate = dist_dir.join(safe_rel);
+                    if let Ok(canon_cand) = fs::canonicalize(&candidate) {
+                        if canon_cand.starts_with(&canon_root) && canon_cand.is_file() {
+                            if let Ok(meta) = tokio::fs::metadata(&canon_cand).await {
+                                if meta.len() <= MAX_STATIC_ASSET_BYTES {
+                                    if let Ok(bytes) = tokio::fs::read(&canon_cand).await {
+                                        return (
+                                            StatusCode::OK,
+                                            [
+                                                ("content-type", content_type_for_ext(&canon_cand)),
+                                                ("x-content-type-options", "nosniff"),
+                                            ],
+                                            bytes,
+                                        )
+                                            .into_response();
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-                // SPA fallback to index.html for client-side routes
-                let index_html = dist_dir.join("index.html");
-                if index_html.is_file() {
-                    if let Ok(bytes) = fs::read(&index_html) {
-                        return (
-                            StatusCode::OK,
-                            [
-                                ("content-type", "text/html; charset=utf-8"),
-                                ("x-content-type-options", "nosniff"),
-                            ],
-                            bytes,
-                        )
-                            .into_response();
+                    // SPA fallback to index.html for client-side routes
+                    let index_html = dist_dir.join("index.html");
+                    if let Ok(canon_index) = fs::canonicalize(&index_html) {
+                        if canon_index.starts_with(&canon_root) && canon_index.is_file() {
+                            if let Ok(meta) = tokio::fs::metadata(&canon_index).await {
+                                if meta.len() <= MAX_STATIC_ASSET_BYTES {
+                                    if let Ok(bytes) = tokio::fs::read(&canon_index).await {
+                                        return (
+                                            StatusCode::OK,
+                                            [
+                                                ("content-type", "text/html; charset=utf-8"),
+                                                ("x-content-type-options", "nosniff"),
+                                            ],
+                                            bytes,
+                                        )
+                                            .into_response();
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

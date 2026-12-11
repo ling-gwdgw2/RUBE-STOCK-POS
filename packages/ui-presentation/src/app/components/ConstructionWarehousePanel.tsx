@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Boxes,
   Layers,
@@ -130,14 +130,19 @@ export const ConstructionWarehousePanel: React.FC<ConstructionWarehousePanelProp
     [bootstrap.categories]
   );
 
+  const loadSeqRef = useRef(0);
+
   const loadData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const boot = await posTransport.getConstructionBootstrap(outletId);
+      if (seq !== loadSeqRef.current) return;
       setSpecs(boot.specs);
       setUomPacks(boot.uomPacks);
       setPriceTiers(boot.priceTiers);
       setPendingPickups(boot.pendingPickups);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       onToast(err instanceof Error ? err.message : String(err), 'error');
     }
   }, [onToast, outletId]);

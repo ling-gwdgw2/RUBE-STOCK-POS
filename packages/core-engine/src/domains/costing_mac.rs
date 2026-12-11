@@ -49,8 +49,13 @@ pub fn allocate_landed_cost_exact(
         }
         let q_rec = line.received_qty_milli as i128;
         let c_base = line.base_unit_cost_micro_baht as i128;
-        let v_i = round_div_i128(q_rec * c_base, SCALE_MILLI)?;
-        sum_base_value += v_i;
+        let prod_qc = q_rec
+            .checked_mul(c_base)
+            .ok_or(FixedPointError::OverflowI64(i128::MAX))?;
+        let v_i = round_div_i128(prod_qc, SCALE_MILLI)?;
+        sum_base_value = sum_base_value
+            .checked_add(v_i)
+            .ok_or(FixedPointError::OverflowI64(i128::MAX))?;
         base_values.push((idx, q_rec, c_base, v_i));
     }
 
@@ -82,20 +87,20 @@ pub fn allocate_landed_cost_exact(
         remainder: i128,
     }
 
-    let mut shares: Vec<ProvisionalShare> = base_values
-        .into_iter()
-        .map(|(idx, q_rec, c_base, v_i)| {
-            let weight = if use_qty_weights { q_rec } else { v_i };
-            let prod = total_landed_micro * weight;
-            ProvisionalShare {
-                idx,
-                q_rec,
-                c_base,
-                floor_share: prod / weight_sum,
-                remainder: prod % weight_sum,
-            }
-        })
-        .collect();
+    let mut shares: Vec<ProvisionalShare> = Vec::with_capacity(base_values.len());
+    for (idx, q_rec, c_base, v_i) in base_values {
+        let weight = if use_qty_weights { q_rec } else { v_i };
+        let prod = total_landed_micro
+            .checked_mul(weight)
+            .ok_or(FixedPointError::OverflowI64(i128::MAX))?;
+        shares.push(ProvisionalShare {
+            idx,
+            q_rec,
+            c_base,
+            floor_share: prod / weight_sum,
+            remainder: prod % weight_sum,
+        });
+    }
 
     let sum_floor: i128 = shares.iter().map(|s| s.floor_share).sum();
     let mut remainder_micro = total_landed_micro - sum_floor;

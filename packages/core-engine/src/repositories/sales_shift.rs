@@ -10,7 +10,8 @@ use super::{
 use crate::domains::bom_dag::{
     compute_multilevel_bom_deductions, AppliedModifierInput, VariantStockSnapshot,
 };
-use crate::domains::math_i128::{round_div_to_i64, SCALE_BASIS_POINTS, SCALE_MILLI};
+use crate::domains::costing_mac::compute_new_mac;
+use crate::domains::math_i128::{round_div_i128, round_div_to_i64, SCALE_BASIS_POINTS, SCALE_MILLI};
 use crate::domains::sales_shift::{
     build_exact_void_reversal_entries, format_abb_tax_invoice_number, HistoricalInventoryTxRow,
 };
@@ -31,10 +32,12 @@ use rube_shared_contracts::construction::{
     DeliveryDispatchMode, DeliveryOrderStatus, SalesOrderConstructionSummaryDto,
 };
 use rube_shared_contracts::currency::{
-    foreign_minor_to_base_lak_minor, CountryCode, ForeignTenderCurrencyCode, FxCashTenderDetailDto,
+    foreign_minor_to_base_lak_minor, normalize_cash_rounding_step_major, CountryCode,
+    ForeignTenderCurrencyCode, FxCashTenderDetailDto, LaoQrVerificationPolicy,
 };
 use rube_shared_contracts::fixed_point::{
-    assert_non_negative_i64, assert_positive_i64, MicroBaht, MilliUnit, Satang, TaxMode,
+    assert_non_negative_i64, assert_positive_i64, to_safe_i64, MicroBaht, MilliUnit, Satang,
+    TaxMode,
 };
 use rube_shared_contracts::ipc_commands::{
     CheckoutOrderRequest, CheckoutPaymentMethod, ComponentRole, HeldBillCartLineDto, ModifierDto,
@@ -406,42 +409,112 @@ impl CoreEngine {
         shift_id: &str,
     ) -> Result<Vec<CashDrawerMovementRecord>, String> {
         self.pool.execute_read(|db| {
-            let expected_cash: Satang = db
+            let shift_opening_cash: Satang = db
                 .query_row(
-                    "SELECT COALESCE(expected_cash_satang, 0) FROM pos_shifts WHERE id = ?1",
+                    "SELECT opening_cash_satang FROM pos_shifts WHERE id = ?1",
                     params![shift_id],
                     |r| r.get(0),
                 )
                 .optional()
                 .map_err(|e| e.to_string())?
                 .unwrap_or(0);
+
+            let cash_sales: Vec<(String, Satang)> = {
+                let mut s = db
+                    .prepare(
+                        "SELECT so.created_at,
+                                CASE
+                                    WHEN pt.cash_tendered_satang IS NOT NULL THEN MAX(0, pt.cash_tendered_satang - COALESCE(pt.change_given_satang, 0))
+                                    ELSE pt.amount_satang
+                                END
+                         FROM payment_transactions pt
+                         JOIN sales_orders so ON so.id = pt.sales_order_id
+                         WHERE so.shift_id = ?1
+                           AND so.status = 'COMPLETED'
+                           AND pt.payment_method = 'CASH'
+                         ORDER BY so.created_at ASC, pt.rowid ASC",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = s
+                    .query_map(params![shift_id], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Satang>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?;
+                let mut list = Vec::new();
+                for r in rows {
+                    list.push(r.map_err(|e| e.to_string())?);
+                }
+                list
+            };
+
             let mut stmt = db
                 .prepare(
-                    "SELECT id, shift_id, movement_type, amount_satang, reason, performed_by
+                    "SELECT id, shift_id, movement_type, amount_satang, reason, performed_by, created_at
                      FROM cash_drawer_movements
                      WHERE shift_id = ?1
-                     ORDER BY created_at DESC, rowid DESC",
+                     ORDER BY created_at ASC, rowid ASC",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map(params![shift_id], |r| {
                     let m_str: String = r.get(2)?;
-                    Ok(CashDrawerMovementRecord {
-                        id: r.get(0)?,
-                        shift_id: r.get(1)?,
-                        movement_type: parse_enum_str(&m_str)
-                            .unwrap_or(CashDrawerMovementType::PaidIn),
-                        amount_satang: r.get(3)?,
-                        reason: r.get(4)?,
-                        performed_by_user_id: r.get(5)?,
-                        expected_cash_after_satang: expected_cash,
-                    })
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        parse_enum_str(&m_str).unwrap_or(CashDrawerMovementType::PaidIn),
+                        r.get::<_, Satang>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                    ))
                 })
                 .map_err(|e| e.to_string())?;
-            let mut out = Vec::new();
+
+            let mut raw_rows = Vec::new();
             for row in rows {
-                out.push(row.map_err(|e| e.to_string())?);
+                raw_rows.push(row.map_err(|e| e.to_string())?);
             }
+
+            // `initialize_first_run_onboarding` inserts an initial `OPENING_FLOAT` row
+            // matching `pos_shifts.opening_cash_satang`, whereas `insert_open_pos_shift_on_db`
+            // stores `opening_cash_satang` directly on `pos_shifts` without a movement row.
+            let has_initial_opening_float_row = raw_rows.first().map_or(false, |(_, _, mtype, amt, reason, _, _)| {
+                *mtype == CashDrawerMovementType::OpeningFloat
+                    && *amt == shift_opening_cash
+                    && reason == "Opening float"
+            });
+
+            let mut running: Satang = if has_initial_opening_float_row {
+                0
+            } else {
+                shift_opening_cash
+            };
+            let mut sale_idx: usize = 0;
+            let mut out = Vec::new();
+            for (id, sid, mtype, amt, reason, performed_by, created_at) in raw_rows {
+                while sale_idx < cash_sales.len() && cash_sales[sale_idx].0 <= created_at {
+                    running = running.saturating_add(cash_sales[sale_idx].1);
+                    sale_idx += 1;
+                }
+                match mtype {
+                    CashDrawerMovementType::OpeningFloat | CashDrawerMovementType::PaidIn => {
+                        running = running.saturating_add(amt);
+                    }
+                    CashDrawerMovementType::PaidOut | CashDrawerMovementType::CashDrop => {
+                        running = running.saturating_sub(amt);
+                    }
+                }
+                out.push(CashDrawerMovementRecord {
+                    id,
+                    shift_id: sid,
+                    movement_type: mtype,
+                    amount_satang: amt,
+                    reason,
+                    performed_by_user_id: performed_by,
+                    expected_cash_after_satang: running,
+                });
+            }
+            out.reverse();
             Ok(out)
         })
     }
@@ -452,6 +525,14 @@ impl CoreEngine {
     ) -> Result<PosShiftDto, String> {
         assert_non_negative_i64(input.counted_cash_satang, "countedCashSatang")
             .map_err(|e| format!("HTTP 400 {e}"))?;
+        if let Some(v) = input.counted_foreign_thb_satang {
+            assert_non_negative_i64(v, "countedForeignThbSatang")
+                .map_err(|e| format!("HTTP 400 {e}"))?;
+        }
+        if let Some(v) = input.counted_foreign_usd_satang {
+            assert_non_negative_i64(v, "countedForeignUsdSatang")
+                .map_err(|e| format!("HTTP 400 {e}"))?;
+        }
 
         self.pool.execute_write_immediate(|db| {
             let _ = self.get_user_role_active_on_db(db, &input.closed_by_user_id)?;
@@ -478,7 +559,80 @@ impl CoreEngine {
             if shift.status != ShiftStatus::Open {
                 return Err(format!("HTTP 409 Shift {} is already CLOSED", shift.shift_number));
             }
-            let variance = input.counted_cash_satang - shift.expected_cash_satang;
+
+            let use_fx_split_count = input.counted_cash_is_native_only == Some(true)
+                || input.counted_foreign_thb_satang.is_some()
+                || input.counted_foreign_usd_satang.is_some();
+
+            let (effective_counted_cash_satang, final_notes) = if use_fx_split_count {
+                let fx_summary = self.compute_shift_fx_cash_summary_on_db(
+                    db,
+                    &shift.id,
+                    None,
+                    shift.expected_cash_satang,
+                )?;
+                let fiscal = self.get_fiscal_config_on_db(db)?;
+                let thb_counted = input.counted_foreign_thb_satang.unwrap_or(0);
+                let usd_counted = input.counted_foreign_usd_satang.unwrap_or(0);
+
+                let thb_equiv_base = if thb_counted == 0 {
+                    0
+                } else if fx_summary.thb_collected_satang > 0 {
+                    round_div_to_i64(
+                        (thb_counted as i128) * (fx_summary.thb_equivalent_base_satang as i128),
+                        fx_summary.thb_collected_satang as i128,
+                    )
+                    .map_err(|e| format!("HTTP 400 {e:?}"))?
+                } else {
+                    foreign_minor_to_base_lak_minor(thb_counted, fiscal.fx_rates.thb_to_lak_rate)
+                        .map_err(|e| format!("HTTP 400 {e:?}"))?
+                };
+
+                let usd_equiv_base = if usd_counted == 0 {
+                    0
+                } else if fx_summary.usd_collected_satang > 0 {
+                    round_div_to_i64(
+                        (usd_counted as i128) * (fx_summary.usd_equivalent_base_satang as i128),
+                        fx_summary.usd_collected_satang as i128,
+                    )
+                    .map_err(|e| format!("HTTP 400 {e:?}"))?
+                } else {
+                    foreign_minor_to_base_lak_minor(usd_counted, fiscal.fx_rates.usd_to_lak_rate)
+                        .map_err(|e| format!("HTTP 400 {e:?}"))?
+                };
+
+                let total_counted = input
+                    .counted_cash_satang
+                    .checked_add(thb_equiv_base)
+                    .and_then(|v| v.checked_add(usd_equiv_base))
+                    .ok_or_else(|| "HTTP 400 Counted cash overflow".to_string())?;
+
+                let fx_note = format!(
+                    "[FX Blind Drop] Native={} (exp {}), THB={} (exp {}, eq={}), USD={} (exp {}, eq={})",
+                    input.counted_cash_satang,
+                    fx_summary.expected_native_base_cash_in_drawer_satang,
+                    thb_counted,
+                    fx_summary.thb_collected_satang,
+                    thb_equiv_base,
+                    usd_counted,
+                    fx_summary.usd_collected_satang,
+                    usd_equiv_base
+                );
+                let combined_notes = match input.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(user_note) => Some(format!("{user_note} | {fx_note}")),
+                    None => Some(fx_note),
+                };
+                (total_counted, combined_notes)
+            } else {
+                (
+                    input.counted_cash_satang,
+                    input.notes.as_deref().map(str::trim).map(ToOwned::to_owned),
+                )
+            };
+
+            let variance = effective_counted_cash_satang
+                .checked_sub(shift.expected_cash_satang)
+                .ok_or_else(|| "HTTP 400 Shift variance overflow".to_string())?;
             let closed_at = utc_now_iso();
 
             db.execute(
@@ -492,9 +646,9 @@ impl CoreEngine {
                  WHERE id = ?6",
                 params![
                     input.closed_by_user_id.trim(),
-                    input.counted_cash_satang,
+                    effective_counted_cash_satang,
                     variance,
-                    input.notes.as_deref().map(str::trim),
+                    final_notes.as_deref(),
                     closed_at,
                     shift.id,
                 ],
@@ -800,8 +954,12 @@ impl CoreEngine {
             .query_map(params![sales_order_id], |r| {
                 let qty_chg: MilliUnit = r.get(2)?;
                 let unit_cost: MicroBaht = r.get(3)?;
+                // Signed COGS: inventory outflows (`qty_chg < 0`) carry positive COGS,
+                // while negative-delta modifier restocks (`qty_chg > 0`) carry negative COGS
+                // so `SUM(stock_deductions[].line_cogs_micro_baht)` matches `total_cogs_micro_baht`.
+                let signed_consumed_milli = -(qty_chg as i128);
                 let cogs = round_div_to_i64(
-                    (qty_chg.unsigned_abs() as i128) * (unit_cost as i128),
+                    signed_consumed_milli * (unit_cost as i128),
                     SCALE_MILLI,
                 )
                 .unwrap_or(0);
@@ -893,6 +1051,7 @@ impl CoreEngine {
             tax_satang,
             total_satang,
             total_cogs_micro_baht: header.15,
+            total_cogs_micro_baht_string: Some(header.15.to_string()),
             payment_method: first_pm,
             payment_summary_label,
             cash_tendered_satang: cash_tendered_override
@@ -935,20 +1094,25 @@ impl CoreEngine {
                 return Err("HTTP 400 idempotencyKey is required".to_string());
             }
 
-            if let Some(existing_so_id) = db
+            if let Some((existing_so_id, existing_outlet_id)) = db
                 .query_row(
-                    "SELECT id FROM sales_orders WHERE idempotency_key = ?1",
+                    "SELECT id, outlet_id FROM sales_orders WHERE idempotency_key = ?1",
                     params![clean_idem],
-                    |r| r.get::<_, String>(0),
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
                 )
                 .optional()
                 .map_err(|e| e.to_string())?
             {
+                if existing_outlet_id != request.outlet_id.trim() {
+                    return Err(format!(
+                        "HTTP 409 Conflict: Idempotency key '{clean_idem}' already belongs to outlet '{existing_outlet_id}'"
+                    ));
+                }
                 return self.build_checkout_result_from_db(
                     db,
                     &existing_so_id,
                     true,
-                    request.cash_tendered_satang,
+                    None,
                     None,
                     None,
                     None,
@@ -1004,6 +1168,35 @@ impl CoreEngine {
                 let Some(bill) = bills.iter().find(|b| b.id == *hb_id).cloned() else {
                     return Err(format!("HTTP 404 Held bill not found: {hb_id}"));
                 };
+                if let Some(ref active_tok) = bill
+                    .active_claim_token
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let req_tok = request
+                        .held_bill_claim_token
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if req_tok != Some(*active_tok) {
+                        return Err(format!(
+                            "HTTP 409 Conflict: บิลพักกำลังถูกเปิดใช้งานโดยเครื่องอื่น ({})",
+                            bill.active_claimed_by_name
+                                .as_deref()
+                                .or(bill.active_claimed_by_user_id.as_deref())
+                                .unwrap_or("another terminal")
+                        ));
+                    }
+                }
+                if let Some(exp_ver) = request.expected_held_bill_version {
+                    let cur_ver = bill.version.unwrap_or(1);
+                    if cur_ver != exp_ver {
+                        return Err(format!(
+                            "HTTP 409 Conflict: บิลพักมีการแก้ไขจากเครื่องอื่นแล้ว (expected version {exp_ver}, current {cur_ver})"
+                        ));
+                    }
+                }
                 if let Some(ref holder) = bill.active_claimed_by_user_id {
                     if holder != request.cashier_id.trim() {
                         return Err(format!(
@@ -1177,7 +1370,7 @@ impl CoreEngine {
             }
 
             // Load BOM edges, deleted variants, catalog, and modifiers
-            let deleted_variants = self.read_deleted_variant_id_set(db);
+            let deleted_variants = self.read_deleted_variant_id_set(db)?;
             let bom_edges = self.list_bom_edges_on_db(db)?;
 
             struct CatalogEntry {
@@ -1192,6 +1385,7 @@ impl CoreEngine {
                 is_composite: bool,
                 use_production: bool,
                 is_weighted_scale: bool,
+                track_stock: bool,
                 station_raw: String,
             }
             let mut catalog_map: HashMap<String, CatalogEntry> = HashMap::new();
@@ -1201,7 +1395,8 @@ impl CoreEngine {
                         "SELECT v.id, v.item_id, i.name, v.variant_name, i.unit_name, v.price_satang,
                                 COALESCE(il.in_stock_milli, 0),
                                 COALESCE(il.average_cost_micro_baht, v.default_purchase_cost_micro_baht),
-                                i.is_composite, i.use_production, i.is_weighted_scale, COALESCE(c.kitchen_station, 'MAIN')
+                                i.is_composite, i.use_production, i.is_weighted_scale,
+                                COALESCE(i.track_stock, 1), COALESCE(c.kitchen_station, 'MAIN')
                          FROM item_variants v
                          JOIN items i ON i.id = v.item_id
                          LEFT JOIN categories c ON c.id = i.category_id
@@ -1223,7 +1418,8 @@ impl CoreEngine {
                             is_composite: r.get::<_, i64>(8)? == 1,
                             use_production: r.get::<_, i64>(9)? == 1,
                             is_weighted_scale: r.get::<_, i64>(10)? == 1,
-                            station_raw: r.get(11)?,
+                            track_stock: r.get::<_, i64>(11)? == 1,
+                            station_raw: r.get(12)?,
                         })
                     })
                     .map_err(|e| e.to_string())?;
@@ -1249,6 +1445,39 @@ impl CoreEngine {
                     )
                 })
                 .collect();
+
+            struct ModifierGroupRule {
+                name: String,
+                selection_type: String,
+                min_selections: i64,
+                max_selections: i64,
+            }
+            let mut mod_group_rules: HashMap<String, ModifierGroupRule> = HashMap::new();
+            {
+                let mut stmt = db
+                    .prepare(
+                        "SELECT id, name, selection_type, min_selections, max_selections
+                         FROM modifier_groups",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            ModifierGroupRule {
+                                name: r.get(1)?,
+                                selection_type: r.get(2)?,
+                                min_selections: r.get(3)?,
+                                max_selections: r.get(4)?,
+                            },
+                        ))
+                    })
+                    .map_err(|e| e.to_string())?;
+                for r in rows {
+                    let (gid, rule) = r.map_err(|e| e.to_string())?;
+                    mod_group_rules.insert(gid, rule);
+                }
+            }
 
             let mut mod_map: HashMap<String, ModifierDto> = HashMap::new();
             {
@@ -1317,7 +1546,7 @@ impl CoreEngine {
             let mut cutting_fee_total_satang: Satang = 0;
             let mut total_weight_grams: i64 = 0;
             let mut total_cogs_micro_baht: MicroBaht = 0;
-            let mut req_stock_per_variant: HashMap<String, MilliUnit> = HashMap::new();
+            let mut net_stock_delta_per_variant: HashMap<String, MilliUnit> = HashMap::new();
 
             for line in &request.lines {
                 let req_sold_qty = line.sold_qty_milli.unwrap_or(line.quantity_milli);
@@ -1344,12 +1573,30 @@ impl CoreEngine {
                     price_tier,
                 )?;
 
-                let effective_sold_unit_price = if req_sold_unit_price > 0
-                    || !enforce_cashier_policy
-                    || cat.is_weighted_scale
-                {
+                let effective_sold_unit_price = if cat.is_weighted_scale && enforce_cashier_policy {
+                    if line.override_line_total_satang.is_none() {
+                        if req_sold_unit_price <= 0 {
+                            return Err(format!(
+                                "HTTP 403 Forbidden: สินค้าชั่งน้ำหนัก {} ต้องมีราคาขายมากกว่า 0 หรือต้องได้รับอนุมัติจากผู้จัดการ (Manager PIN)",
+                                cat.item_name
+                            ));
+                        }
+                        if resolved.authoritative_sold_unit_price_satang > 0
+                            && req_sold_unit_price < resolved.authoritative_sold_unit_price_satang
+                        {
+                            return Err(format!(
+                                "HTTP 403 Forbidden: แคชเชียร์ไม่สามารถลดราคาต่อหน่วยสินค้าชั่งน้ำหนัก ({}) ของ {} โดยไม่มี PIN ผู้จัดการ",
+                                resolved.authoritative_sold_unit_price_satang, cat.item_name
+                            ));
+                        }
+                    }
+                    if req_sold_unit_price > 0 {
+                        req_sold_unit_price
+                    } else {
+                        resolved.authoritative_sold_unit_price_satang
+                    }
+                } else if req_sold_unit_price > 0 || !enforce_cashier_policy {
                     if enforce_cashier_policy
-                        && !cat.is_weighted_scale
                         && req_sold_unit_price < resolved.authoritative_sold_unit_price_satang
                     {
                         return Err(format!(
@@ -1384,15 +1631,30 @@ impl CoreEngine {
                     }
                 }
 
-                // Resolve & validate modifiers
+                // Resolve & validate modifiers (deduplicate + enforce group rules & non-negative price)
                 let allowed_groups =
                     self.resolve_item_modifier_group_ids_on_db(db, &cat.item_id, None, None)?;
                 let mut picked_mods = Vec::new();
                 let mut single_mod_satang: Satang = 0;
+                let mut seen_mod_ids: HashSet<String> = HashSet::new();
+                let mut count_by_group: HashMap<String, i64> = HashMap::new();
                 for mid in &line.selected_modifier_ids {
-                    let Some(m) = mod_map.get(mid.trim()) else {
+                    let clean_mid = mid.trim();
+                    if !seen_mod_ids.insert(clean_mid.to_string()) {
+                        return Err(format!(
+                            "HTTP 400 Bad Request: Duplicate modifier '{clean_mid}' on {}",
+                            cat.item_name
+                        ));
+                    }
+                    let Some(m) = mod_map.get(clean_mid) else {
                         return Err(format!("HTTP 404 Modifier not found: {mid}"));
                     };
+                    if m.price_delta_satang < 0 {
+                        return Err(format!(
+                            "HTTP 400 Bad Request: Modifier '{}' has negative price delta ({})",
+                            m.name, m.price_delta_satang
+                        ));
+                    }
                     if let Some(ref groups) = allowed_groups {
                         if !groups.contains(&m.modifier_group_id) {
                             return Err(format!(
@@ -1401,8 +1663,41 @@ impl CoreEngine {
                             ));
                         }
                     }
-                    single_mod_satang += m.price_delta_satang;
+                    let grp_cnt = count_by_group
+                        .entry(m.modifier_group_id.clone())
+                        .or_insert(0);
+                    *grp_cnt += 1;
+                    if let Some(rule) = mod_group_rules.get(&m.modifier_group_id) {
+                        if rule.selection_type.eq_ignore_ascii_case("SINGLE") && *grp_cnt > 1 {
+                            return Err(format!(
+                                "HTTP 400 Bad Request: Modifier group '{}' allows at most 1 selection",
+                                rule.name
+                            ));
+                        }
+                        if *grp_cnt > rule.max_selections.max(1) {
+                            return Err(format!(
+                                "HTTP 400 Bad Request: Modifier group '{}' exceeds max selections ({})",
+                                rule.name, rule.max_selections
+                            ));
+                        }
+                    }
+                    single_mod_satang = single_mod_satang
+                        .checked_add(m.price_delta_satang)
+                        .ok_or_else(|| "HTTP 400 Modifier price overflow".to_string())?;
                     picked_mods.push(m.clone());
+                }
+                if let Some(ref groups) = allowed_groups {
+                    for gid in groups {
+                        if let Some(rule) = mod_group_rules.get(gid) {
+                            let picked_cnt = count_by_group.get(gid).copied().unwrap_or(0);
+                            if rule.min_selections > 0 && picked_cnt < rule.min_selections {
+                                return Err(format!(
+                                    "HTTP 400 Bad Request: Modifier group '{}' requires at least {} selection(s) on {}",
+                                    rule.name, rule.min_selections, cat.item_name
+                                ));
+                            }
+                        }
+                    }
                 }
 
                 let mods_total_line = round_div_to_i64(
@@ -1410,11 +1705,42 @@ impl CoreEngine {
                     SCALE_MILLI,
                 )
                 .map_err(|e| format!("HTTP 400 {e:?}"))?;
-                let cutting_fee = line.cutting_fee_satang.unwrap_or(0).max(0);
+                let cutting_fee = match line.cutting_fee_satang {
+                    Some(v) if v < 0 => {
+                        return Err("HTTP 400 Bad Request: cuttingFeeSatang cannot be negative".to_string());
+                    }
+                    Some(v) => v,
+                    None => 0,
+                };
                 let merch_line_satang = match line.override_line_total_satang {
-                    Some(ov) if !enforce_cashier_policy || cat.is_weighted_scale => {
+                    Some(ov) if !enforce_cashier_policy => {
                         if ov < 0 {
                             return Err("HTTP 400 overrideLineTotalSatang cannot be negative".to_string());
+                        }
+                        ov
+                    }
+                    Some(ov) if cat.is_weighted_scale => {
+                        if ov <= 0 {
+                            return Err(format!(
+                                "HTTP 403 Forbidden: ยอดรวมสินค้าชั่งน้ำหนัก {} ต้องมากกว่า 0 หรือต้องใช้ PIN ผู้จัดการ",
+                                cat.item_name
+                            ));
+                        }
+                        if resolved.authoritative_sold_unit_price_satang > 0 {
+                            let expected = round_div_to_i64(
+                                (req_sold_qty as i128)
+                                    * ((resolved.authoritative_sold_unit_price_satang
+                                        + single_mod_satang)
+                                        as i128),
+                                SCALE_MILLI,
+                            )
+                            .map_err(|e| format!("HTTP 400 {e:?}"))?;
+                            if (ov - expected).abs() > 100 {
+                                return Err(format!(
+                                    "HTTP 403 Forbidden: ยอดรวมสินค้าชั่งน้ำหนัก {} ({ov}) ต่างจากราคาตั้งตามน้ำหนัก ({expected}) เกินเกณฑ์ ต้องใช้ PIN ผู้จัดการ",
+                                    cat.item_name
+                                ));
+                            }
                         }
                         ov
                     }
@@ -1441,10 +1767,18 @@ impl CoreEngine {
                     )
                     .map_err(|e| format!("HTTP 400 {e:?}"))?,
                 };
-                let line_total_satang = merch_line_satang + cutting_fee;
-                merch_only_subtotal_satang += merch_line_satang;
-                cutting_fee_total_satang += cutting_fee;
-                merch_and_cut_subtotal_satang += line_total_satang;
+                let line_total_satang = merch_line_satang
+                    .checked_add(cutting_fee)
+                    .ok_or_else(|| "HTTP 400 Line total overflow".to_string())?;
+                merch_only_subtotal_satang = merch_only_subtotal_satang
+                    .checked_add(merch_line_satang)
+                    .ok_or_else(|| "HTTP 400 Subtotal overflow".to_string())?;
+                cutting_fee_total_satang = cutting_fee_total_satang
+                    .checked_add(cutting_fee)
+                    .ok_or_else(|| "HTTP 400 Cutting fee overflow".to_string())?;
+                merch_and_cut_subtotal_satang = merch_and_cut_subtotal_satang
+                    .checked_add(line_total_satang)
+                    .ok_or_else(|| "HTTP 400 Order subtotal overflow".to_string())?;
 
                 let weight_per_unit = resolved
                     .spec
@@ -1482,63 +1816,51 @@ impl CoreEngine {
                     .get(&cat.variant_id)
                     .cloned()
                     .expect("snap must exist");
-                let has_edges = bom_edges
-                    .iter()
-                    .any(|e| e.composite_variant_id == raw_snap.variant_id);
-                let no_bom_composite =
-                    raw_snap.is_composite && !raw_snap.use_production && !has_edges;
-                let eff_snap = if no_bom_composite {
-                    VariantStockSnapshot {
-                        is_composite: false,
-                        ..raw_snap
-                    }
-                } else {
-                    raw_snap
-                };
 
-                let mut raw_deds = compute_multilevel_bom_deductions(
-                    &eff_snap,
+                let raw_deds = compute_multilevel_bom_deductions(
+                    &raw_snap,
                     resolved.base_qty_milli,
                     &applied_mods,
                     &snap_map,
                     &bom_edges,
                 )
                 .map_err(|e| format!("HTTP 400 {e:?}"))?;
-                if no_bom_composite {
-                    raw_deds.retain(|d| d.variant_id != cat.variant_id);
-                }
 
                 let mut merged_deds = Vec::new();
-                let mut line_cogs: MicroBaht = 0;
+                let mut line_cogs_signed_i128: i128 = 0;
                 for d in raw_deds {
                     if d.quantity_change_milli == 0 {
                         continue;
                     }
-                    if d.quantity_change_milli < 0 {
-                        *req_stock_per_variant.entry(d.variant_id.clone()).or_insert(0) +=
-                            -d.quantity_change_milli;
-                    }
-                    let unit_cost = catalog_map
+                    let target_tracks_stock = catalog_map
                         .get(&d.variant_id)
-                        .map(|c| c.average_cost_micro_baht)
-                        .unwrap_or(0)
-                        .max(0);
-                    let ded_cogs = round_div_to_i64(
-                        (d.quantity_change_milli.unsigned_abs() as i128) * (unit_cost as i128),
-                        SCALE_MILLI,
-                    )
-                    .unwrap_or(0)
-                    .max(0);
-                    line_cogs += ded_cogs;
+                        .map(|c| c.track_stock)
+                        .unwrap_or(true);
+                    if !target_tracks_stock {
+                        continue;
+                    }
+                    let net_slot = net_stock_delta_per_variant
+                        .entry(d.variant_id.clone())
+                        .or_insert(0);
+                    *net_slot = net_slot
+                        .checked_add(d.quantity_change_milli)
+                        .ok_or_else(|| "HTTP 400 Stock delta overflow".to_string())?;
+                    line_cogs_signed_i128 = line_cogs_signed_i128
+                        .checked_add(d.line_cogs_micro_baht as i128)
+                        .ok_or_else(|| "HTTP 400 Line COGS overflow".to_string())?;
                     merged_deds.push((
                         d.variant_id,
                         d.transaction_type.to_string(),
                         d.quantity_change_milli,
-                        unit_cost,
-                        ded_cogs,
+                        d.unit_cost_micro_baht.max(0),
+                        d.line_cogs_micro_baht,
                     ));
                 }
-                total_cogs_micro_baht += line_cogs;
+                let line_cogs: MicroBaht = i64::try_from(line_cogs_signed_i128.max(0))
+                    .map_err(|_| "HTTP 400 Line COGS i64 overflow".to_string())?;
+                total_cogs_micro_baht = total_cogs_micro_baht
+                    .checked_add(line_cogs)
+                    .ok_or_else(|| "HTTP 400 Total COGS overflow".to_string())?;
 
                 let st_up = cat.station_raw.trim().to_ascii_uppercase();
                 let kds_station = if st_up.is_empty() || st_up == "NONE" || st_up == "PREP" {
@@ -1587,17 +1909,20 @@ impl CoreEngine {
                 });
             }
 
-            // Negative-stock guard BEFORE mutating database
-            for (vid, needed) in &req_stock_per_variant {
-                let avail = catalog_map.get(vid).map(|c| c.in_stock_milli).unwrap_or(0);
-                if avail < *needed {
-                    let nm = catalog_map
-                        .get(vid)
-                        .map(|c| c.item_name.as_str())
-                        .unwrap_or(vid.as_str());
-                    return Err(format!(
-                        "HTTP 409 สินค้า/วัตถุดิบ {nm} คงเหลือไม่เพียงพอ (ต้องการ {needed}, คงเหลือ {avail})"
-                    ));
+            // Negative-stock guard on CONSOLIDATED net delta per variant BEFORE mutating database
+            for (vid, net_delta) in &net_stock_delta_per_variant {
+                if *net_delta < 0 {
+                    let needed = -*net_delta;
+                    let avail = catalog_map.get(vid).map(|c| c.in_stock_milli).unwrap_or(0);
+                    if avail < needed {
+                        let nm = catalog_map
+                            .get(vid)
+                            .map(|c| c.item_name.as_str())
+                            .unwrap_or(vid.as_str());
+                        return Err(format!(
+                            "HTTP 409 สินค้า/วัตถุดิบ {nm} คงเหลือไม่เพียงพอ (ต้องการ {needed}, คงเหลือ {avail})"
+                        ));
+                    }
                 }
             }
 
@@ -1616,18 +1941,23 @@ impl CoreEngine {
                 }
             }
 
-            let delivery_fee_satang = cm.and_then(|m| m.delivery_fee_satang).unwrap_or(0).max(0);
+            let delivery_fee_satang = match cm.and_then(|m| m.delivery_fee_satang) {
+                Some(v) if v < 0 => {
+                    return Err("HTTP 400 Bad Request: deliveryFeeSatang cannot be negative".to_string());
+                }
+                Some(v) => v,
+                None => 0,
+            };
             let delivery_fee_taxable = cm.and_then(|m| m.delivery_fee_taxable).unwrap_or(false);
 
-            let is_single_cash = request
-                .split_payments
-                .as_ref()
-                .map(Vec::is_empty)
-                .unwrap_or(true)
-                && request.payment_method == CheckoutPaymentMethod::Cash
-                && request.foreign_tender_currency.is_none();
+            let has_cash_payment = match request.split_payments.as_ref().filter(|v| !v.is_empty()) {
+                Some(splits) => splits
+                    .iter()
+                    .any(|sp| sp.payment_method == CheckoutPaymentMethod::Cash),
+                None => request.payment_method == CheckoutPaymentMethod::Cash,
+            };
             let apply_cash_rounding =
-                terms_mode == ConstructionPaymentTermsMode::Immediate && is_single_cash;
+                terms_mode == ConstructionPaymentTermsMode::Immediate && has_cash_payment;
 
             let fin = compute_construction_financial_totals(&ConstructionFinancialTotalsInput {
                 merchandise_and_cut_subtotal_satang: merch_and_cut_subtotal_satang,
@@ -1701,14 +2031,21 @@ impl CoreEngine {
             let mut fx_detail: Option<FxCashTenderDetailDto> = None;
             let mut seen_hashes = HashSet::new();
 
+            let require_qr_slip = fiscal.country_code == CountryCode::Th
+                || (fiscal.country_code == CountryCode::La
+                    && fiscal.lao_qr_verification_policy == LaoQrVerificationPolicy::StrictRef);
+
             if amount_due_now_satang > 0 {
                 if let Some(ref splits) = request.split_payments.as_ref().filter(|v| !v.is_empty()) {
                     let mut sum_split = 0i64;
+                    let mut split_cash_tendered_sum = 0i64;
                     for sp in *splits {
                         if sp.amount_satang <= 0 {
                             return Err("HTTP 400 splitPayments[].amountSatang must be > 0".to_string());
                         }
-                        sum_split += sp.amount_satang;
+                        sum_split = sum_split
+                            .checked_add(sp.amount_satang)
+                            .ok_or_else(|| "HTTP 400 Split payment sum overflow".to_string())?;
                         let (bank_code, last4, slip_hash) =
                             if sp.payment_method == CheckoutPaymentMethod::PromptpayQr {
                                 if let Some(raw) = sp
@@ -1728,30 +2065,45 @@ impl CoreEngine {
                                     }
                                     self.check_slip_not_replayed_on_db(db, &parsed.hash)?;
                                     (Some(parsed.bank_code), Some(parsed.last4), Some(parsed.hash))
+                                } else if require_qr_slip {
+                                    return Err(
+                                        "HTTP 422 Unprocessable Entity: กรุณาสแกนสลิปโอนเงินหรือระบุเลขอ้างอิงสลิปสำหรับขาชำระ QR"
+                                            .to_string(),
+                                    );
                                 } else {
                                     (sp.slip_sender_bank_code.clone(), None, None)
                                 }
                             } else {
                                 (None, None, None)
                             };
-                        if sp.payment_method == CheckoutPaymentMethod::Cash {
-                            net_cash_added_to_drawer += sp.amount_satang;
-                        }
+                        let (leg_tendered, leg_change) =
+                            if sp.payment_method == CheckoutPaymentMethod::Cash {
+                                let tendered = sp.cash_tendered_satang.unwrap_or(sp.amount_satang);
+                                if tendered < sp.amount_satang {
+                                    return Err(format!(
+                                        "HTTP 400 เงินสดที่รับมาในขาแยกจ่าย ({tendered}) น้อยกว่ายอดชำระ ({})",
+                                        sp.amount_satang
+                                    ));
+                                }
+                                let chg = tendered - sp.amount_satang;
+                                split_cash_tendered_sum = split_cash_tendered_sum
+                                    .checked_add(tendered)
+                                    .ok_or_else(|| "HTTP 400 Cash tendered overflow".to_string())?;
+                                change_given_out = change_given_out
+                                    .checked_add(chg)
+                                    .ok_or_else(|| "HTTP 400 Change overflow".to_string())?;
+                                net_cash_added_to_drawer = net_cash_added_to_drawer
+                                    .checked_add(sp.amount_satang)
+                                    .ok_or_else(|| "HTTP 400 Drawer cash overflow".to_string())?;
+                                (Some(tendered), Some(chg))
+                            } else {
+                                (None, None)
+                            };
                         pay_legs.push(PrepPay {
                             method: sp.payment_method,
                             amount_satang: sp.amount_satang,
-                            cash_tendered_satang: if sp.payment_method == CheckoutPaymentMethod::Cash
-                            {
-                                Some(sp.amount_satang)
-                            } else {
-                                None
-                            },
-                            change_given_satang: if sp.payment_method == CheckoutPaymentMethod::Cash
-                            {
-                                Some(0)
-                            } else {
-                                None
-                            },
+                            cash_tendered_satang: leg_tendered,
+                            change_given_satang: leg_change,
                             bank_code,
                             last4,
                             slip_hash,
@@ -1762,15 +2114,15 @@ impl CoreEngine {
                             "HTTP 400 ผลรวม Split Payment ({sum_split}) ไม่ตรงกับยอดที่ต้องชำระ ({amount_due_now_satang})"
                         ));
                     }
-                    cash_tendered_out = if net_cash_added_to_drawer > 0 {
-                        Some(net_cash_added_to_drawer)
+                    cash_tendered_out = if split_cash_tendered_sum > 0 {
+                        Some(split_cash_tendered_sum)
                     } else {
                         None
                     };
                 } else if let Some(fx_curr) = request.foreign_tender_currency {
-                    if fiscal.country_code != CountryCode::La {
+                    if fiscal.country_code != CountryCode::La || !fiscal.fx_rates.enabled {
                         return Err(
-                            "HTTP 400 Foreign currency cash tender is only enabled for LA terminals"
+                            "HTTP 400 Foreign currency cash tender is disabled or only enabled for LA terminals"
                                 .to_string(),
                         );
                     }
@@ -1797,9 +2149,27 @@ impl CoreEngine {
                             "HTTP 400 เงินสกุลต่างประเทศเทียบเท่า ({eq_base}) น้อยกว่ายอดชำระ ({amount_due_now_satang})"
                         ));
                     }
-                    let change_lak = eq_base - amount_due_now_satang;
+                    // Round LAK cash change to configured Lao banknote step (500 / 1000 LAK)
+                    // so cashiers always dispense physical LAK notes and drawer native LAK stays exact.
+                    let raw_change_lak = eq_base - amount_due_now_satang;
+                    let step_major =
+                        normalize_cash_rounding_step_major(fiscal.cash_rounding_step_major);
+                    let change_lak = if step_major > 0 && raw_change_lak > 0 {
+                        let step_minor = (step_major as i128) * 100;
+                        let rounded_steps = round_div_i128(raw_change_lak as i128, step_minor)
+                            .map_err(|e| format!("HTTP 400 {e:?}"))?;
+                        to_safe_i64(rounded_steps * step_minor, "fx_cash_change_lak")
+                            .map_err(|e| format!("HTTP 400 {e:?}"))?
+                            .min(eq_base)
+                    } else {
+                        raw_change_lak
+                    };
                     change_given_out = change_lak;
-                    net_cash_added_to_drawer = amount_due_now_satang;
+                    // Net base value added to drawer = `+eq_base (foreign tray) - change_lak (native LAK tray)`.
+                    // When `change_lak == raw_change_lak` this equals `amount_due_now_satang` identically;
+                    // when rounded, `expected_native_base_cash_in_drawer = expected_cash - eq_base = opening - change_lak`
+                    // so blind-drop variance stays exact 0 with physical banknotes.
+                    net_cash_added_to_drawer = (eq_base - change_lak).max(0);
                     cash_tendered_out = Some(amount_due_now_satang);
                     fx_detail = Some(FxCashTenderDetailDto {
                         currency: fx_curr,
@@ -1855,6 +2225,11 @@ impl CoreEngine {
                                     Some(parsed.last4),
                                     Some(parsed.hash),
                                 )
+                            } else if require_qr_slip {
+                                return Err(
+                                    "HTTP 422 Unprocessable Entity: กรุณาสแกนสลิปโอนเงินหรือระบุเลขอ้างอิงสลิปก่อนยืนยันการรับชำระ QR"
+                                        .to_string(),
+                                );
                             } else {
                                 (None, None, request.slip_sender_bank_code.clone(), None, None)
                             }
@@ -2047,7 +2422,13 @@ impl CoreEngine {
                     .map_err(|e| e.to_string())?;
                 }
 
-                for (target_vid, tx_type, qty_change, _unit_cost, _cogs) in &pl.deductions {
+                // Process positive modifier credits before negative deductions so intermediate
+                // balance never dips negative when SALE_BOM + negative SALE_MODIFIER offset each other.
+                let mut ordered_deds: Vec<&(String, String, MilliUnit, MicroBaht, MicroBaht)> =
+                    pl.deductions.iter().collect();
+                ordered_deds.sort_by_key(|d| if d.2 > 0 { 0u8 } else { 1u8 });
+
+                for (target_vid, tx_type, qty_change, _unit_cost, _cogs) in ordered_deds {
                     let (stock_before, mac_micro): (MilliUnit, i64) = db
                         .query_row(
                             "SELECT in_stock_milli, average_cost_micro_baht
@@ -2056,7 +2437,9 @@ impl CoreEngine {
                             |r| Ok((r.get(0)?, r.get(1)?)),
                         )
                         .map_err(|e| e.to_string())?;
-                    let stock_after = stock_before + qty_change;
+                    let stock_after = stock_before
+                        .checked_add(*qty_change)
+                        .ok_or_else(|| "HTTP 400 Stock update overflow".to_string())?;
                     if stock_after < 0 {
                         return Err(format!(
                             "HTTP 409 Insufficient stock for variant {target_vid}"
@@ -2591,25 +2974,50 @@ impl CoreEngine {
                 ));
             }
 
-            // Determine payments made and handle cash refund (same-shift vs cross-shift)
+            // Determine payments made, collect slip hashes to release, and handle cash refund
             let mut pay_methods: Vec<String> = Vec::new();
             let mut cash_paid_satang: Satang = 0;
+            let mut released_slip_hashes: Vec<String> = Vec::new();
             {
                 let mut stmt = db
                     .prepare(
-                        "SELECT payment_method, amount_satang
+                        "SELECT payment_method, amount_satang, slip_trans_ref_hash,
+                                cash_tendered_satang, change_given_satang, sender_bank_code
                          FROM payment_transactions WHERE sales_order_id = ?1 ORDER BY rowid ASC",
                     )
                     .map_err(|e| e.to_string())?;
                 let rows = stmt
                     .query_map(params![so_id], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, Satang>(1)?))
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Satang>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, Option<Satang>>(3)?,
+                            r.get::<_, Option<Satang>>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                        ))
                     })
                     .map_err(|e| e.to_string())?;
                 for r in rows {
-                    let (pm, amt) = r.map_err(|e| e.to_string())?;
+                    let (pm, amt, sh, tendered_opt, change_opt, bank_opt) =
+                        r.map_err(|e| e.to_string())?;
                     if pm == "CASH" {
-                        cash_paid_satang += amt;
+                        let drawer_delta = if bank_opt
+                            .as_deref()
+                            .map(|b| b.starts_with("FX:"))
+                            .unwrap_or(false)
+                        {
+                            match (tendered_opt, change_opt) {
+                                (Some(t), Some(c)) => (t - c).max(0),
+                                _ => amt,
+                            }
+                        } else {
+                            amt
+                        };
+                        cash_paid_satang += drawer_delta;
+                    }
+                    if let Some(hash) = sh.filter(|s| !s.trim().is_empty()) {
+                        released_slip_hashes.push(hash);
                     }
                     pay_methods.push(pm);
                 }
@@ -2715,22 +3123,46 @@ impl CoreEngine {
             let reversals = build_exact_void_reversal_entries(&orig_txs);
             let mut reversed_entries = Vec::with_capacity(reversals.len());
             for rev in reversals {
-                let stock_before: MilliUnit = db
+                let (stock_before, avg_cost_before): (MilliUnit, MicroBaht) = db
                     .query_row(
-                        "SELECT COALESCE(in_stock_milli, 0) FROM inventory_levels
+                        "SELECT COALESCE(in_stock_milli, 0), COALESCE(average_cost_micro_baht, 0)
+                         FROM inventory_levels
                          WHERE outlet_id = ?1 AND variant_id = ?2",
                         params![so_outlet_id, rev.variant_id],
-                        |r| r.get(0),
+                        |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional()
                     .map_err(|e| e.to_string())?
-                    .unwrap_or(0);
-                let stock_after = stock_before + rev.quantity_change_milli;
+                    .unwrap_or((0, 0));
+                let stock_after = stock_before
+                    .checked_add(rev.quantity_change_milli)
+                    .ok_or_else(|| "HTTP 400 Overflow while restoring voided inventory stock".to_string())?;
+                let next_avg_cost = if rev.quantity_change_milli > 0 {
+                    compute_new_mac(
+                        stock_before,
+                        avg_cost_before,
+                        rev.quantity_change_milli,
+                        rev.unit_cost_micro_baht.max(0),
+                    )
+                    .map_err(|e| format!("HTTP 400 {e:?}"))?
+                } else {
+                    avg_cost_before
+                };
                 db.execute(
-                    "UPDATE inventory_levels
-                     SET in_stock_milli = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                     WHERE outlet_id = ?2 AND variant_id = ?3",
-                    params![stock_after, so_outlet_id, rev.variant_id],
+                    "INSERT INTO inventory_levels (
+                       id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                     ON CONFLICT(outlet_id, variant_id) DO UPDATE SET
+                       in_stock_milli = excluded.in_stock_milli,
+                       average_cost_micro_baht = excluded.average_cost_micro_baht,
+                       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                    params![
+                        new_prefixed_id("INV"),
+                        so_outlet_id,
+                        rev.variant_id,
+                        stock_after,
+                        next_avg_cost,
+                    ],
                 )
                 .map_err(|e| e.to_string())?;
                 db.execute(
@@ -2790,6 +3222,26 @@ impl CoreEngine {
             )
             .map_err(|e| e.to_string())?;
 
+            if !released_slip_hashes.is_empty() {
+                // Release UNIQUE slip_trans_ref_hash on VOIDED payment_transactions so customer's
+                // valid transfer slip can be legitimately reused on a corrected replacement order
+                // while retaining slip_trans_ref_last4 and audit history.
+                db.execute(
+                    "UPDATE payment_transactions
+                     SET slip_trans_ref_hash = NULL
+                     WHERE sales_order_id = ?1 AND slip_trans_ref_hash IS NOT NULL",
+                    params![so_id],
+                )
+                .map_err(|e| e.to_string())?;
+                db.execute(
+                    "INSERT INTO security_audit_logs (
+                       event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+                     ) VALUES ('SLIP_HASH_RELEASED_ON_VOID', ?1, ?2, ?3, ?4, 'RELEASED')",
+                    params![mgr_id, so_terminal_id, so_id, released_slip_hashes.join(",")],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+
             let voided_at = utc_now_iso();
             db.execute(
                 "UPDATE sales_orders
@@ -2820,6 +3272,7 @@ impl CoreEngine {
                 refunded_total_satang: total_satang,
                 payment_method,
                 reversed_ledger_entries: reversed_entries,
+                released_slip_hashes,
             })
         })
     }
@@ -3026,6 +3479,7 @@ impl CoreEngine {
                     tax_satang: h.12,
                     total_satang: h.13,
                     total_cogs_micro_baht: h.14,
+                    total_cogs_micro_baht_string: Some(h.14.to_string()),
                     payment_method: first_pm,
                     payment_summary_label: format_payment_summary_label(&payments, ar_bal),
                     payments,

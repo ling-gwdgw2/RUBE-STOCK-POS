@@ -12,6 +12,36 @@ import QRCode from 'qrcode';
 
 export const THERMAL_FONT_FAMILY =
   '"Noto Sans Lao", "Leelawadee UI", "Phetsarath OT", "Saysettha OT", "Noto Sans Thai", "Tahoma", sans-serif';
+
+let thermalFontsWarmedPromise: Promise<void> | null = null;
+
+/**
+ * Ensures bundled Thai & Lao web fonts are loaded before HTML5 `<canvas>` receipt
+ * rasterization runs, preventing cold-start fallback/tofu glyphs on clean Windows hosts.
+ */
+export function ensureThermalFontsReady(timeoutMs: number = 1500): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document) || !document.fonts) {
+    return Promise.resolve();
+  }
+  if (!thermalFontsWarmedPromise) {
+    // Use Unicode codepoint probes (Thai U+0E01, Lao U+0E81) so both font subsets load without
+    // introducing unlocalized display literals into the UI bundle.
+    const thaiProbe = String.fromCodePoint(0x0e01, 0x0e38, 0x0e49);
+    const laoProbe = String.fromCodePoint(0x0e9c, 0x0eb9, 0x0ec9);
+    const loads = Promise.allSettled([
+      document.fonts.ready,
+      document.fonts.load('500 20px "Noto Sans Thai"', thaiProbe),
+      document.fonts.load('700 20px "Noto Sans Thai"', thaiProbe),
+      document.fonts.load('500 20px "Noto Sans Lao"', laoProbe),
+      document.fonts.load('700 20px "Noto Sans Lao"', laoProbe),
+    ]).then(() => undefined);
+    const timeout = new Promise<void>((resolve) => {
+      setTimeout(resolve, Math.max(100, timeoutMs));
+    });
+    thermalFontsWarmedPromise = Promise.race([loads, timeout]);
+  }
+  return thermalFontsWarmedPromise;
+}
 const MAX_CANVAS_TILE_HEIGHT_PX = 16_000;
 
 const graphemeSegmenters: Partial<Record<'th' | 'lo' | 'en', Intl.Segmenter>> = {};
@@ -211,7 +241,7 @@ function createThermalCanvasDrawer(
     },
     drawWrapped(text: string, size: number, bold = false, indentPx = 0) {
       setFont(size, bold);
-      const step = Math.round(size * 1.45);
+      const step = Math.ceil(size * 1.55);
       const lines = wrapTextLines(ctx, text, contentWidth - indentPx);
       for (const lineText of lines) {
         if (shouldDraw(step)) {
@@ -222,7 +252,7 @@ function createThermalCanvasDrawer(
     },
     drawPrefixedWrapped(prefix: string, text: string, size: number, bold = false) {
       setFont(size, bold, bold ? '700' : '400');
-      const step = Math.round(size * 1.4);
+      const step = Math.ceil(size * 1.65);
       const prefixWidth = ctx.measureText(prefix).width;
       const lines = wrapTextLines(ctx, text, contentWidth - prefixWidth);
       for (let i = 0; i < lines.length; i += 1) {
@@ -238,7 +268,7 @@ function createThermalCanvasDrawer(
     },
     drawLeftRight(left: string, right: string, size: number, bold = false) {
       setFont(size, bold);
-      const step = Math.round(size * 1.45);
+      const step = Math.ceil(size * 1.55);
       const rightWidth = ctx.measureText(right).width;
       const maxLeftWidth = contentWidth - rightWidth - 12;
 

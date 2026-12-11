@@ -20,6 +20,12 @@ const outFile = path.join(
   repoRoot,
   'packages/ui-presentation/src/server/guest-menu/guest-menu-bundle.generated.ts'
 );
+const rustAssetJsFile = path.join(repoRoot, 'packages/app-server/assets/guest-menu-client.js');
+const cssTsSourceFile = path.join(
+  repoRoot,
+  'packages/ui-presentation/src/server/guest-menu/guest-menu-styles.ts'
+);
+const rustAssetCssFile = path.join(repoRoot, 'packages/app-server/assets/guest-menu-styles.css');
 
 const result = await esbuild.build({
   entryPoints: [entryFile],
@@ -53,6 +59,22 @@ const generatedModule = [
 
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
 fs.writeFileSync(outFile, generatedModule, 'utf8');
+
+// R5-03: Automatically sync compiled Guest SPA JS (and CSS if present) into Rust embedded assets
+fs.mkdirSync(path.dirname(rustAssetJsFile), { recursive: true });
+fs.writeFileSync(rustAssetJsFile, safeJs, 'utf8');
+
+let syncedCssMsg = '';
+if (fs.existsSync(cssTsSourceFile)) {
+  const cssTsRaw = fs.readFileSync(cssTsSourceFile, 'utf8');
+  const m = cssTsRaw.match(/export const GUEST_MENU_CSS(?::\s*string)?\s*=\s*("(?:\\.|[^"\\])*");/);
+  if (m && m[1]) {
+    const parsedCss = JSON.parse(m[1]);
+    fs.writeFileSync(rustAssetCssFile, parsedCss, 'utf8');
+    syncedCssMsg = ` + ${path.relative(repoRoot, rustAssetCssFile)} (${Buffer.byteLength(parsedCss, 'utf8')} bytes)`;
+  }
+}
+
 console.log(
-  `✅ Built offline Guest Menu SPA bundle -> ${path.relative(repoRoot, outFile)} (${Buffer.byteLength(safeJs, 'utf8')} bytes)`
+  `✅ Built & synced offline Guest Menu SPA bundle -> ${path.relative(repoRoot, outFile)} & ${path.relative(repoRoot, rustAssetJsFile)} (${Buffer.byteLength(safeJs, 'utf8')} bytes)${syncedCssMsg}`
 );

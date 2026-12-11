@@ -9,58 +9,72 @@
 
 import { type MilliUnit, type Satang, roundDiv } from '../../../shared-contracts/src/fixed-point.ts';
 
-const PHYSICAL_CODE_MAP: Readonly<Record<string, string>> = {
-  Digit0: '0',
-  Digit1: '1',
-  Digit2: '2',
-  Digit3: '3',
-  Digit4: '4',
-  Digit5: '5',
-  Digit6: '6',
-  Digit7: '7',
-  Digit8: '8',
-  Digit9: '9',
-  Numpad0: '0',
-  Numpad1: '1',
-  Numpad2: '2',
-  Numpad3: '3',
-  Numpad4: '4',
-  Numpad5: '5',
-  Numpad6: '6',
-  Numpad7: '7',
-  Numpad8: '8',
-  Numpad9: '9',
-  Minus: '-',
-  NumpadSubtract: '-',
-  Period: '.',
-  Slash: '/',
-  Semicolon: ';',
-  KeyA: 'A',
-  KeyB: 'B',
-  KeyC: 'C',
-  KeyD: 'D',
-  KeyE: 'E',
-  KeyF: 'F',
-  KeyG: 'G',
-  KeyH: 'H',
-  KeyI: 'I',
-  KeyJ: 'J',
-  KeyK: 'K',
-  KeyL: 'L',
-  KeyM: 'M',
-  KeyN: 'N',
-  KeyO: 'O',
-  KeyP: 'P',
-  KeyQ: 'Q',
-  KeyR: 'R',
-  KeyS: 'S',
-  KeyT: 'T',
-  KeyU: 'U',
-  KeyV: 'V',
-  KeyW: 'W',
-  KeyX: 'X',
-  KeyY: 'Y',
-  KeyZ: 'Z',
+const PHYSICAL_CODE_MAP: Readonly<Record<string, readonly [string, string]>> = {
+  Digit0: ['0', ')'],
+  Digit1: ['1', '!'],
+  Digit2: ['2', '@'],
+  Digit3: ['3', '#'],
+  Digit4: ['4', '$'],
+  Digit5: ['5', '%'],
+  Digit6: ['6', '^'],
+  Digit7: ['7', '&'],
+  Digit8: ['8', '*'],
+  Digit9: ['9', '('],
+  Numpad0: ['0', '0'],
+  Numpad1: ['1', '1'],
+  Numpad2: ['2', '2'],
+  Numpad3: ['3', '3'],
+  Numpad4: ['4', '4'],
+  Numpad5: ['5', '5'],
+  Numpad6: ['6', '6'],
+  Numpad7: ['7', '7'],
+  Numpad8: ['8', '8'],
+  Numpad9: ['9', '9'],
+  NumpadSubtract: ['-', '-'],
+  NumpadAdd: ['+', '+'],
+  NumpadMultiply: ['*', '*'],
+  NumpadDivide: ['/', '/'],
+  NumpadDecimal: ['.', '.'],
+  NumpadEqual: ['=', '='],
+  Space: [' ', ' '],
+  Backquote: ['`', '~'],
+  Minus: ['-', '_'],
+  Equal: ['=', '+'],
+  BracketLeft: ['[', '{'],
+  BracketRight: [']', '}'],
+  Backslash: ['\\', '|'],
+  IntlBackslash: ['\\', '|'],
+  Semicolon: [';', ':'],
+  Quote: ["'", '"'],
+  Comma: [',', '<'],
+  Period: ['.', '>'],
+  Slash: ['/', '?'],
+  KeyA: ['a', 'A'],
+  KeyB: ['b', 'B'],
+  KeyC: ['c', 'C'],
+  KeyD: ['d', 'D'],
+  KeyE: ['e', 'E'],
+  KeyF: ['f', 'F'],
+  KeyG: ['g', 'G'],
+  KeyH: ['h', 'H'],
+  KeyI: ['i', 'I'],
+  KeyJ: ['j', 'J'],
+  KeyK: ['k', 'K'],
+  KeyL: ['l', 'L'],
+  KeyM: ['m', 'M'],
+  KeyN: ['n', 'N'],
+  KeyO: ['o', 'O'],
+  KeyP: ['p', 'P'],
+  KeyQ: ['q', 'Q'],
+  KeyR: ['r', 'R'],
+  KeyS: ['s', 'S'],
+  KeyT: ['t', 'T'],
+  KeyU: ['u', 'U'],
+  KeyV: ['v', 'V'],
+  KeyW: ['w', 'W'],
+  KeyX: ['x', 'X'],
+  KeyY: ['y', 'Y'],
+  KeyZ: ['z', 'Z'],
 };
 
 export function isPhysicalBarcodeKeyCode(code: string): boolean {
@@ -69,13 +83,13 @@ export function isPhysicalBarcodeKeyCode(code: string): boolean {
 
 export type PhysicalKeyCodeEntry =
   | string
-  | { code: string; shiftKey?: boolean | undefined };
+  | { code: string; shiftKey?: boolean | undefined; capsLock?: boolean | undefined };
 
 /**
- * Maps a sequence of physical `KeyboardEvent.code` values to an ASCII barcode string,
- * completely immune to Windows Thai Kedmanee/Pattachote keyboard layouts.
- * String entries remain uppercase for 1D compatibility; explicit `shiftKey` samples preserve
- * mixed-case letters (`KeyA..Z`) and `Minus` + `shiftKey` -> `'_'` for 2D BOT Slip Mini-QR payloads.
+ * Maps a sequence of physical `KeyboardEvent.code` values to an ASCII barcode / 2D QR string
+ * across all US-ANSI printable ASCII (32..=126), completely immune to Thai/Lao OS keyboard layouts.
+ * String entries remain uppercase for 1D compatibility; explicit `shiftKey`/`capsLock` samples
+ * preserve mixed-case letters and shifted symbols (`+`, `=`, `:`, `_`, `!@#$%^&*()`, etc.).
  */
 export function decodePhysicalKeyCodesToBarcode(
   codes: readonly PhysicalKeyCodeEntry[]
@@ -84,15 +98,22 @@ export function decodePhysicalKeyCodesToBarcode(
   for (const entry of codes) {
     const code = typeof entry === 'string' ? entry : entry.code;
     const shiftKey = typeof entry === 'string' ? undefined : entry.shiftKey;
+    const capsLock = typeof entry === 'string' ? false : entry.capsLock === true;
     if (code === 'Enter' || code === 'NumpadEnter') break;
-    const mapped = PHYSICAL_CODE_MAP[code];
-    if (mapped === undefined) continue;
-    if (code === 'Minus' && shiftKey === true) {
-      result += '_';
-    } else if (code.startsWith('Key') && shiftKey !== undefined) {
-      result += shiftKey ? mapped : mapped.toLowerCase();
+    const pair = PHYSICAL_CODE_MAP[code];
+    if (pair === undefined) continue;
+    const [unshifted, shifted] = pair;
+    if (code.startsWith('Key')) {
+      if (shiftKey === undefined) {
+        result += shifted;
+      } else {
+        const isUpper = Boolean(shiftKey) !== capsLock;
+        result += isUpper ? shifted : unshifted;
+      }
+    } else if (shiftKey === true) {
+      result += shifted;
     } else {
-      result += mapped;
+      result += unshifted;
     }
   }
   return result;
@@ -146,17 +167,25 @@ export function extractScalePlu5FromSku(skuOrPlu: string): string {
 }
 
 /**
- * Matches a catalog variant against the 5-digit PLU parsed from a Scale EAN-13 barcode,
- * supporting exact 5-digit SKUs, suffix matches, barcode substrings, and zero-padded numeric SKUs.
+ * Matches a catalog variant against the 5-digit PLU parsed from a Scale EAN-13 barcode
+ * using strict PLU / zero-padded SKU equality (never arbitrary mid-barcode substring `.includes()`).
  */
 export function matchesScaleBarcodePlu(
   candidate: { sku: string; barcode?: string | null | undefined },
   parsedPlu5: string
 ): boolean {
   if (!/^\d{5}$/.test(parsedPlu5)) return false;
-  if (candidate.sku === parsedPlu5 || candidate.sku.endsWith(parsedPlu5)) return true;
-  if ((candidate.barcode ?? '').includes(parsedPlu5)) return true;
-  const derivedPlu = extractScalePlu5FromSku(candidate.sku);
+  const cleanSku = candidate.sku.trim();
+  if (cleanSku === parsedPlu5) return true;
+  const bc = (candidate.barcode ?? '').trim();
+  if (bc) {
+    if (bc === parsedPlu5) return true;
+    // Match explicit 13-digit scale barcode templates (`20..29` + 5-digit PLU)
+    if (/^2[0-9]\d{11}$/.test(bc) && bc.slice(2, 7) === parsedPlu5) return true;
+    // Match short internal PLU barcodes (<= 8 digits) ending with the exact 5-digit PLU
+    if (/^\d{5,8}$/.test(bc) && bc.endsWith(parsedPlu5)) return true;
+  }
+  const derivedPlu = extractScalePlu5FromSku(cleanSku);
   return derivedPlu !== '' && derivedPlu === parsedPlu5;
 }
 

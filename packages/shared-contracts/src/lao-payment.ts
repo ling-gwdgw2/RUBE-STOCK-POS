@@ -100,9 +100,11 @@ export interface EmvCoTlvNode {
 }
 
 export function computeCrc16CcittHex(payload: string): string {
+  // R2-M04: Compute CRC-16/CCITT over UTF-8 bytes to guarantee byte-for-byte parity with Rust `lao_payment.rs`
+  const bytes = new TextEncoder().encode(payload);
   let crc = 0xffff;
-  for (let i = 0; i < payload.length; i++) {
-    crc ^= payload.charCodeAt(i) << 8;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i]! << 8;
     for (let bit = 0; bit < 8; bit++) {
       if ((crc & 0x8000) !== 0) {
         crc = ((crc << 1) ^ 0x1021) & 0xffff;
@@ -114,30 +116,117 @@ export function computeCrc16CcittHex(payload: string): string {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
-export function formatEmvTlv(tag: string, value: string): string {
-  const len = value.length.toString().padStart(2, '0');
+export function tryFormatEmvTlv(tag: string, value: string): string {
+  if (!/^\d{2}$/.test(tag)) {
+    throw new RangeError(`Invalid EMVCo TLV tag '${tag}': expected 2 ASCII digits`);
+  }
+  const byteLen = new TextEncoder().encode(value).length;
+  if (byteLen > 99) {
+    throw new RangeError(`EMVCo TLV tag '${tag}' value length ${byteLen} exceeds maximum 99 bytes`);
+  }
+  const len = byteLen.toString().padStart(2, '0');
   return `${tag}${len}${value}`;
+}
+
+export function formatEmvTlv(tag: string, value: string): string {
+  // Enforce the EMVCo 2-digit TLV length limit (<= 99 bytes) so 3-digit lengths can never corrupt payloads.
+  const encoder = new TextEncoder();
+  let bounded = value;
+  if (encoder.encode(bounded).length > 99) {
+    let acc = '';
+    let accBytes = 0;
+    for (const ch of bounded) {
+      const chBytes = encoder.encode(ch).length;
+      if (accBytes + chBytes > 99) break;
+      acc += ch;
+      accBytes += chBytes;
+    }
+    bounded = acc;
+  }
+  const len = encoder.encode(bounded).length.toString().padStart(2, '0');
+  return `${tag}${len}${bounded}`;
+}
+
+export function validateBotMiniQrTrailingTlvs(
+  fullTrimmedPayload: string,
+  remainderAfterTag00: string
+): { valid: boolean; errorReason?: string } {
+  if (!remainderAfterTag00) {
+    return { valid: true };
+  }
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const remBytes = encoder.encode(remainderAfterTag00);
+  let idx = 0;
+  while (idx < remBytes.length) {
+    if (idx + 4 > remBytes.length) {
+      return {
+        valid: false,
+        errorReason: 'โครงสร้าง TLV ต่อท้ายของสลิป BOT Mini-QR ไม่สมบูรณ์',
+      };
+    }
+    const tag = decoder.decode(remBytes.subarray(idx, idx + 2));
+    const lenStr = decoder.decode(remBytes.subarray(idx + 2, idx + 4));
+    if (!/^\d{2}$/.test(tag) || !/^\d{2}$/.test(lenStr)) {
+      return {
+        valid: false,
+        errorReason: 'โครงสร้าง TLV ต่อท้ายของสลิป BOT Mini-QR ไม่สมบูรณ์',
+      };
+    }
+    const len = Number(lenStr);
+    const valStart = idx + 4;
+    const valEnd = valStart + len;
+    if (valEnd > remBytes.length) {
+      return {
+        valid: false,
+        errorReason: 'โครงสร้าง TLV ต่อท้ายของสลิป BOT Mini-QR ไม่สมบูรณ์',
+      };
+    }
+    if (tag === '91') {
+      if (len !== 4 || valEnd !== remBytes.length || fullTrimmedPayload.length < 4) {
+        return {
+          valid: false,
+          errorReason: 'รหัสตรวจสอบความถูกต้อง CRC16 (Tag 91) ของสลิป BOT Mini-QR ไม่ถูกต้อง',
+        };
+      }
+      const crcHex = decoder.decode(remBytes.subarray(valStart, valEnd));
+      const expectedCrc = computeCrc16CcittHex(
+        fullTrimmedPayload.slice(0, fullTrimmedPayload.length - 4)
+      );
+      if (!/^[0-9A-Fa-f]{4}$/.test(crcHex) || expectedCrc.toUpperCase() !== crcHex.toUpperCase()) {
+        return {
+          valid: false,
+          errorReason: 'รหัสตรวจสอบความถูกต้อง CRC16 (Tag 91) ของสลิป BOT Mini-QR ไม่ถูกต้อง',
+        };
+      }
+    }
+    idx = valEnd;
+  }
+  return { valid: true };
 }
 
 export function parseEmvCoTlv(rawPayload: string): EmvCoTlvNode[] | null {
   const trimmed = rawPayload.trim();
-  if (trimmed.length < 12) return null;
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const bytes = encoder.encode(trimmed);
+  if (bytes.length < 12) return null;
   const nodes: EmvCoTlvNode[] = [];
   let idx = 0;
-  while (idx < trimmed.length) {
-    if (idx + 4 > trimmed.length) return null;
-    const tag = trimmed.slice(idx, idx + 2);
-    const lenStr = trimmed.slice(idx + 2, idx + 4);
+  while (idx < bytes.length) {
+    if (idx + 4 > bytes.length) return null;
+    const tag = decoder.decode(bytes.subarray(idx, idx + 2));
+    const lenStr = decoder.decode(bytes.subarray(idx + 2, idx + 4));
     if (!/^\d{2}$/.test(tag) || !/^\d{2}$/.test(lenStr)) {
       return null;
     }
     const len = Number(lenStr);
     const valStart = idx + 4;
     const valEnd = valStart + len;
-    if (valEnd > trimmed.length) {
+    if (valEnd > bytes.length) {
       return null;
     }
-    nodes.push({ tag, value: trimmed.slice(valStart, valEnd) });
+    nodes.push({ tag, value: decoder.decode(bytes.subarray(valStart, valEnd)) });
     idx = valEnd;
   }
   return nodes;
@@ -150,7 +239,7 @@ export function serializeEmvCoTlvWithCrc(nodes: readonly EmvCoTlvNode[]): {
   let body = '';
   for (const node of nodes) {
     if (node.tag === '63') continue;
-    body += formatEmvTlv(node.tag, node.value);
+    body += tryFormatEmvTlv(node.tag, node.value);
   }
   const bodyWithCrcHeader = `${body}6304`;
   const crcHex = computeCrc16CcittHex(bodyWithCrcHeader);

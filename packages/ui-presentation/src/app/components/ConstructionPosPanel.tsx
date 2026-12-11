@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
@@ -15,7 +15,11 @@ import {
   parseMoneyInputToMinor,
 } from '../../../../shared-contracts/src/currency.ts';
 import { computeLineWeightGrams, convertSoldPackToBaseMilli } from '../../../../shared-contracts/src/construction.ts';
-import { formatMilliUnitsToQtyString, SCALE_MILLI } from '../../../../shared-contracts/src/fixed-point.ts';
+import {
+  formatMilliUnitsToQtyString,
+  roundDivBigInt,
+  SCALE_MILLI,
+} from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { isVariantInProfileDomain } from '../utils/profile-domain.ts';
@@ -186,15 +190,20 @@ export const ConstructionPosPanel: React.FC<ConstructionPosPanelProps> = ({
   const [estCoverageOverrideStr, setEstCoverageOverrideStr] = useState('');
   const [estResult, setEstResult] = useState<MaterialEstimatorResultDto | null>(null);
 
+  const bootSeqRef = useRef(0);
+
   const loadConstructionBoot = useCallback(async () => {
+    const seq = ++bootSeqRef.current;
     try {
       const boot = await posTransport.getConstructionBootstrap(outletId);
+      if (seq !== bootSeqRef.current) return;
       setSpecs(boot.specs);
       setUomPacks(boot.uomPacks);
       setPriceTiers(boot.priceTiers);
       setCustomers(boot.customers);
       setProjects(boot.projects);
     } catch (err) {
+      if (seq !== bootSeqRef.current) return;
       onToast(err instanceof Error ? err.message : String(err), 'error');
     }
   }, [onToast, outletId]);
@@ -208,10 +217,18 @@ export const ConstructionPosPanel: React.FC<ConstructionPosPanelProps> = ({
       setArSummary(null);
       return;
     }
+    let cancelled = false;
     posTransport
       .getCustomerArSummary(draft.customerId)
-      .then((res) => setArSummary(res.summary))
-      .catch(() => setArSummary(null));
+      .then((res) => {
+        if (!cancelled) setArSummary(res.summary);
+      })
+      .catch(() => {
+        if (!cancelled) setArSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [draft.customerId]);
 
   const resolveTierUnitPrice = useCallback(
@@ -361,10 +378,22 @@ export const ConstructionPosPanel: React.FC<ConstructionPosPanelProps> = ({
 
   const handleRunAreaEstimate = async () => {
     const targetVar = estVariantId || constructionSellableCatalog[0]?.id || '';
-    if (!targetVar) return;
+    if (!targetVar) {
+      onToast(
+        pick(
+          'ยังไม่มีสินค้าวัสดุก่อสร้างในคลัง กรุณาเพิ่มสินค้าวัสดุก่อสร้างก่อนคำนวณพื้นที่',
+          'ຍັງບໍ່ມີສິນຄ້າວັດສະດຸກໍ່ສ້າງໃນຄັງ ກະລຸນາເພີ່ມສິນຄ້າກ່ອນຄຳນວນພື້ນທີ່',
+          'No construction materials in catalog yet — please add a material before estimating area'
+        ),
+        'warn'
+      );
+      return;
+    }
     const wMilli = parseSafeDecimalToMilli(estWidthStr);
     const lMilli = parseSafeDecimalToMilli(estLengthStr);
-    const areaSqmMilli = Math.round((wMilli * lMilli) / Number(SCALE_MILLI));
+    const areaSqmMilli = Number(
+      roundDivBigInt(BigInt(wMilli) * BigInt(lMilli), SCALE_MILLI)
+    );
     const wastePctInt = Math.max(0, Number.parseInt(estWastePctStr || '0', 10) || 0);
     const covOverride = parseSafeDecimalToMilli(estCoverageOverrideStr);
     if (areaSqmMilli <= 0) {

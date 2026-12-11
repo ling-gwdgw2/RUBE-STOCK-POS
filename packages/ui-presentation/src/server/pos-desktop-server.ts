@@ -10,6 +10,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
+import * as net from 'node:net';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractHttpStatusCodeFromErrorMessage } from './http-error-status.ts';
@@ -226,7 +227,14 @@ export class RubePosInteractiveAppServer {
   constructor(options: RubePosInteractiveServerOptions) {
     this.dbPath = options.dbPath;
     this.requireFirstRunWizard = options.requireFirstRunWizard === true;
-    this.enforceApiSessionAuth = options.enforceApiSessionAuth === true;
+    // R3-L03: Fail-closed default (`enforceApiSessionAuth = true`) outside automated `node --test` suites
+    const isNodeTestProcess =
+      process.execArgv.includes('--test') ||
+      process.argv.some((arg) => arg.endsWith('.test.ts') || arg.endsWith('.test.mjs'));
+    this.enforceApiSessionAuth =
+      options.enforceApiSessionAuth !== undefined
+        ? options.enforceApiSessionAuth === true
+        : !isNodeTestProcess;
     this.pinLockoutDurationMs = Math.max(50, Number(options.pinLockoutDurationMs ?? 30_000));
     fs.mkdirSync(path.dirname(options.dbPath), { recursive: true });
     this.defaultUsbBackupDir =
@@ -821,17 +829,10 @@ export class RubePosInteractiveAppServer {
   }
 
   private validatePrinterTcpTarget(host: string, port: number): void {
-    const cleanHost = host.trim().toLowerCase();
-    if (
-      !cleanHost ||
-      cleanHost === 'localhost' ||
-      cleanHost === '::1' ||
-      cleanHost === '0.0.0.0' ||
-      cleanHost.startsWith('127.') ||
-      cleanHost.startsWith('169.254.')
-    ) {
+    const cleanRaw = host.trim();
+    if (!cleanRaw || /[\s\x00-\x1f]/.test(cleanRaw)) {
       throw new Error(
-        `HTTP 400 Invalid printer TCP target host '${host}': loopback and link-local hosts are not allowed`
+        `HTTP 400 Invalid printer TCP target host '${host}': host must be a private RFC1918 LAN IPv4 address`
       );
     }
     const guestPort = this.guestQrServer.getRuntimeStatus().port;
@@ -841,12 +842,65 @@ export class RubePosInteractiveAppServer {
       port === 4173 ||
       port === 4174 ||
       port === 4175 ||
+      port === 4443 ||
       (guestPort > 0 && port === guestPort) ||
       (staffPort > 0 && port === staffPort) ||
       (staffCfgPort > 0 && port === staffCfgPort)
     ) {
       throw new Error(
-        `HTTP 400 Invalid printer TCP target port ${port}: reserved internal POS/Guest/Staff port`
+        `HTTP 400 Invalid printer TCP target port ${port}: reserved internal POS/Guest/Staff/Cluster port`
+      );
+    }
+    const isStandardPrinterPort =
+      (port >= 9100 && port <= 9109) || port === 515 || port === 631;
+    if (!isStandardPrinterPort) {
+      throw new Error(
+        `HTTP 400 Invalid printer TCP target port ${port}: only standard LAN printer ports (9100-9109, 515, 631) are allowed`
+      );
+    }
+
+    const bare =
+      cleanRaw.startsWith('[') && cleanRaw.endsWith(']')
+        ? cleanRaw.slice(1, -1)
+        : cleanRaw;
+    const lower = bare.toLowerCase();
+    if (
+      lower === 'localhost' ||
+      lower.endsWith('.localhost') ||
+      lower === '::1' ||
+      lower === '0.0.0.0'
+    ) {
+      throw new Error(
+        `HTTP 400 Invalid printer TCP target host '${host}': loopback and link-local hosts are not allowed`
+      );
+    }
+
+    // Unwrap IPv4-mapped IPv6 (e.g. ::ffff:192.168.1.200) and require strict RFC1918 private IPv4
+    const mappedV4 = lower.startsWith('::ffff:') ? lower.slice(7) : bare;
+    const ipVer = net.isIP(mappedV4);
+    if (ipVer === 4) {
+      const octets = mappedV4.split('.').map((n) => Number.parseInt(n, 10));
+      const isRfc1918 =
+        octets.length === 4 &&
+        (octets[0] === 10 ||
+          (octets[0] === 172 && octets[1]! >= 16 && octets[1]! <= 31) ||
+          (octets[0] === 192 && octets[1] === 168));
+      if (!isRfc1918) {
+        throw new Error(
+          `HTTP 400 Invalid printer TCP target host '${host}': only RFC1918 private LAN IPv4 addresses (10/8, 172.16/12, 192.168/16) are permitted`
+        );
+      }
+      return;
+    }
+    if (ipVer === 6 || net.isIP(bare) === 6) {
+      throw new Error(
+        `HTTP 400 Invalid printer TCP target host '${host}': IPv6 targets are not allowed for LAN thermal printers`
+      );
+    }
+    // Reject public/external hostnames; allow only single-label LAN hostnames or `.local` mDNS names
+    if (lower.includes('.') && !lower.endsWith('.local')) {
+      throw new Error(
+        `HTTP 400 Invalid printer TCP target host '${host}': external DNS hostnames are blocked (SSRF protection); use a private LAN IPv4 or .local printer hostname`
       );
     }
   }

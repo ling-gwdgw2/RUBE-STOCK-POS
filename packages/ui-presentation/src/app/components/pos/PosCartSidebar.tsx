@@ -186,7 +186,11 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/85 tabular-nums-google">
                 <span>
                   {cartSummary.paymentTermsMode === 'CREDIT_AR'
-                    ? pick('ชำระวันนี้: ฿0 (เครดิต AR)', 'ຊຳລະວັນນີ້: 0 (ເຄຣດິດ AR)', 'Due Today: 0 (Credit AR)')
+                    ? pick(
+                        `ชำระวันนี้: ${money(0)} (เครดิต AR)`,
+                        `ຊຳລະວັນນີ້: ${money(0)} (ເຄຣດິດ AR)`,
+                        `Due Today: ${money(0)} (Credit AR)`
+                      )
                     : `${pick('มัดจำวันนี้', 'ມັດຈຳວັນນີ້', 'Deposit Today')}: ${money(cartSummary.payableNowSatang)}`}
                 </span>
                 <span>

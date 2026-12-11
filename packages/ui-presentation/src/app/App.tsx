@@ -31,6 +31,7 @@ import {
 import { PinLockModal } from './components/PinLockModal.tsx';
 import { PosRegisterWorkspace } from './components/PosRegisterWorkspace.tsx';
 import { UI_INTERACTION, WorkspaceSkeleton } from './components/ui/UiPrimitives.tsx';
+import { ensureThermalFontsReady } from './utils/thai-canvas-rasterizer.ts';
 
 const FirstRunWizardModal = lazy(() =>
   import('./components/FirstRunWizardModal.tsx').then((m) => ({ default: m.FirstRunWizardModal }))
@@ -226,6 +227,7 @@ export const App: React.FC = () => {
 
   const scaleScanSeqRef = useRef(0);
   const bootstrapSeqRef = useRef(0);
+  const localeSwitchSeqRef = useRef(0);
   const skipNextBootstrapEffectRef = useRef(false);
   const preLoginLocaleDirtyRef = useRef(false);
   const currentUserRef = useRef<StaffUserDto | null>(null);
@@ -480,7 +482,7 @@ export const App: React.FC = () => {
   );
 
   const refreshBootstrap = useCallback(
-    async (overrideOutletId?: string) => {
+    async (overrideOutletId?: string): Promise<void> => {
       const mySeq = ++bootstrapSeqRef.current;
       const requestedOutlet = overrideOutletId ?? activeOutletId;
       const maxAttempts = 5;
@@ -509,6 +511,7 @@ export const App: React.FC = () => {
             data = await posTransport.getBootstrap(fallbackId, true);
             if (mySeq !== bootstrapSeqRef.current) return;
           }
+          bootstrapRef.current = data;
           setBootstrap(data);
           setBootError(null);
           if (data.isSessionAuthenticated === false) {
@@ -577,6 +580,10 @@ export const App: React.FC = () => {
   );
 
   useEffect(() => {
+    void ensureThermalFontsReady();
+  }, []);
+
+  useEffect(() => {
     if (skipNextBootstrapEffectRef.current) {
       skipNextBootstrapEffectRef.current = false;
       return;
@@ -640,8 +647,9 @@ export const App: React.FC = () => {
       await releasePromise;
       await refreshBootstrap(nextOutletId);
       if (bootstrapSeqRef.current !== switchEpoch + 1) return;
+      const outletList = bootstrapRef.current?.outlets ?? [];
       const outletName =
-        bootstrap?.outlets.find((o) => o.id === nextOutletId)?.name ?? nextOutletId;
+        outletList.find((o) => o.id === nextOutletId)?.name ?? nextOutletId;
       pushToast(
         pickApp(
           `สลับสาขาประจำเครื่องเป็น "${outletName}" เรียบร้อยแล้ว`,
@@ -775,20 +783,24 @@ export const App: React.FC = () => {
       );
       if (bootstrap.featureFlags.enableScaleBarcodeParser && /^\d{13}$/.test(trimmed)) {
         const prefixCheck = parseScaleBarcodeEan13(trimmed, undefined, {
+          enforceCheckDigit: true,
           priceEmbeddedMultiplier: activeFiscal.scalePriceEmbeddedMultiplier,
         });
+        if (prefixCheck.checkDigitValid === false && /^2[0-9]/.test(trimmed)) {
+          pushToast(
+            pickApp(
+              `บาร์โค้ดตราชั่ง "${trimmed}" มีเลขตรวจสอบ (Check Digit) ไม่ถูกต้อง — กรุณาสแกนใหม่`,
+              `ບາໂຄ້ດຊິງຊັ່ງ "${trimmed}" ມີ Check Digit ບໍ່ຖືກຕ້ອງ — ກະລຸນາສະແກນໃໝ່`,
+              `Scale barcode "${trimmed}" failed EAN-13 check digit validation`
+            ),
+            'error'
+          );
+          return;
+        }
         if (prefixCheck.isScaleBarcode && prefixCheck.sku) {
-          const matchedScaleItem =
-            posDomainCatalog.find(
-              (v) =>
-                v.isWeightedScale &&
-                (v.sku === prefixCheck.sku! ||
-                  v.sku.endsWith(prefixCheck.sku!) ||
-                  (v.barcode ?? '').includes(prefixCheck.sku!))
-            ) ??
-            posDomainCatalog.find(
-              (v) => v.isWeightedScale && matchesScaleBarcodePlu(v, prefixCheck.sku!)
-            );
+          const matchedScaleItem = posDomainCatalog.find(
+            (v) => v.isWeightedScale && matchesScaleBarcodePlu(v, prefixCheck.sku!)
+          );
           if (matchedScaleItem) {
             if (!matchedScaleItem.active) {
               pushToast(
@@ -802,20 +814,37 @@ export const App: React.FC = () => {
               return;
             }
             const fullParsed = parseScaleBarcodeEan13(trimmed, matchedScaleItem.priceSatang, {
+              enforceCheckDigit: true,
               priceEmbeddedMultiplier: activeFiscal.scalePriceEmbeddedMultiplier,
             });
-            const qtyMilli =
+            const singleQtyMilli =
               fullParsed.mode === 'WEIGHT_EMBEDDED'
-                ? (fullParsed.weightMilliKg ?? 1_000)
-                : (fullParsed.computedWeightMilliFromPrice ?? 1_000);
+                ? (fullParsed.weightMilliKg ?? 0)
+                : (fullParsed.computedWeightMilliFromPrice ?? 0);
+            const singleOverrideSatang =
+              fullParsed.mode === 'PRICE_EMBEDDED' ? (fullParsed.totalPriceSatang ?? 0) : undefined;
+            if (
+              singleQtyMilli <= 0 ||
+              (singleOverrideSatang !== undefined && singleOverrideSatang <= 0)
+            ) {
+              pushToast(
+                pickApp(
+                  `ป้ายตราชั่ง "${matchedScaleItem.itemName}" มีน้ำหนักหรือราคาเป็น 0 — กรุณาชั่งใหม่`,
+                  `ປ້າຍຊິງຊັ່ງ "${matchedScaleItem.itemName}" ມີນ້ຳໜັກ ຫຼື ລາຄາເປັນ 0`,
+                  `Scale label for "${matchedScaleItem.itemName}" has zero weight or price`
+                ),
+                'error'
+              );
+              return;
+            }
+            const qtyMilli = singleQtyMilli * mult;
+            const overrideLineTotalSatang =
+              singleOverrideSatang !== undefined ? singleOverrideSatang * mult : undefined;
+            const multSuffix = mult > 1 ? ` ×${mult}` : '';
             const badge =
               fullParsed.mode === 'WEIGHT_EMBEDDED'
-                ? `Prefix ${fullParsed.prefix} · ${formatMilliUnitsToQtyString(qtyMilli, matchedScaleItem.unitName)}`
-                : `Prefix ${fullParsed.prefix} · ${formatMoney(fullParsed.totalPriceSatang ?? 0, activeFiscal.currencyCode)}`;
-            const overrideLineTotalSatang =
-              fullParsed.mode === 'PRICE_EMBEDDED' && fullParsed.totalPriceSatang !== undefined
-                ? fullParsed.totalPriceSatang
-                : undefined;
+                ? `Prefix ${fullParsed.prefix} · ${formatMilliUnitsToQtyString(qtyMilli, matchedScaleItem.unitName)}${multSuffix}`
+                : `Prefix ${fullParsed.prefix} · ${formatMoney(overrideLineTotalSatang ?? 0, activeFiscal.currencyCode)}${multSuffix}`;
 
             const cartKey = `${matchedScaleItem.id}::SCALE-${Date.now()}-${++scaleScanSeqRef.current}`;
             setCart((prev) => [
@@ -1105,7 +1134,7 @@ export const App: React.FC = () => {
         restoreInputSnapshotDom(snap);
         setSearchQuery(snap.value);
       } else {
-        setSearchQuery((prev) => prev.slice(0, -1));
+        setSearchQuery(searchQueryRef.current);
       }
       setRollbackCount((c) => c + 1);
     },
@@ -1151,19 +1180,24 @@ export const App: React.FC = () => {
   }
 
   const handleChangeUiLocale = async (nextLocale: LocaleCode) => {
+    const seq = ++localeSwitchSeqRef.current;
     setPosRequestLocale(nextLocale);
     setOverrideLocale(nextLocale);
     try {
       if (bootstrap.onboarded && !isTerminalLocked) {
         preLoginLocaleDirtyRef.current = false;
         await posTransport.updateUiLocale({ uiLocale: nextLocale });
+        if (seq !== localeSwitchSeqRef.current) return;
         await refreshBootstrap();
+        if (seq !== localeSwitchSeqRef.current) return;
         setOverrideLocale(undefined);
       } else {
         preLoginLocaleDirtyRef.current = true;
       }
     } catch {
-      preLoginLocaleDirtyRef.current = true;
+      if (seq === localeSwitchSeqRef.current) {
+        preLoginLocaleDirtyRef.current = true;
+      }
     }
   };
 
@@ -1201,7 +1235,7 @@ export const App: React.FC = () => {
             setIsTerminalLocked(false);
             pushToast(
               pickLocaleText(
-                activeUiLocale,
+                bootstrapRef.current?.fiscalConfig?.uiLocale ?? activeUiLocale,
                 'ตั้งค่าเครื่องจุดขายเสร็จสมบูรณ์ พร้อมใช้งานจริง!',
                 'ຕັ້ງຄ່າເຄື່ອງ POS ສຳເລັດແລ້ວ ພ້ອມໃຊ້ງານຈິງ!',
                 'POS setup completed and ready for production!'
@@ -1249,7 +1283,7 @@ export const App: React.FC = () => {
       label: bootstrap.profile === 'CONSTRUCTION' ? tNav('nav.yardPicking') : tNav('nav.kds'),
       badge: (() => {
         if (isTerminalLocked) return undefined;
-        const scopedCount = bootstrap.kdsTickets.filter((tk) =>
+        const scopedCount = (bootstrap.kdsTickets ?? []).filter((tk) =>
           isKdsTicketInProfileDomain(tk, bootstrap.profile)
         ).length;
         return scopedCount > 0 ? scopedCount : undefined;
@@ -1301,9 +1335,9 @@ export const App: React.FC = () => {
     } else {
       pushToast(
         pickApp(
-          `เครื่องพิมพ์ค้างคิว ${bootstrap.printer.pendingQueueLength} ใบ — กรุณาตรวจสอบกระดาษความร้อนหรือฝาเครื่องพิมพ์`,
-          `ເຄື່ອງພິມຄ້າງຄິວ ${bootstrap.printer.pendingQueueLength} ໃບ — ກະລຸນາກວດສອບເຈ້ຍຄວາມຮ້ອນ ຫຼື ຝາເຄື່ອງພິມ`,
-          `Printer has ${bootstrap.printer.pendingQueueLength} queued receipt(s) — check paper roll or printer cover`
+          `เครื่องพิมพ์ค้างคิว ${bootstrap.printer?.pendingQueueLength ?? 0} ใบ — กรุณาตรวจสอบกระดาษความร้อนหรือฝาเครื่องพิมพ์`,
+          `ເຄື່ອງພິມຄ້າງຄິວ ${bootstrap.printer?.pendingQueueLength ?? 0} ໃບ — ກະລຸນາກວດສອບເຈ້ຍຄວາມຮ້ອນ ຫຼື ຝາເຄື່ອງພິມ`,
+          `Printer has ${bootstrap.printer?.pendingQueueLength ?? 0} queued receipt(s) — check paper roll or printer cover`
         ),
         'warn'
       );
@@ -1319,7 +1353,7 @@ export const App: React.FC = () => {
     <div
       style={
         {
-          '--rube-sticky-top': bootstrap.upsBanner.visible ? '54px' : '16px',
+          '--rube-sticky-top': bootstrap.upsBanner?.visible ? '54px' : '16px',
         } as React.CSSProperties
       }
       className="min-h-dvh flex flex-col bg-app-bg text-ink"
@@ -1333,7 +1367,7 @@ export const App: React.FC = () => {
       </a>
 
       {/* Optional Full-Width Sticky UPS Power-Loss Alert Banner */}
-      {bootstrap.upsBanner.visible && (
+      {bootstrap.upsBanner?.visible && (
         <div
           role="alert"
           inert={isBackgroundInert ? true : undefined}
@@ -1365,7 +1399,7 @@ export const App: React.FC = () => {
           onToggleExpanded={handleToggleSidebarExpanded}
           mobileOpen={mobileDrawerOpen}
           onSetMobileOpen={setMobileDrawerOpen}
-          hasUpsBanner={bootstrap.upsBanner.visible}
+          hasUpsBanner={Boolean(bootstrap.upsBanner?.visible)}
           inert={isBackgroundInert}
           bootstrap={bootstrap}
           activeTab={activeTab}
@@ -1566,32 +1600,34 @@ export const App: React.FC = () => {
           >
             <div className="max-w-[1680px] mx-auto flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-4">
-                <span className="font-semibold text-ink">{bootstrap.storeSettings.storeName}</span>
+                <span className="font-semibold text-ink">{bootstrap.storeSettings?.storeName ?? ''}</span>
                 <span>
                   {activeFiscalConfig.countryCode === 'LA'
                     ? `LA · ${activeFiscalConfig.currencyCode} (${activeFiscalConfig.currencySymbol})`
-                    : `${tNav('nav.branchPrefix')} ${bootstrap.storeSettings.outletCode} (${bootstrap.storeSettings.branchCode})`}
+                    : `${tNav('nav.branchPrefix')} ${bootstrap.storeSettings?.outletCode ?? activeOutletId} (${bootstrap.storeSettings?.branchCode ?? '00000'})`}
                 </span>
                 <span>
                   {activeFiscalConfig.countryCode === 'LA'
                     ? tNav('nav.taxIdPrefix.LA')
                     : tNav('nav.taxIdPrefix.TH')}{' '}
-                  {bootstrap.storeSettings.taxId || '-'}
+                  {bootstrap.storeSettings?.taxId || '-'}
                 </span>
-                <span
-                  className={`inline-flex items-center gap-1 font-medium ${
-                    bootstrap.ledgerInvariant.valid ? 'text-success' : 'text-danger'
-                  }`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  {bootstrap.ledgerInvariant.valid ? tNav('nav.ledgerOk') : tNav('nav.ledgerErr')}
-                </span>
+                {!isTerminalLocked && bootstrap.ledgerInvariant && (
+                  <span
+                    className={`inline-flex items-center gap-1 font-medium ${
+                      bootstrap.ledgerInvariant.valid ? 'text-success' : 'text-danger'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    {bootstrap.ledgerInvariant.valid ? tNav('nav.ledgerOk') : tNav('nav.ledgerErr')}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 text-ink-soft">
                   <Printer className="h-3.5 w-3.5 text-primary" />
-                  {tNav('nav.printerLabel')} ({bootstrap.printerConfig.paperWidthMm}mm):{' '}
-                  {bootstrap.printer.ready
+                  {tNav('nav.printerLabel')} ({bootstrap.printerConfig?.paperWidthMm ?? 80}mm):{' '}
+                  {bootstrap.printer?.ready !== false
                     ? tNav('nav.printerReady')
-                    : `${tNav('nav.printerOffline')} (${bootstrap.printer.pendingQueueLength})`}
+                    : `${tNav('nav.printerOffline')} (${bootstrap.printer?.pendingQueueLength ?? 0})`}
                 </span>
               </div>
               {allowedTabs.includes('POS') && (
@@ -1639,7 +1675,7 @@ export const App: React.FC = () => {
         role="region"
         aria-label={tNav('toast.regionAria')}
         aria-live="polite"
-        className={`fixed bottom-12 z-50 flex flex-col items-center gap-2 w-[min(92vw,28rem)] pointer-events-none ${
+        className={`fixed bottom-12 z-[120] flex flex-col items-center gap-2 w-[min(92vw,28rem)] pointer-events-none ${
           activeTab === 'POS'
             ? 'left-1/2 -translate-x-1/2 lg:left-[calc(72px+((100vw-72px)*0.33))]'
             : 'left-1/2 -translate-x-1/2'

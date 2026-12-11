@@ -55,9 +55,11 @@ export const BomStudioWorkspace: React.FC<BomStudioWorkspaceProps> = ({
   const [selectedParentId, setSelectedParentId] = useState<string>(
     compositeVariants[0]?.id ?? ''
   );
-  const [simModIds, setSimModIds] = useState<string[]>(() =>
-    showModifierSim ? ['MOD-SWEET-50', 'MOD-EXTRA-BOBA'] : []
-  );
+  const [simModIds, setSimModIds] = useState<string[]>(() => {
+    if (!showModifierSim) return [];
+    const existingIds = new Set(bootstrap.modifiers.map((m) => m.id));
+    return ['MOD-SWEET-50', 'MOD-EXTRA-BOBA'].filter((id) => existingIds.has(id));
+  });
   const [simPreview, setSimPreview] = useState<{
     deductions: Array<{
       variantId: string;
@@ -129,6 +131,7 @@ export const BomStudioWorkspace: React.FC<BomStudioWorkspaceProps> = ({
       setSimPreview(null);
       return;
     }
+    let cancelled = false;
     void posTransport
       .previewBomRecipe({
         outletId,
@@ -136,8 +139,19 @@ export const BomStudioWorkspace: React.FC<BomStudioWorkspaceProps> = ({
         qtyMilli: 1_000,
         selectedModifierIds: showModifierSim ? simModIds : [],
       })
-      .then((res) => setSimPreview(res))
-      .catch(() => setSimPreview(null));
+      .then((res) => {
+        if (!cancelled) {
+          setSimPreview(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSimPreview(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [compositeVariants, outletId, selectedParentId, showModifierSim, simModIds, bootstrap.bomEdges]);
 
   const handleUpsertEdge = async (override?: {
@@ -221,7 +235,10 @@ export const BomStudioWorkspace: React.FC<BomStudioWorkspaceProps> = ({
           )
         )
       : 0;
-  const grossMarginPct = (grossMarginBps / 100).toFixed(1);
+  const grossMarginTenths = Number(roundDivBigInt(BigInt(grossMarginBps), 10n));
+  const grossMarginSign = grossMarginTenths < 0 ? '-' : '';
+  const grossMarginAbsTenths = Math.abs(grossMarginTenths);
+  const grossMarginPct = `${grossMarginSign}${Math.trunc(grossMarginAbsTenths / 10)}.${grossMarginAbsTenths % 10}`;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

@@ -113,18 +113,49 @@ export function buildEscPosWireJobFrom1BitBitmap(params: {
   };
 }
 
+function isRfc1918LanIpv4(host: string): boolean {
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if ([a, b, c, d].some((n) => n < 0 || n > 255)) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function isAllowedPrinterPort(port: number): boolean {
+  return Number.isInteger(port) && ((port >= 9100 && port <= 9109) || port === 515 || port === 631);
+}
+
 /**
- * Streams raw ESC/POS bytes to a network thermal printer over TCP Port 9100.
+ * Streams raw ESC/POS bytes to a network thermal printer over TCP Port 9100
+ * with RFC1918 + allowed-port SSRF guard and `<= 2 KB` chunk pacing (`R2-M01`).
  */
 export function sendEscPosOverTcp9100(
   host: string,
   port: number,
   payload: Uint8Array,
-  timeoutMs = 4_000
+  timeoutMs = 4_000,
+  options?: { allowLoopbackForTest?: boolean }
 ): Promise<{ bytesWritten: number; durationMs: number }> {
   const cleanHost = host.trim();
   if (!cleanHost) {
     return Promise.reject(new Error('TCP Printer IP/Host is empty'));
+  }
+  const allowLoopback = Boolean(options?.allowLoopbackForTest);
+  if (!allowLoopback) {
+    if (!isRfc1918LanIpv4(cleanHost)) {
+      return Promise.reject(
+        new Error(
+          `HTTP 400 Bad Request: Blocked non-RFC1918 TCP printer host '${cleanHost}' (SSRF guard)`
+        )
+      );
+    }
+    if (!isAllowedPrinterPort(port)) {
+      return Promise.reject(
+        new Error(
+          `HTTP 400 Bad Request: Blocked TCP printer port ${port} (allowed: 9100-9109, 515, 631)`
+        )
+      );
+    }
   }
 
   const startedAt = Date.now();
@@ -149,21 +180,41 @@ export function sendEscPosOverTcp9100(
 
     socket.connect(port, cleanHost, () => {
       const buf = Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
-      socket.write(buf, (writeErr) => {
-        if (writeErr) {
-          fail(writeErr);
+      const CHUNK_SIZE = 2048;
+      const PACING_MS = 12;
+      let offset = 0;
+
+      const writeNextChunk = () => {
+        if (settled) return;
+        if (offset >= buf.byteLength) {
+          socket.end(() => {
+            if (!settled) {
+              settled = true;
+              resolve({
+                bytesWritten: buf.byteLength,
+                durationMs: Date.now() - startedAt,
+              });
+            }
+          });
           return;
         }
-        socket.end(() => {
-          if (!settled) {
-            settled = true;
-            resolve({
-              bytesWritten: buf.byteLength,
-              durationMs: Date.now() - startedAt,
-            });
+        const end = Math.min(offset + CHUNK_SIZE, buf.byteLength);
+        const chunk = buf.subarray(offset, end);
+        offset = end;
+        socket.write(chunk, (writeErr) => {
+          if (writeErr) {
+            fail(writeErr);
+            return;
+          }
+          if (offset < buf.byteLength) {
+            setTimeout(writeNextChunk, PACING_MS);
+          } else {
+            writeNextChunk();
           }
         });
-      });
+      };
+
+      writeNextChunk();
     });
   });
 }

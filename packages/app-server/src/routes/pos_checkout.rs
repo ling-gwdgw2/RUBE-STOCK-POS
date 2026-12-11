@@ -2,7 +2,7 @@
 
 use crate::auth_rbac::{
     get_server_default_order_type_for_profile, resolve_profile_feature_flags,
-    sanitize_recent_orders_for_role,
+    sanitize_checkout_order_for_role, sanitize_recent_orders_for_role,
 };
 use crate::error_i18n::{localize_server_message, ApiError, ApiResult};
 use crate::state::{AppState, CartLineCalculationInput};
@@ -530,7 +530,11 @@ async fn checkout_handler(
         .map_err(|e| ApiError::from_message(e.to_string(), locale))?;
 
     let manager_user_id = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&["POS_CHECKOUT", "DISCOUNT", "PRICE_OVERRIDE", "CREDIT_LIMIT"]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let is_cashier_no_override = (session_user
         .as_ref()
@@ -599,6 +603,28 @@ async fn checkout_handler(
         lines: body.lines,
     };
 
+    // R2-M06: Validate receipt paperWidthPx BEFORE committing checkout so invalid width never orphans a committed order
+    let printer_cfg = state.get_printer_config();
+    let width_px = match body.paper_width_px {
+        Some(384) => 384u16,
+        Some(576) => 576u16,
+        Some(invalid) => {
+            return Err(ApiError::from_message(
+                format!(
+                    "HTTP 400 Bad Request: paperWidthPx ต้องเป็น 384 (58mm) หรือ 576 (80mm) เท่านั้น (ได้รับ {invalid})"
+                ),
+                locale,
+            ));
+        }
+        None => {
+            if printer_cfg.paper_width_mm == 58 {
+                384
+            } else {
+                576
+            }
+        }
+    };
+
     let order = state
         .ipc
         .checkout_sales_order(req_dto)
@@ -654,10 +680,6 @@ async fn checkout_handler(
         .ipc
         .get_store_identity_settings(&outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let printer_cfg = state.get_printer_config();
-    let width_px = body
-        .paper_width_px
-        .unwrap_or(if printer_cfg.paper_width_mm == 58 { 384 } else { 576 });
     let has_cash_leg = order
         .payments
         .iter()
@@ -810,8 +832,14 @@ async fn checkout_handler(
     // Non-blocking Cloud Companion event hook (0 ops when disabled)
     state.cloud_events.on_order_completed(&outlet_id);
 
+    let sanitized_order = sanitize_checkout_order_for_role(
+        &order,
+        session_user.as_ref(),
+        state.enforce_api_session_auth,
+    );
+
     Ok(Json(serde_json::json!({
-        "order": order,
+        "order": sanitized_order,
         "printJob": print_job_summary,
         "spoolResult": spool_result,
     })))
@@ -918,7 +946,11 @@ async fn upsert_held_bill_handler(
         .outlet_id
         .unwrap_or_else(|| state.default_outlet_id.clone());
     let manager_user_id = state
-        .resolve_optional_override_approver(&headers, session_user.as_ref())
+        .resolve_optional_override_approver_for_scopes(
+            &headers,
+            session_user.as_ref(),
+            Some(&["POS_CHECKOUT", "DISCOUNT", "PRICE_OVERRIDE", "CREDIT_LIMIT"]),
+        )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let enforce_disc = (session_user
         .as_ref()
@@ -1088,9 +1120,10 @@ async fn void_held_bill_item_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let (_, approver) = state
-        .resolve_manager_override_approver(
+        .resolve_manager_override_approver_for_scopes(
             &headers,
             session_user.as_ref(),
+            Some(&["VOID_HELD_BILL_ITEM", "VOID_HELD_BILL"]),
             "HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องให้ MANAGER หรือ OWNER กดรหัส PIN อนุมัติลบ/ลดรายการในบิลพัก",
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
@@ -1161,9 +1194,10 @@ async fn void_held_bill_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let (enforced, approver) = state
-        .resolve_manager_override_approver(
+        .resolve_manager_override_approver_for_scopes(
             &headers,
             session_user.as_ref(),
+            Some(&["VOID_HELD_BILL"]),
             "HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องให้ MANAGER หรือ OWNER กดรหัส PIN อนุมัติยกเลิกบิลพัก",
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
@@ -1401,9 +1435,10 @@ async fn void_order_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let (_, approver) = state
-        .resolve_manager_override_approver(
+        .resolve_manager_override_approver_for_scopes(
             &headers,
             session_user.as_ref(),
+            Some(&["VOID_ORDER"]),
             "HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องให้ MANAGER หรือ OWNER กดรหัส PIN อนุมัติยกเลิกบิล",
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
@@ -1462,6 +1497,8 @@ async fn void_order_handler(
             void_reason: reason.clone(),
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
+
+    state.evict_slip_hashes(&void_res.released_slip_hashes);
 
     state.cloud_events.on_order_voided(
         &resolved_outlet,

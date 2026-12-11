@@ -216,32 +216,29 @@ pub fn resolve_pool_tuning(
 }
 
 /// Generates the mandatory SQLCipher & WAL initialization pragma batch.
-pub fn build_sqlcipher_init_pragmas(raw_hex_key_64: &str, query_only: bool) -> String {
-    build_sqlcipher_init_pragmas_with_tuning(
+pub fn build_sqlcipher_init_pragmas(raw_hex_key_64: &str, query_only: bool) -> rusqlite::Result<String> {
+    let pragmas = build_sqlcipher_init_pragmas_with_tuning(
         raw_hex_key_64,
         query_only,
         resolve_pool_tuning(4, PoolMemoryProfile::Standard4GbPlus),
-    )
-    .as_str()
-    .to_string()
+    )?;
+    Ok(pragmas.as_str().to_string())
 }
 
 pub fn build_sqlcipher_init_pragmas_with_tuning(
     raw_hex_key_64: &str,
     query_only: bool,
     tuning: ResolvedPoolTuning,
-) -> Zeroizing<String> {
-    assert_eq!(
-        raw_hex_key_64.len(),
-        64,
-        "SQLCipher Raw Hex Key must be exactly 64 hexadecimal characters (256-bit DEK)"
-    );
-    assert!(
-        raw_hex_key_64.chars().all(|c| c.is_ascii_hexdigit()),
-        "SQLCipher Raw Hex Key must contain only hexadecimal characters"
-    );
+) -> rusqlite::Result<Zeroizing<String>> {
+    // R1-H02: Return recoverable Err instead of panicking (aborting under panic = "abort")
+    // when a malformed/truncated DEK is supplied.
+    if raw_hex_key_64.len() != 64 || !raw_hex_key_64.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "InvalidCipherKey: SQLCipher Raw Hex Key must be exactly 64 hexadecimal characters (256-bit DEK)".into(),
+        ));
+    }
     let query_only_val = if query_only { "ON" } else { "OFF" };
-    Zeroizing::new(format!(
+    Ok(Zeroizing::new(format!(
         "PRAGMA key = \"x'{raw_hex_key_64}'\";
          PRAGMA cipher_page_size = 4096;
          PRAGMA cipher_memory_security = ON;
@@ -255,7 +252,7 @@ pub fn build_sqlcipher_init_pragmas_with_tuning(
          PRAGMA mmap_size = {};
          PRAGMA query_only = {query_only_val};",
         tuning.cache_size_kib_negative, tuning.mmap_size_bytes
-    ))
+    )))
 }
 
 /// Verifies that SQLCipher is genuinely compiled and active on `conn`, and rejects any
@@ -326,7 +323,7 @@ pub fn open_configured_connection_with_tuning(
     }
 
     let conn = Connection::open(db_path)?;
-    let pragmas = build_sqlcipher_init_pragmas_with_tuning(raw_hex_key_64, query_only, tuning);
+    let pragmas = build_sqlcipher_init_pragmas_with_tuning(raw_hex_key_64, query_only, tuning)?;
     conn.execute_batch(&pragmas)?;
     drop(pragmas);
 

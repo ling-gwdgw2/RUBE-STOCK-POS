@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -184,7 +184,9 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     [activeOutletId, canViewAging, onNotify]
   );
 
+  const loadDataSeqRef = useRef(0);
   const loadData = useCallback(async () => {
+    const seq = ++loadDataSeqRef.current;
     setLoading(true);
     try {
       const [custRes, projRes, invRes, payRes, stmtRes] = await Promise.all([
@@ -194,15 +196,19 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
         posTransport.listArPayments(activeOutletId),
         posTransport.listArBillingStatements(activeOutletId),
       ]);
+      if (seq !== loadDataSeqRef.current) return;
       setCustomers(custRes.customers);
       setProjects(projRes.projects);
       setInvoices(invRes.invoices);
       setPayments(payRes.payments);
       setStatements(stmtRes.statements);
     } catch (err) {
+      if (seq !== loadDataSeqRef.current) return;
       onNotify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
-      setLoading(false);
+      if (seq === loadDataSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [activeOutletId, onNotify]);
 
@@ -219,10 +225,18 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
       setSelectedSummary(null);
       return;
     }
-    posTransport
+    let cancelled = false;
+    void posTransport
       .getCustomerArSummary(selectedCustomerId)
-      .then((res) => setSelectedSummary(res.summary))
-      .catch(() => setSelectedSummary(null));
+      .then((res) => {
+        if (!cancelled) setSelectedSummary(res.summary);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedCustomerId, invoices, payments]);
 
   const filteredCustomers = useMemo(() => {
@@ -332,7 +346,10 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     try {
       let overrideToken: string | undefined;
       if (activeUser.role === 'CASHIER' && custOverridePin.trim()) {
-        const verified = await posTransport.verifyManagerOverridePin(custOverridePin.trim());
+        const verified = await posTransport.verifyManagerOverridePin(
+          custOverridePin.trim(),
+          'CUSTOMER_CREDIT_OVERRIDE'
+        );
         overrideToken = verified.overrideToken;
       }
       const res = await posTransport.upsertCustomer({
@@ -548,7 +565,10 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     try {
       let overrideToken: string | undefined;
       if (activeUser.role === 'CASHIER' && payOverridePin.trim()) {
-        const verified = await posTransport.verifyManagerOverridePin(payOverridePin.trim());
+        const verified = await posTransport.verifyManagerOverridePin(
+          payOverridePin.trim(),
+          'AR_PAYMENT'
+        );
         overrideToken = verified.overrideToken;
       }
       const legs: ArPaymentLegInput[] = payLegs
@@ -607,7 +627,10 @@ export const ConstructionArWorkspace: React.FC<ConstructionArWorkspaceProps> = (
     try {
       let overrideToken: string | undefined;
       if (activeUser.role === 'CASHIER' && reversePin.trim()) {
-        const verified = await posTransport.verifyManagerOverridePin(reversePin.trim());
+        const verified = await posTransport.verifyManagerOverridePin(
+          reversePin.trim(),
+          'AR_PAYMENT_REVERSAL'
+        );
         overrideToken = verified.overrideToken;
       }
       const res = await posTransport.reverseArPayment({

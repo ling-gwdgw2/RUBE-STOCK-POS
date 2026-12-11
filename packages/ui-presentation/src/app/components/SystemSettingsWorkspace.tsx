@@ -4,7 +4,10 @@ import {
   Building2,
   CheckCircle2,
   ChevronDown,
+  Copy,
   Cpu,
+  ExternalLink,
+  FileText,
   Globe,
   HardDrive,
   Info,
@@ -139,6 +142,18 @@ const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { key: 'hil_simulation', category: 'system_advanced' },
   { key: 'about_system', category: 'system_advanced' },
 ];
+
+const ABOUT_REQUIRED_NOTICE_TEXT = [
+  'Required Notice: Copyright 2026 ANOUSITH / RUBEPOS (https://rube-pos-app.web.app/)',
+  'Required Notice: RUBE-STOCK-POS Source Repository (https://github.com/ling-gwdgw2/RUBE-STOCK-POS)',
+].join('\n');
+
+const ABOUT_LICENSE_LINKS = {
+  licenseFile: 'https://github.com/ling-gwdgw2/RUBE-STOCK-POS/blob/main/LICENSE.md',
+  polyformShield: 'https://polyformproject.org/licenses/shield/1.0.0',
+  website: 'https://rube-pos-app.web.app/',
+  supportEmail: 'rubepos.support@gmail.com',
+} as const;
 
 export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = ({
   outletId = 'OUTLET-HQ',
@@ -359,18 +374,31 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
   };
 
   useEffect(() => {
-    void posTransport.listSecurityAuditLogs(40).then((r) => setAuditLogs(r.auditLogs)).catch(() => {});
+    let cancelled = false;
+    void posTransport
+      .listSecurityAuditLogs(40)
+      .then((r) => {
+        if (!cancelled) setAuditLogs(r.auditLogs);
+      })
+      .catch(() => {});
     void posTransport
       .listWindowsPrinters()
-      .then((r) => setWinPrinters(r.printers))
+      .then((r) => {
+        if (!cancelled) setWinPrinters(r.printers);
+      })
       .catch(() => {});
     void posTransport
       .listUsbBackupDrives()
       .then((r) => {
-        setUsbDrives(r.drives);
-        setUsbBackupCfg(r.usbBackupConfig);
+        if (!cancelled) {
+          setUsbDrives(r.drives);
+          setUsbBackupCfg(r.usbBackupConfig);
+        }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [bootstrap.profile]);
 
   const handleSavePrinterHardware = async () => {
@@ -1447,7 +1475,7 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
               label={t('fx.enableToggle')}
               description={
                 fxEnabled
-                  ? `${pick('ตัวอย่าง:', 'ຕົວຢ່າງ:', 'Preview:')} ฿100 = ${(Math.max(1, Number(fxThbRateInput || 640)) * 100).toLocaleString('en-US')} ₭ · $20 = ${(Math.max(1, Number(fxUsdRateInput || 21500)) * 20).toLocaleString('en-US')} ₭ (HMAC-SHA256)`
+                  ? `${pick('ตัวอย่าง:', 'ຕົວຢ່າງ:', 'Preview:')} ฿100 = ${(Math.max(1, Number(fxThbRateInput || 640)) * 100).toLocaleString('en-US')} ₭ · $20 = ${(Math.max(1, Number(fxUsdRateInput || 21500)) * 20).toLocaleString('en-US')} ₭`
                   : undefined
               }
               control={
@@ -2533,6 +2561,146 @@ export const SystemSettingsWorkspace: React.FC<SystemSettingsWorkspaceProps> = (
                     {bootstrap.ledgerInvariant.valid ? t('nav.ledgerOk') : t('nav.ledgerErr')}
                   </span>
                 </span>
+              }
+            />
+            <SettingsRow
+              vertical
+              labelId={`${uid}-about-license-label`}
+              label={pick(
+                'สัญญาอนุญาตและประกาศลิขสิทธิ์ (License & Required Notice)',
+                'ໃບອະນຸຍາດ ແລະ ປະກາດລິຂະສິດ (License & Required Notice)',
+                'License & Required Notice'
+              )}
+              description={pick(
+                'เผยแพร่แบบ Source-Available ภายใต้ PolyForm Shield License 1.0.0 โดย ANOUSITH / RUBEPOS — ร้านค้าใช้งานขายหน้าร้านได้ฟรี ห้ามนำไปจำหน่ายต่อ รีแบรนด์ (White-Label) หรือพัฒนาเป็นโปรแกรม POS/WMS แข่งขัน',
+                'ເຜີຍແຜ່ແບບ Source-Available ພາຍໃຕ້ PolyForm Shield License 1.0.0 ໂດຍ ANOUSITH / RUBEPOS — ຮ້ານຄ້າໃຊ້ງານຂາຍໜ້າຮ້ານໄດ້ຟຣີ ຫ້າມນຳໄປຈຳໜ່າຍຕໍ່ ຣີແບຣນ ຫຼື ພັດທະນາເປັນໂປຣແກຣມ POS/WMS ແຂ່ງຂັນ',
+                'Source-Available under the PolyForm Shield License 1.0.0 by ANOUSITH / RUBEPOS — free for internal store operations; competing POS/WMS products, reselling, or white-label distribution are prohibited.'
+              )}
+              control={
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-hairline bg-surface-1/80 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        id={`${uid}-required-notice-heading`}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-ink"
+                      >
+                        <FileText className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                        <span>PolyForm Shield License 1.0.0</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                              await navigator.clipboard.writeText(ABOUT_REQUIRED_NOTICE_TEXT);
+                              onToast(
+                                pick(
+                                  'คัดลอกข้อความ Required Notice แล้ว',
+                                  'ຄັດລອກຂໍ້ຄວາມ Required Notice ແລ້ວ',
+                                  'Copied Required Notice to clipboard'
+                                ),
+                                'success'
+                              );
+                            }
+                          } catch {
+                            onToast(
+                              pick(
+                                'ไม่สามารถเข้าถึงคลิปบอร์ดอัตโนมัติ กรุณาลากคลุมคัดลอกข้อความด้านล่าง',
+                                'ບໍ່ສາມາດເຂົ້າເຖິງຄລິບບອດອັດຕະໂນມັດ ກະລຸນາຄັດລອກຂໍ້ຄວາມດ້ານລຸ່ມ',
+                                'Clipboard unavailable — please select and copy the notice below'
+                              ),
+                              'warn'
+                            );
+                          }
+                        }}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 text-xs font-medium text-ink hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {pick('คัดลอก Notice', 'ຄັດລອກ Notice', 'Copy Notice')}
+                        </span>
+                      </button>
+                    </div>
+
+                    <pre
+                      role="region"
+                      aria-labelledby={`${uid}-required-notice-heading`}
+                      tabIndex={0}
+                      className="overflow-x-auto rounded-lg border border-hairline/80 bg-canvas px-3 py-2 text-[11px] leading-relaxed text-ink select-text"
+                    >
+                      <code className="font-mono-num whitespace-pre">{ABOUT_REQUIRED_NOTICE_TEXT}</code>
+                    </pre>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <a
+                        href={ABOUT_LICENSE_LINKS.licenseFile}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 text-xs font-medium text-primary hover:border-primary ${UI_INTERACTION.focusButton}`}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>LICENSE.md</span>
+                      </a>
+                      <a
+                        href={ABOUT_LICENSE_LINKS.polyformShield}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 text-xs font-medium text-ink hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>PolyForm Shield 1.0.0</span>
+                      </a>
+                      <a
+                        href={ABOUT_LICENSE_LINKS.website}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-3 text-xs font-medium text-ink hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                      >
+                        <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>rube-pos-app.web.app</span>
+                      </a>
+                    </div>
+                  </div>
+
+                  <details className="rounded-xl border border-hairline/80 bg-canvas px-3.5 py-2.5 text-xs text-ink-muted">
+                    <summary className="cursor-pointer font-medium text-ink select-none">
+                      {pick(
+                        'ดูสรุปสิทธิ์การใช้งานและช่องทางติดต่อ Commercial License',
+                        'ເບິ່ງສະຫຼຸບສິດການໃຊ້ງານ ແລະ ຊ່ອງທາງຕິດຕໍ່ Commercial License',
+                        'View usage summary & Commercial License contact'
+                      )}
+                    </summary>
+                    <div className="mt-2.5 space-y-1.5 leading-relaxed">
+                      <p>
+                        {pick(
+                          '• อนุญาต: ติดตั้งใช้งานจริงภายในร้านค้า/ธุรกิจของคุณเอง (ฟรี แม้เป็นการขายเชิงพาณิชย์ของร้าน), ศึกษา และดัดแปลงใช้งานภายในองค์กร พร้อมคงข้อความ Required Notice และลิงก์สัญญาอนุญาตไว้ครบถ้วน',
+                          '• ອະນຸຍາດ: ຕິດຕັ້ງໃຊ້ງານຈິງພາຍໃນຮ້ານຄ້າ/ທຸລະກິດຂອງທ່ານເອງ (ຟຣີ), ສຶກສາ ແລະ ດັດແປງໃຊ້ງານພາຍໃນອົງກອນ ພ້ອມຄົງຂໍ້ຄວາມ Required Notice ແລະ ລິ້ງໃບອະນຸຍາດໄວ້ຄົບຖ້ວນ',
+                          '• Permitted: Free internal use in your own store/business, auditing, and internal modifications, provided all Required Notice lines and license terms/URL are preserved.'
+                        )}
+                      </p>
+                      <p>
+                        {pick(
+                          '• ไม่อนุญาต: นำซอร์สโค้ดหรือส่วนใดส่วนหนึ่งไปพัฒนา รีแบรนด์ (White-Label) จำหน่ายต่อ หรือให้บริการผลิตภัณฑ์ POS/WMS/HAL/QR Ordering ที่แข่งขันกับ RUBE-STOCK-POS (ไม่ว่าคิดค่าบริการหรือแจกฟรี) รวมถึงห้ามโอนสิทธิ์หรือให้สิทธิ์ช่วง',
+                          '• ບໍ່ອະນຸຍາດ: ນຳຊອດໂຄ້ດ ຫຼື ສ່ວນໃດສ່ວນໜຶ່ງໄປພັດທະນາ ຣີແບຣນ (White-Label) ຈຳໜ່າຍຕໍ່ ຫຼື ໃຫ້ບໍລິການຜະລິດຕະພັນ POS/WMS/HAL/QR Ordering ທີ່ແຂ່ງຂັນກັບ RUBE-STOCK-POS ລວມທັງຫ້າມໂອນສິດ',
+                          '• Prohibited: Providing, reselling, white-labeling, or distributing any competing POS/WMS/HAL/QR Ordering product or service (free or paid), or sublicensing/transferring rights.'
+                        )}
+                      </p>
+                      <p>
+                        {pick(
+                          '• ติดต่อขอใบอนุญาตเชิงพาณิชย์ / OEM / White-Label: ',
+                          '• ຕິດຕໍ່ຂໍໃບອະນຸຍາດເຊີງພານິດ / OEM / White-Label: ',
+                          '• Commercial / OEM / White-Label Licensing Inquiries: '
+                        )}
+                        <a
+                          href={`mailto:${ABOUT_LICENSE_LINKS.supportEmail}`}
+                          className="font-medium text-primary underline underline-offset-2"
+                        >
+                          {ABOUT_LICENSE_LINKS.supportEmail}
+                        </a>
+                      </p>
+                    </div>
+                  </details>
+                </div>
               }
             />
           </SettingsCard>

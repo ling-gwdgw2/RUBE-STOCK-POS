@@ -52,6 +52,7 @@ export interface ItemVariantDto {
   isComposite: boolean;
   useProduction: boolean;
   isWeightedScale: boolean;
+  trackStock?: boolean | undefined;
   modifierGroupIds?: string[] | undefined;
   menuDescription?: string | undefined;
   menuBadges?: GuestMenuBadgeId[] | undefined;

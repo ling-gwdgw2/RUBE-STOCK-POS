@@ -239,7 +239,7 @@ describe('Phase 5: 5-Step FK-Safe Schema Upgrade, Auto USB Backup, UPS Banner, F
         taxMode: 'INCLUSIVE',
         discountSatang: 0,
         paymentMethod: 'PROMPTPAY_QR',
-        slipTransRefRaw: '004100060000010103014022020261106KBNKP5QR00002',
+        slipTransRefRaw: '004100060000010103014022020261106KBNKP5QR0002',
         lines: [
           {
             variantId: 'VAR-CAFE-MILKTEA',

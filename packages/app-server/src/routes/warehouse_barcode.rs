@@ -1,5 +1,6 @@
 //! Modular Axum Routes: Warehouse PO/Transfers/Counts/Ledger & Barcode Label Printing (`warehouse_barcode.rs`).
 
+use crate::auth_rbac::is_server_variant_in_profile;
 use crate::error_i18n::{ApiError, ApiResult};
 use crate::state::AppState;
 use axum::extract::{Query, State};
@@ -8,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use rube_core_engine::repositories::epoch_millis_now;
 use rube_core_engine::repositories::inventory_po_transfer::{
     RecordStockDeltaInput, RegisterOutletInput,
 };
@@ -88,6 +90,16 @@ async fn po_preview_handler(
         .map_err(|e| ApiError::from_message(e, locale))?;
     if body.outlet_id.trim().is_empty() {
         body.outlet_id = state.default_outlet_id.clone();
+    }
+    if body.po_number.trim().is_empty() {
+        body.po_number = "PO-PREVIEW".to_string();
+    }
+    if body.created_by_user_id.trim().is_empty() {
+        body.created_by_user_id = state.authoritative_actor_id(
+            session_user.as_ref(),
+            None,
+            "USR-OWNER-01",
+        );
     }
     let lines = state
         .ipc
@@ -384,10 +396,25 @@ async fn inventory_count_handler(
     Err(ApiError::from_message("HTTP 409 Failed to allocate unique count number", locale))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StockAdjustBody {
+    outlet_id: Option<String>,
+    variant_id: String,
+    transaction_type: Option<String>,
+    quantity_delta_milli: i64,
+    reference_type: Option<String>,
+    reference_id: Option<String>,
+    reason_code: Option<String>,
+    reason: Option<String>,
+    notes: Option<String>,
+    performed_by_user_id: Option<String>,
+}
+
 async fn stock_adjust_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(mut body): Json<RecordStockDeltaInput>,
+    Json(body): Json<StockAdjustBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let locale = state.get_safe_request_locale(&headers);
     state
@@ -403,17 +430,67 @@ async fn stock_adjust_handler(
             &[UserRole::Owner, UserRole::Manager, UserRole::Warehouse],
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    if body.outlet_id.trim().is_empty() {
-        body.outlet_id = state.default_outlet_id.clone();
-    }
-    body.performed_by_user_id = state.authoritative_actor_id(
+    let outlet_id = body
+        .outlet_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&state.default_outlet_id)
+        .to_string();
+    let performed_by_user_id = state.authoritative_actor_id(
         session_user.as_ref(),
-        Some(&body.performed_by_user_id),
+        body.performed_by_user_id.as_deref(),
         "USR-OWNER-01",
     );
+    let reason_trimmed = body
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let notes = body
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| reason_trimmed.clone());
+    let reference_id = body
+        .reference_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or(reason_trimmed)
+        .unwrap_or_else(|| format!("ADJ-{}", epoch_millis_now()));
+    let delta_input = RecordStockDeltaInput {
+        outlet_id,
+        variant_id: body.variant_id,
+        transaction_type: body
+            .transaction_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("ADJUSTMENT")
+            .to_string(),
+        quantity_delta_milli: body.quantity_delta_milli,
+        reference_type: body
+            .reference_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("MANUAL_ADJUSTMENT")
+            .to_string(),
+        reference_id,
+        performed_by_user_id,
+        reason_code: body.reason_code,
+        notes,
+        // Never allow negative stock via HTTP stock adjustment endpoint
+        allow_negative_stock: Some(false),
+    };
     let res = state
         .ipc
-        .adjust_inventory_stock(body)
+        .adjust_inventory_stock(delta_input)
         .map_err(|e| ApiError::from_message(e, locale))?;
     Ok(Json(
         serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
@@ -445,11 +522,47 @@ async fn ledger_history_handler(
         .unwrap_or(&state.default_outlet_id);
     let variant_id = q.get("variantId").map(String::as_str).filter(|s| !s.is_empty());
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(100);
-    let rows = state
+    let active_profile = state
         .ipc
-        .list_inventory_transactions(outlet_id, limit, variant_id)
+        .get_verified_business_profile_mode()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "transactions": rows })))
+    let allowed_ids: std::collections::HashSet<String> = state
+        .ipc
+        .list_catalog_variants_detailed(outlet_id)
+        .map_err(|e| ApiError::from_message(e, locale))?
+        .into_iter()
+        .filter(|v| is_server_variant_in_profile(v, active_profile, "WAREHOUSE"))
+        .map(|v| v.base.id)
+        .collect();
+    let rows = if let Some(vid) = variant_id {
+        if !allowed_ids.contains(vid) {
+            Vec::new()
+        } else {
+            state
+                .ipc
+                .list_inventory_transactions(outlet_id, limit, Some(vid))
+                .map_err(|e| ApiError::from_message(e, locale))?
+        }
+    } else {
+        let fetch_limit = limit.saturating_mul(4).max(limit).min(5_000);
+        state
+            .ipc
+            .list_inventory_transactions(outlet_id, fetch_limit, None)
+            .map_err(|e| ApiError::from_message(e, locale))?
+            .into_iter()
+            .filter(|row| allowed_ids.contains(&row.variant_id))
+            .take(limit)
+            .collect()
+    };
+    let invariant = state
+        .ipc
+        .verify_ledger_conservation_invariant(outlet_id)
+        .ok();
+    Ok(Json(serde_json::json!({
+        "ledger": &rows,
+        "transactions": &rows,
+        "invariant": invariant,
+    })))
 }
 
 async fn conservation_check_handler(
@@ -584,14 +697,29 @@ async fn generate_ean13_handler(
 
     if body.save_to_variant.unwrap_or(false) {
         if let Some(vid) = body.variant_id.as_deref().filter(|s| !s.trim().is_empty()) {
-            let _ = state.engine.pool().execute_write_immediate(|db| {
-                db.execute(
-                    "UPDATE item_variants SET barcode = ?1 WHERE id = ?2",
-                    rusqlite::params![&chosen, vid],
-                )
-                .map_err(|e| e.to_string())?;
-                Ok(())
-            });
+            state
+                .ipc
+                .assert_not_quarantined()
+                .map_err(|e| ApiError::from_message(e, locale))?;
+            let profile = state
+                .ipc
+                .get_verified_business_profile_mode()
+                .map_err(|e| ApiError::from_message(e, locale))?;
+            let allowed_variant = existing
+                .iter()
+                .find(|v| v.base.id == vid)
+                .map(|v| is_server_variant_in_profile(v, profile, "WAREHOUSE"))
+                .unwrap_or(false);
+            if !allowed_variant {
+                return Err(ApiError::from_message(
+                    format!("HTTP 404 Not Found: ไม่พบสินค้า '{vid}' ในสาขาและโหมดธุรกิจปัจจุบัน"),
+                    locale,
+                ));
+            }
+            state
+                .ipc
+                .update_variant_barcode(vid, &chosen)
+                .map_err(|e| ApiError::from_message(e, locale))?;
         }
     }
 
@@ -605,6 +733,7 @@ async fn generate_ean13_handler(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LabelFrameBody {
+    #[serde(alias = "packedBitmapBase64")]
     packed_monochrome_bitmap_base64: String,
     width_px: u32,
     height_px: u32,
@@ -618,6 +747,12 @@ struct LabelFrameBody {
 #[serde(rename_all = "camelCase")]
 struct PrintBarcodeLabelsBody {
     override_config: Option<BarcodeLabelPrinterConfigDto>,
+    target_mode: Option<BarcodeLabelTargetMode>,
+    tcp_host: Option<String>,
+    tcp_port: Option<u16>,
+    windows_printer_name: Option<String>,
+    gap_mm: Option<u16>,
+    dry_run: Option<bool>,
     frames: Vec<LabelFrameBody>,
 }
 
@@ -637,10 +772,33 @@ async fn print_barcode_labels_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
 
+    if body.frames.is_empty() {
+        return Err(ApiError::from_message(
+            "HTTP 400 Bad Request: กรุณาระบุรายการฉลากบาร์โค้ดอย่างน้อย 1 รายการ",
+            locale,
+        ));
+    }
+
     let _guard = state.hardware_print_lock.lock().await;
-    let cfg = body
+    let mut cfg = body
         .override_config
         .unwrap_or_else(|| state.get_barcode_label_config());
+    if let Some(mode) = body.target_mode {
+        cfg.mode = mode;
+    }
+    if let Some(host) = body.tcp_host.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        cfg.tcp_host = host;
+    }
+    if let Some(port) = body.tcp_port {
+        cfg.tcp_port = port;
+    }
+    if let Some(printer_name) = body.windows_printer_name {
+        cfg.windows_printer_name = printer_name;
+    }
+    if let Some(gap) = body.gap_mm {
+        cfg.gap_mm = gap;
+    }
+    let dry_run = body.dry_run.unwrap_or(false);
 
     let mut frames = Vec::with_capacity(body.frames.len());
     for f in body.frames {
@@ -653,101 +811,147 @@ async fn print_barcode_labels_handler(
             height_px: f.height_px,
             label_width_mm: f.label_width_mm,
             label_height_mm: f.label_height_mm,
-            gap_mm: f.gap_mm,
-            copies: f.copies,
+            gap_mm: f.gap_mm.or(Some(u32::from(cfg.gap_mm))),
+            copies: f.copies.max(1),
         });
     }
 
-    let wire_bytes = match cfg.mode {
+    let total_items_count = frames.len();
+    let total_labels_count: u64 = frames.iter().map(|f| u64::from(f.copies)).sum();
+
+    let (protocol, wire_bytes, packets_count, max_packet_byte_length) = match cfg.mode {
         BarcodeLabelTargetMode::TsplRawUsb | BarcodeLabelTargetMode::TsplLan9100 => {
-            build_tspl_label_batch_wire_payload(&frames)
-                .map_err(|e| ApiError::from_message(e, locale))?
+            let bytes = build_tspl_label_batch_wire_payload(&frames)
+                .map_err(|e| ApiError::from_message(e, locale))?;
+            let len = bytes.len();
+            ("TSPL", bytes, 1usize, len)
         }
         BarcodeLabelTargetMode::ZplRawUsb | BarcodeLabelTargetMode::ZplLan9100 => {
-            build_zpl_label_batch_wire_payload(&frames)
-                .map_err(|e| ApiError::from_message(e, locale))?
+            let bytes = build_zpl_label_batch_wire_payload(&frames)
+                .map_err(|e| ApiError::from_message(e, locale))?;
+            let len = bytes.len();
+            ("ZPL", bytes, 1usize, len)
         }
         BarcodeLabelTargetMode::EscposReceiptPrinter => {
-            build_esc_pos_label_batch_wire_payload(&frames)
-                .map_err(|e| ApiError::from_message(e, locale))?
-                .wire_payload_bytes
+            let res = build_esc_pos_label_batch_wire_payload(&frames)
+                .map_err(|e| ApiError::from_message(e, locale))?;
+            (
+                "ESC_POS",
+                res.wire_payload_bytes,
+                res.packets_count,
+                res.max_packet_byte_length,
+            )
         }
         BarcodeLabelTargetMode::A4Sheet | BarcodeLabelTargetMode::ThermalLabelDialog => {
             return Ok(Json(serde_json::json!({
                 "ok": true,
+                "protocol": "ESC_POS",
+                "targetMode": cfg.mode,
                 "mode": cfg.mode,
+                "transportMode": "BROWSER_PRINT_DIALOG",
+                "totalItemsCount": total_items_count,
+                "totalLabelsCount": total_labels_count,
+                "framesCount": total_items_count,
+                "packetsCount": 0,
+                "maxPacketByteLength": 0,
+                "wireByteLength": 0,
+                "bytesWritten": 0,
                 "bytesSent": 0,
+                "dispatchedToHardware": false,
             })));
         }
     };
 
-    let bytes_sent = match cfg.mode {
-        BarcodeLabelTargetMode::TsplLan9100 | BarcodeLabelTargetMode::ZplLan9100 => {
-            state
-                .validate_printer_tcp_target(&cfg.tcp_host, cfg.tcp_port)
+    let wire_byte_length = wire_bytes.len();
+
+    let (bytes_written, transport_mode, dispatched_to_hardware) = if dry_run {
+        (0usize, "DRY_RUN", false)
+    } else {
+        match cfg.mode {
+            BarcodeLabelTargetMode::TsplLan9100 | BarcodeLabelTargetMode::ZplLan9100 => {
+                let resolved_ip = state
+                    .validate_printer_tcp_target(&cfg.tcp_host, cfg.tcp_port)
+                    .map_err(|e| ApiError::from_message(e, locale))?;
+                let host = resolved_ip.to_string();
+                let port = cfg.tcp_port;
+                let payload = wire_bytes.clone();
+                let res = tokio::task::spawn_blocking(move || {
+                    send_raw_bytes_over_tcp_9100(&host, port, &payload, 5_000)
+                })
+                .await
+                .map_err(|e| ApiError::from_message(e.to_string(), locale))?
                 .map_err(|e| ApiError::from_message(e, locale))?;
-            let host = cfg.tcp_host.clone();
-            let port = cfg.tcp_port;
-            let payload = wire_bytes.clone();
-            let res = tokio::task::spawn_blocking(move || {
-                send_raw_bytes_over_tcp_9100(&host, port, &payload, 5_000)
-            })
-            .await
-            .map_err(|e| ApiError::from_message(e.to_string(), locale))?
-            .map_err(|e| ApiError::from_message(e, locale))?;
-            res.bytes_written
-        }
-        BarcodeLabelTargetMode::TsplRawUsb | BarcodeLabelTargetMode::ZplRawUsb => {
-            let name = cfg.windows_printer_name.clone();
-            let payload = wire_bytes.clone();
-            tokio::task::spawn_blocking(move || {
-                send_raw_bytes_to_usb_spooler(&name, &payload, "RUBE-POS Barcode Labels")
-            })
-            .await
-            .map_err(|e| ApiError::from_message(e.to_string(), locale))?
-            .map_err(|e| ApiError::from_message(e, locale))?
-        }
-        BarcodeLabelTargetMode::EscposReceiptPrinter => {
-            let receipt_cfg = state.get_printer_config();
-            match receipt_cfg.mode {
-                crate::media_usb_reports::PrinterHardwareMode::LanTcp9100 => {
-                    state
-                        .validate_printer_tcp_target(&receipt_cfg.tcp_host, receipt_cfg.tcp_port)
+                (res.bytes_written, "LAN_TCP_9100", true)
+            }
+            BarcodeLabelTargetMode::TsplRawUsb | BarcodeLabelTargetMode::ZplRawUsb => {
+                let name = cfg.windows_printer_name.clone();
+                let payload = wire_bytes.clone();
+                let written = tokio::task::spawn_blocking(move || {
+                    send_raw_bytes_to_usb_spooler(&name, &payload, "RUBE-POS Barcode Labels")
+                })
+                .await
+                .map_err(|e| ApiError::from_message(e.to_string(), locale))?
+                .map_err(|e| ApiError::from_message(e, locale))?;
+                (written, "WINDOWS_RAW_USB", true)
+            }
+            BarcodeLabelTargetMode::EscposReceiptPrinter => {
+                let receipt_cfg = state.get_printer_config();
+                match receipt_cfg.mode {
+                    crate::media_usb_reports::PrinterHardwareMode::LanTcp9100 => {
+                        let resolved_ip = state
+                            .validate_printer_tcp_target(&receipt_cfg.tcp_host, receipt_cfg.tcp_port)
+                            .map_err(|e| ApiError::from_message(e, locale))?;
+                        let host = resolved_ip.to_string();
+                        let port = receipt_cfg.tcp_port;
+                        let payload = wire_bytes.clone();
+                        let written = tokio::task::spawn_blocking(move || {
+                            send_raw_bytes_over_tcp_9100(&host, port, &payload, 5_000)
+                        })
+                        .await
+                        .map_err(|e| ApiError::from_message(e.to_string(), locale))?
+                        .map_err(|e| ApiError::from_message(e, locale))?
+                        .bytes_written;
+                        (written, "LAN_TCP_9100", true)
+                    }
+                    crate::media_usb_reports::PrinterHardwareMode::WindowsRawUsb => {
+                        let name = receipt_cfg.windows_printer_name.clone();
+                        let payload = wire_bytes.clone();
+                        let written = tokio::task::spawn_blocking(move || {
+                            send_raw_bytes_to_usb_spooler(&name, &payload, "RUBE-POS Receipt Labels")
+                        })
+                        .await
+                        .map_err(|e| ApiError::from_message(e.to_string(), locale))?
                         .map_err(|e| ApiError::from_message(e, locale))?;
-                    let host = receipt_cfg.tcp_host.clone();
-                    let port = receipt_cfg.tcp_port;
-                    let payload = wire_bytes.clone();
-                    tokio::task::spawn_blocking(move || {
-                        send_raw_bytes_over_tcp_9100(&host, port, &payload, 5_000)
-                    })
-                    .await
-                    .map_err(|e| ApiError::from_message(e.to_string(), locale))?
-                    .map_err(|e| ApiError::from_message(e, locale))?
-                    .bytes_written
-                }
-                crate::media_usb_reports::PrinterHardwareMode::WindowsRawUsb => {
-                    let name = receipt_cfg.windows_printer_name.clone();
-                    let payload = wire_bytes.clone();
-                    tokio::task::spawn_blocking(move || {
-                        send_raw_bytes_to_usb_spooler(&name, &payload, "RUBE-POS Receipt Labels")
-                    })
-                    .await
-                    .map_err(|e| ApiError::from_message(e.to_string(), locale))?
-                    .map_err(|e| ApiError::from_message(e, locale))?
-                }
-                crate::media_usb_reports::PrinterHardwareMode::SimulatedMemory
-                | crate::media_usb_reports::PrinterHardwareMode::BrowserPrintDialog => {
-                    wire_bytes.len()
+                        (written, "WINDOWS_RAW_USB", true)
+                    }
+                    crate::media_usb_reports::PrinterHardwareMode::SimulatedMemory => {
+                        (wire_byte_length, "SIMULATED_MEMORY", false)
+                    }
+                    crate::media_usb_reports::PrinterHardwareMode::BrowserPrintDialog => {
+                        (wire_byte_length, "BROWSER_PRINT_DIALOG", false)
+                    }
                 }
             }
+            BarcodeLabelTargetMode::A4Sheet | BarcodeLabelTargetMode::ThermalLabelDialog => {
+                (0usize, "BROWSER_PRINT_DIALOG", false)
+            }
         }
-        BarcodeLabelTargetMode::A4Sheet | BarcodeLabelTargetMode::ThermalLabelDialog => 0,
     };
 
     Ok(Json(serde_json::json!({
         "ok": true,
+        "protocol": protocol,
+        "targetMode": cfg.mode,
         "mode": cfg.mode,
-        "bytesSent": bytes_sent,
-        "framesCount": frames.len(),
+        "transportMode": transport_mode,
+        "totalItemsCount": total_items_count,
+        "totalLabelsCount": total_labels_count,
+        "framesCount": total_items_count,
+        "packetsCount": packets_count,
+        "maxPacketByteLength": max_packet_byte_length,
+        "wireByteLength": wire_byte_length,
+        "bytesWritten": bytes_written,
+        "bytesSent": bytes_written,
+        "dispatchedToHardware": dispatched_to_hardware,
     })))
 }

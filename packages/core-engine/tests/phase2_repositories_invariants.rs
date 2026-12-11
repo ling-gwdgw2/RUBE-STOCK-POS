@@ -242,6 +242,7 @@ fn mk_variant_input(
         is_composite: None,
         use_production: None,
         is_weighted_scale: None,
+        track_stock: None,
         active: Some(true),
         modifier_group_ids: None,
         menu_description: None,
@@ -517,6 +518,9 @@ fn test_100_lcg_randomized_pos_lrm_mac_and_ledger_conservation() {
                     reference_type: "AUDIT_SAMPLE".to_string(),
                     reference_id: format!("AUD-{idx:03}"),
                     performed_by_user_id: "USR-OWNER-01".to_string(),
+                    reason_code: None,
+                    notes: None,
+                    allow_negative_stock: None,
                 })
                 .expect("stock adjustment");
         }
@@ -548,6 +552,9 @@ fn test_100_lcg_randomized_pos_lrm_mac_and_ledger_conservation() {
             reference_type: "OVERSALE".to_string(),
             reference_id: "NEG-1".to_string(),
             performed_by_user_id: "USR-OWNER-01".to_string(),
+            reason_code: None,
+            notes: Some("Simulated historical oversale for MAC guard test".to_string()),
+            allow_negative_stock: Some(true),
         })
         .unwrap();
 
@@ -951,7 +958,7 @@ fn test_th_and_la_fx_checkout_slip_replay_void_z_report_and_abb_tax() {
         onboard_store(&engine, BusinessProfile::Hybrid, CountryCode::Th, true, 100_000);
         let shift = engine.get_active_shift("OUTLET-HQ", "POS-TERM-01").unwrap().unwrap();
 
-        let slip_payload = "0042000600000101030040212BOTREF123456";
+        let slip_payload = "0033000600000101030040212BOTREF123456";
         let mut req1 = mk_checkout_req(
             "IDEM-TH-001",
             &shift.id,
@@ -1007,6 +1014,9 @@ fn test_th_and_la_fx_checkout_slip_replay_void_z_report_and_abb_tax() {
                 shift_id: shift.id.clone(),
                 closed_by_user_id: "USR-OWNER-01".to_string(),
                 counted_cash_satang: 100_000,
+                counted_foreign_thb_satang: None,
+                counted_foreign_usd_satang: None,
+                counted_cash_is_native_only: None,
                 notes: Some("End of day TH".to_string()),
                 expected_outlet_id: Some("OUTLET-HQ".to_string()),
                 expected_terminal_id: Some("POS-TERM-01".to_string()),
@@ -1086,6 +1096,9 @@ fn test_th_and_la_fx_checkout_slip_replay_void_z_report_and_abb_tax() {
                 shift_id: shift.id.clone(),
                 closed_by_user_id: "USR-OWNER-01".to_string(),
                 counted_cash_satang: 57_500_000, // 50M opening + 7.5M net cash sales (in base equivalent)
+                counted_foreign_thb_satang: None,
+                counted_foreign_usd_satang: None,
+                counted_cash_is_native_only: None,
                 notes: Some("LA FX shift".to_string()),
                 expected_outlet_id: Some("OUTLET-HQ".to_string()),
                 expected_terminal_id: Some("POS-TERM-01".to_string()),

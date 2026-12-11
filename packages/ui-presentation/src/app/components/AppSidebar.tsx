@@ -152,7 +152,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const profileBadge = getProfileMeta(bootstrap.profile, activeUiLocale).shortBadge;
   const activeLocaleOption =
     LOCALE_OPTIONS.find((opt) => opt.code === activeUiLocale) ?? LOCALE_OPTIONS[0]!;
-  const activeOutlet = bootstrap.outlets.find((o) => o.id === activeOutletId);
+  const activeOutlet = (bootstrap.outlets ?? []).find((o) => o.id === activeOutletId);
 
   const showRailTooltip = useCallback(
     (el: HTMLElement, label: string, sublabel?: string) => {
@@ -339,7 +339,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const renderUtilityStack = (isExpandedView: boolean, onAfterAction?: () => void) => (
     <div className="border-t border-hairline p-2 space-y-1.5 shrink-0">
       {/* Printer Offline Queue Alert */}
-      {!isTerminalLocked && !bootstrap.printer.ready && (
+      {!isTerminalLocked && bootstrap.printer && !bootstrap.printer.ready && (
         <button
           type="button"
           onClick={() => {
@@ -445,7 +445,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       )}
 
       {/* Multi-Outlet Selector (only when >= 2 outlets exist) */}
-      {bootstrap.outlets.length > 1 &&
+      {(bootstrap.outlets ?? []).length > 1 &&
         (isExpandedView ? (
           <div className="flex h-10 items-center gap-2 rounded-[48px] border border-hairline bg-canvas pl-3 pr-2 text-xs text-ink">
             <Building2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />

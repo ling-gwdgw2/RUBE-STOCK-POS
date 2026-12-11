@@ -214,18 +214,26 @@ mod unix_seal {
     use super::*;
     use std::fs::{self, OpenOptions};
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
     type HmacSha256 = Hmac<Sha256>;
 
     fn load_or_create_machine_seal_secret(seal_dir: &Path) -> Result<Zeroizing<Vec<u8>>, KeystoreError> {
         fs::create_dir_all(seal_dir)?;
+        let _ = fs::set_permissions(seal_dir, fs::Permissions::from_mode(0o700));
         let secret_path = seal_dir.join("machine.seal");
         if secret_path.exists() {
             let bytes = fs::read(&secret_path)?;
             if bytes.len() == 32 {
                 return Ok(Zeroizing::new(bytes));
             }
+            // R1-H02: NEVER silently overwrite an existing corrupted/truncated machine.seal file,
+            // because replacing it permanently destroys access to all previously sealed blobs.
+            return Err(KeystoreError::PlatformUnsealFailed(format!(
+                "Corrupted machine.seal at {} (expected 32 bytes, found {} bytes); refusing to overwrite",
+                secret_path.display(),
+                bytes.len()
+            )));
         }
         let mut secret = Zeroizing::new(vec![0u8; 32]);
         getrandom::getrandom(&mut secret)
@@ -250,12 +258,20 @@ mod unix_seal {
         let machine_id = fs::read_to_string("/etc/machine-id")
             .or_else(|_| fs::read_to_string("/var/lib/dbus/machine-id"))
             .or_else(|_| fs::read_to_string("/etc/hostid"))
-            .unwrap_or_else(|_| std::env::var("HOSTNAME").unwrap_or_else(|_| "unix-host".to_string()));
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .map(|s| s.trim().to_string())
+            .ok()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                KeystoreError::PlatformUnsealFailed(
+                    "Unable to determine host machine identity (/etc/machine-id, /var/lib/dbus/machine-id, /etc/hostid, HOSTNAME all unavailable)".to_string(),
+                )
+            })?;
         let seal_secret = load_or_create_machine_seal_secret(seal_dir)?;
         let mut mac = <HmacSha256 as Mac>::new_from_slice(&seal_secret)
             .map_err(|e| KeystoreError::CryptoFailure(e.to_string()))?;
         mac.update(obfstr::obfstr!("RUBE-LINUX-SEAL-V4:").as_bytes());
-        mac.update(machine_id.trim().as_bytes());
+        mac.update(machine_id.as_bytes());
         let digest = mac.finalize().into_bytes();
         let mut kek = Zeroizing::new([0u8; 32]);
         kek.copy_from_slice(&digest);

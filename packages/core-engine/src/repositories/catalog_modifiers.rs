@@ -93,7 +93,10 @@ fn normalize_badges(badges: &[GuestMenuBadgeId]) -> Vec<GuestMenuBadgeId> {
 }
 
 impl CoreEngine {
-    pub(crate) fn read_deleted_variant_id_set(&self, db: &Connection) -> HashSet<String> {
+    pub(crate) fn read_deleted_variant_id_set(
+        &self,
+        db: &Connection,
+    ) -> Result<HashSet<String>, String> {
         let raw: Option<String> = db
             .query_row(
                 "SELECT value FROM store_config WHERE key = 'deleted_catalog_variant_ids'",
@@ -101,17 +104,23 @@ impl CoreEngine {
                 |r| r.get(0),
             )
             .optional()
-            .ok()
-            .flatten();
-        if let Some(json) = raw {
-            if let Ok(ids) = serde_json::from_str::<Vec<String>>(&json) {
-                return ids.into_iter().collect();
-            }
+            .map_err(|e| e.to_string())?;
+        let Some(json) = raw else {
+            return Ok(HashSet::new());
+        };
+        if json.trim().is_empty() {
+            return Ok(HashSet::new());
         }
-        HashSet::new()
+        let ids: Vec<String> = serde_json::from_str(&json).map_err(|e| {
+            format!("Corrupted store_config JSON for key 'deleted_catalog_variant_ids': {e}")
+        })?;
+        Ok(ids.into_iter().collect())
     }
 
-    pub(crate) fn read_explicit_modifier_item_set_on_db(&self, db: &Connection) -> HashSet<String> {
+    pub(crate) fn read_explicit_modifier_item_set_on_db(
+        &self,
+        db: &Connection,
+    ) -> Result<HashSet<String>, String> {
         let raw: Option<String> = db
             .query_row(
                 "SELECT value FROM store_config WHERE key = 'explicit_modifier_binding_item_ids'",
@@ -119,14 +128,19 @@ impl CoreEngine {
                 |r| r.get(0),
             )
             .optional()
-            .ok()
-            .flatten();
-        if let Some(json) = raw {
-            if let Ok(ids) = serde_json::from_str::<Vec<String>>(&json) {
-                return ids.into_iter().collect();
-            }
+            .map_err(|e| e.to_string())?;
+        let Some(json) = raw else {
+            return Ok(HashSet::new());
+        };
+        if json.trim().is_empty() {
+            return Ok(HashSet::new());
         }
-        HashSet::new()
+        let ids: Vec<String> = serde_json::from_str(&json).map_err(|e| {
+            format!(
+                "Corrupted store_config JSON for key 'explicit_modifier_binding_item_ids': {e}"
+            )
+        })?;
+        Ok(ids.into_iter().collect())
     }
 
     fn write_explicit_modifier_item_set_on_db(
@@ -214,7 +228,7 @@ impl CoreEngine {
         let exp_ref = if let Some(e) = explicit_set {
             e
         } else {
-            own_exp = self.read_explicit_modifier_item_set_on_db(db);
+            own_exp = self.read_explicit_modifier_item_set_on_db(db)?;
             &own_exp
         };
         Ok(if exp_ref.contains(item_id) {
@@ -227,7 +241,7 @@ impl CoreEngine {
     pub(crate) fn read_item_editorial_meta_map_on_db(
         &self,
         db: &Connection,
-    ) -> BTreeMap<String, EditorialMetaEntry> {
+    ) -> Result<BTreeMap<String, EditorialMetaEntry>, String> {
         let raw: Option<String> = db
             .query_row(
                 "SELECT value FROM store_config WHERE key = 'guest_item_editorial_meta'",
@@ -235,14 +249,16 @@ impl CoreEngine {
                 |r| r.get(0),
             )
             .optional()
-            .ok()
-            .flatten();
-        if let Some(json) = raw {
-            if let Ok(parsed) = serde_json::from_str::<BTreeMap<String, EditorialMetaEntry>>(&json) {
-                return parsed;
-            }
+            .map_err(|e| e.to_string())?;
+        let Some(json) = raw else {
+            return Ok(BTreeMap::new());
+        };
+        if json.trim().is_empty() {
+            return Ok(BTreeMap::new());
         }
-        BTreeMap::new()
+        serde_json::from_str::<BTreeMap<String, EditorialMetaEntry>>(&json).map_err(|e| {
+            format!("Corrupted store_config JSON for key 'guest_item_editorial_meta': {e}")
+        })
     }
 
     fn write_item_editorial_meta_map_on_db(
@@ -275,7 +291,7 @@ impl CoreEngine {
         db: &Connection,
         outlet_id: &str,
     ) -> Result<Vec<ItemVariantDto>, String> {
-        let deleted_ids = self.read_deleted_variant_id_set(db);
+        let deleted_ids = self.read_deleted_variant_id_set(db)?;
         let mut stmt = db
             .prepare(
                 "SELECT
@@ -291,7 +307,8 @@ impl CoreEngine {
                    COALESCE(il.in_stock_milli, 0),
                    i.is_composite,
                    i.use_production,
-                   i.is_weighted_scale
+                   i.is_weighted_scale,
+                   COALESCE(i.track_stock, 1)
                  FROM item_variants v
                  JOIN items i ON i.id = v.item_id
                  LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?1
@@ -314,6 +331,7 @@ impl CoreEngine {
                     is_composite: r.get::<_, i64>(10)? == 1,
                     use_production: r.get::<_, i64>(11)? == 1,
                     is_weighted_scale: r.get::<_, i64>(12)? == 1,
+                    track_stock: Some(r.get::<_, i64>(13)? == 1),
                     modifier_group_ids: None,
                     menu_description: None,
                     menu_badges: None,
@@ -492,7 +510,7 @@ impl CoreEngine {
         }
 
         self.pool.execute_write_immediate(|db| {
-            let deleted_ids = self.read_deleted_variant_id_set(db);
+            let deleted_ids = self.read_deleted_variant_id_set(db)?;
             let mut stmt = db
                 .prepare("SELECT v.id FROM item_variants v JOIN items i ON i.id = v.item_id WHERE i.category_id = ?1")
                 .map_err(|e| e.to_string())?;
@@ -604,76 +622,133 @@ impl CoreEngine {
         &self,
         outlet_id: &str,
     ) -> Result<Vec<CatalogVariantDetailDto>, String> {
-        self.pool.execute_read(|db| {
-            let deleted_ids = self.read_deleted_variant_id_set(db);
-            let bindings_map = self.read_item_modifier_bindings_map_on_db(db)?;
-            let explicit_set = self.read_explicit_modifier_item_set_on_db(db);
-            let editorial_map = self.read_item_editorial_meta_map_on_db(db);
+        self.pool
+            .execute_read(|db| self.list_catalog_variants_detailed_on_db(db, outlet_id))
+    }
 
-            let mut stmt = db
-                .prepare(
-                    "SELECT
-                       v.id,
-                       v.item_id,
-                       i.name,
-                       v.variant_name,
-                       v.sku,
-                       v.barcode,
-                       i.unit_name,
-                       v.price_satang,
-                       v.default_purchase_cost_micro_baht,
-                       COALESCE(il.average_cost_micro_baht, v.default_purchase_cost_micro_baht),
-                       COALESCE(il.in_stock_milli, 0),
-                       COALESCE(il.optimal_stock_milli, 200000),
-                       COALESCE(il.low_stock_threshold_milli, 10000),
-                       i.is_composite,
-                       i.use_production,
-                       i.is_weighted_scale,
-                       i.category_id,
-                       COALESCE(c.name, 'ทั่วไป'),
-                       COALESCE(c.display_color, '#64748B'),
-                       COALESCE(c.kitchen_station, 'NONE'),
-                       v.active
-                     FROM item_variants v
-                     JOIN items i ON i.id = v.item_id
-                     LEFT JOIN categories c ON c.id = i.category_id
-                     LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?1
-                     ORDER BY COALESCE(c.sort_order, 99) ASC, i.name ASC, v.id ASC",
-                )
-                .map_err(|e| e.to_string())?;
+    pub(crate) fn list_catalog_variants_detailed_on_db(
+        &self,
+        db: &Connection,
+        outlet_id: &str,
+    ) -> Result<Vec<CatalogVariantDetailDto>, String> {
+        let deleted_ids = self.read_deleted_variant_id_set(db)?;
+        let bindings_map = self.read_item_modifier_bindings_map_on_db(db)?;
+        let explicit_set = self.read_explicit_modifier_item_set_on_db(db)?;
+        let editorial_map = self.read_item_editorial_meta_map_on_db(db)?;
 
-            let rows = stmt
-                .query_map(params![outlet_id], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, Option<String>>(5)?,
-                        r.get::<_, String>(6)?,
-                        r.get::<_, i64>(7)?,
-                        r.get::<_, i64>(8)?,
-                        r.get::<_, i64>(9)?,
-                        r.get::<_, i64>(10)?,
-                        r.get::<_, i64>(11)?,
-                        r.get::<_, i64>(12)?,
-                        r.get::<_, i64>(13)? == 1,
-                        r.get::<_, i64>(14)? == 1,
-                        r.get::<_, i64>(15)? == 1,
-                        r.get::<_, Option<String>>(16)?,
-                        r.get::<_, String>(17)?,
-                        r.get::<_, String>(18)?,
-                        r.get::<_, String>(19)?,
-                        r.get::<_, i64>(20)? == 1,
-                    ))
-                })
-                .map_err(|e| e.to_string())?;
+        let mut stmt = db
+            .prepare(
+                "SELECT
+                   v.id,
+                   v.item_id,
+                   i.name,
+                   v.variant_name,
+                   v.sku,
+                   v.barcode,
+                   i.unit_name,
+                   v.price_satang,
+                   v.default_purchase_cost_micro_baht,
+                   COALESCE(il.average_cost_micro_baht, v.default_purchase_cost_micro_baht),
+                   COALESCE(il.in_stock_milli, 0),
+                   COALESCE(il.optimal_stock_milli, 200000),
+                   COALESCE(il.low_stock_threshold_milli, 10000),
+                   i.is_composite,
+                   i.use_production,
+                   i.is_weighted_scale,
+                   COALESCE(i.track_stock, 1),
+                   i.category_id,
+                   COALESCE(c.name, 'ทั่วไป'),
+                   COALESCE(c.display_color, '#64748B'),
+                   COALESCE(c.kitchen_station, 'NONE'),
+                   v.active
+                 FROM item_variants v
+                 JOIN items i ON i.id = v.item_id
+                 LEFT JOIN categories c ON c.id = i.category_id
+                 LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?1
+                 ORDER BY COALESCE(c.sort_order, 99) ASC, i.name ASC, v.id ASC",
+            )
+            .map_err(|e| e.to_string())?;
 
-            let mut out = Vec::new();
-            for row in rows {
-                let (
-                    variant_id,
+        let rows = stmt
+            .query_map(params![outlet_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, i64>(10)?,
+                    r.get::<_, i64>(11)?,
+                    r.get::<_, i64>(12)?,
+                    r.get::<_, i64>(13)? == 1,
+                    r.get::<_, i64>(14)? == 1,
+                    r.get::<_, i64>(15)? == 1,
+                    r.get::<_, i64>(16)? == 1,
+                    r.get::<_, Option<String>>(17)?,
+                    r.get::<_, String>(18)?,
+                    r.get::<_, String>(19)?,
+                    r.get::<_, String>(20)?,
+                    r.get::<_, i64>(21)? == 1,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                variant_id,
+                item_id,
+                item_name,
+                variant_name,
+                sku,
+                barcode,
+                unit_name,
+                price_satang,
+                default_purchase_cost_micro_baht,
+                average_cost_micro_baht,
+                in_stock_milli,
+                optimal_stock_milli,
+                low_stock_threshold_milli,
+                is_composite,
+                use_production,
+                is_weighted_scale,
+                track_stock,
+                category_id,
+                category_name,
+                category_color,
+                kitchen_station,
+                active,
+            ) = row.map_err(|e| e.to_string())?;
+
+            if deleted_ids.contains(&variant_id) {
+                continue;
+            }
+
+            let modifier_group_ids = self.resolve_item_modifier_group_ids_on_db(
+                db,
+                &item_id,
+                Some(&bindings_map),
+                Some(&explicit_set),
+            )?;
+            let meta = editorial_map.get(&variant_id);
+            let menu_description = meta
+                .and_then(|m| m.description.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let menu_badges = meta
+                .and_then(|m| m.badges.as_ref())
+                .map(|b| normalize_badges(b))
+                .filter(|b| !b.is_empty());
+
+            out.push(CatalogVariantDetailDto {
+                base: ItemVariantDto {
+                    id: variant_id,
                     item_id,
                     item_name,
                     variant_name,
@@ -681,77 +756,40 @@ impl CoreEngine {
                     barcode,
                     unit_name,
                     price_satang,
-                    default_purchase_cost_micro_baht,
                     average_cost_micro_baht,
                     in_stock_milli,
-                    optimal_stock_milli,
-                    low_stock_threshold_milli,
                     is_composite,
                     use_production,
                     is_weighted_scale,
-                    category_id,
-                    category_name,
-                    category_color,
-                    kitchen_station,
-                    active,
-                ) = row.map_err(|e| e.to_string())?;
-
-                if deleted_ids.contains(&variant_id) {
-                    continue;
-                }
-
-                let modifier_group_ids = self.resolve_item_modifier_group_ids_on_db(
-                    db,
-                    &item_id,
-                    Some(&bindings_map),
-                    Some(&explicit_set),
-                )?;
-                let meta = editorial_map.get(&variant_id);
-                let menu_description = meta
-                    .and_then(|m| m.description.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned);
-                let menu_badges = meta
-                    .and_then(|m| m.badges.as_ref())
-                    .map(|b| normalize_badges(b))
-                    .filter(|b| !b.is_empty());
-
-                out.push(CatalogVariantDetailDto {
-                    base: ItemVariantDto {
-                        id: variant_id,
-                        item_id,
-                        item_name,
-                        variant_name,
-                        sku,
-                        barcode,
-                        unit_name,
-                        price_satang,
-                        average_cost_micro_baht,
-                        in_stock_milli,
-                        is_composite,
-                        use_production,
-                        is_weighted_scale,
-                        modifier_group_ids,
-                        menu_description,
-                        menu_badges,
-                    },
-                    default_purchase_cost_micro_baht,
-                    optimal_stock_milli,
-                    low_stock_threshold_milli,
-                    category_id,
-                    category_name,
-                    category_color,
-                    kitchen_station,
-                    active,
-                });
-            }
-            Ok(out)
-        })
+                    track_stock: Some(track_stock),
+                    modifier_group_ids,
+                    menu_description,
+                    menu_badges,
+                },
+                default_purchase_cost_micro_baht,
+                optimal_stock_milli,
+                low_stock_threshold_milli,
+                category_id,
+                category_name,
+                category_color,
+                kitchen_station,
+                active,
+            });
+        }
+        Ok(out)
     }
 
     pub fn upsert_catalog_variant(
         &self,
+        input: UpsertCatalogVariantInput,
+    ) -> Result<CatalogVariantDetailDto, String> {
+        self.pool
+            .execute_write_immediate(|db| self.upsert_catalog_variant_on_db(db, input))
+    }
+
+    pub(crate) fn upsert_catalog_variant_on_db(
+        &self,
+        db: &Connection,
         input: UpsertCatalogVariantInput,
     ) -> Result<CatalogVariantDetailDto, String> {
         let outlet_id = input
@@ -808,64 +846,75 @@ impl CoreEngine {
             .unwrap_or("USR-OWNER-01")
             .to_string();
 
-        self.pool.execute_write_immediate(|db| {
-            let existing_variant_item_id: Option<String> = db
+        let existing_variant_item: Option<(String, i64)> = db
+            .query_row(
+                "SELECT v.item_id, COALESCE(i.track_stock, 1)
+                 FROM item_variants v
+                 JOIN items i ON i.id = v.item_id
+                 WHERE v.id = ?1",
+                params![variant_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        if let Some(ref bc) = barcode {
+            let conflict: Option<(String, String)> = db
                 .query_row(
-                    "SELECT item_id FROM item_variants WHERE id = ?1",
-                    params![variant_id],
-                    |r| r.get(0),
+                    "SELECT p.uom_name, v.sku
+                     FROM variant_uom_packs p
+                     JOIN item_variants v ON v.id = p.variant_id
+                     WHERE UPPER(TRIM(p.barcode)) = UPPER(?1) AND p.active = 1
+                     LIMIT 1",
+                    params![bc],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
                 .map_err(|e| e.to_string())?;
-
-            if let Some(ref bc) = barcode {
-                let conflict: Option<(String, String)> = db
-                    .query_row(
-                        "SELECT p.uom_name, v.sku
-                         FROM variant_uom_packs p
-                         JOIN item_variants v ON v.id = p.variant_id
-                         WHERE UPPER(TRIM(p.barcode)) = UPPER(?1) AND p.active = 1
-                         LIMIT 1",
-                        params![bc],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()
-                    .map_err(|e| e.to_string())?;
-                if let Some((uom_name, c_sku)) = conflict {
-                    return Err(format!(
-                        "HTTP 409 Barcode '{bc}' is already assigned to UOM pack '{uom_name}' on SKU {c_sku}"
-                    ));
-                }
+            if let Some((uom_name, c_sku)) = conflict {
+                return Err(format!(
+                    "HTTP 409 Barcode '{bc}' is already assigned to UOM pack '{uom_name}' on SKU {c_sku}"
+                ));
             }
+        }
 
-            let resolved_item_id = existing_variant_item_id.unwrap_or(default_item_id);
-            let active_int = if input.active == Some(false) { 0i64 } else { 1i64 };
-            let category_id = input.category_id.as_deref().unwrap_or("CAT-RETAIL");
+        let (resolved_item_id, existing_track_stock_int) = match existing_variant_item {
+            Some((iid, ts)) => (iid, ts),
+            None => (default_item_id, 1),
+        };
+        let track_stock_int = match input.track_stock {
+            Some(flag) => bool_to_sqlite(flag),
+            None => existing_track_stock_int,
+        };
+        let active_int = if input.active == Some(false) { 0i64 } else { 1i64 };
+        let category_id = input.category_id.as_deref().unwrap_or("CAT-RETAIL");
 
-            db.execute(
-                "INSERT INTO items (
-                   id, name, category_id, unit_name, track_stock, is_composite, use_production, is_weighted_scale, active
-                 ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET
-                   name = excluded.name,
-                   category_id = excluded.category_id,
-                   unit_name = excluded.unit_name,
-                   is_composite = excluded.is_composite,
-                   use_production = excluded.use_production,
-                   is_weighted_scale = excluded.is_weighted_scale,
-                   active = excluded.active",
-                params![
-                    resolved_item_id,
-                    item_name,
-                    category_id,
-                    unit_name,
-                    bool_to_sqlite(input.is_composite == Some(true)),
-                    bool_to_sqlite(input.use_production == Some(true)),
-                    bool_to_sqlite(input.is_weighted_scale == Some(true)),
-                    active_int
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+        db.execute(
+            "INSERT INTO items (
+               id, name, category_id, unit_name, track_stock, is_composite, use_production, is_weighted_scale, active
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               category_id = excluded.category_id,
+               unit_name = excluded.unit_name,
+               track_stock = excluded.track_stock,
+               is_composite = excluded.is_composite,
+               use_production = excluded.use_production,
+               is_weighted_scale = excluded.is_weighted_scale,
+               active = excluded.active",
+            params![
+                resolved_item_id,
+                item_name,
+                category_id,
+                unit_name,
+                track_stock_int,
+                bool_to_sqlite(input.is_composite == Some(true)),
+                bool_to_sqlite(input.use_production == Some(true)),
+                bool_to_sqlite(input.is_weighted_scale == Some(true)),
+                active_int
+            ],
+        )
+        .map_err(|e| e.to_string())?;
 
             db.execute(
                 "INSERT INTO item_variants (
@@ -1089,13 +1138,13 @@ impl CoreEngine {
                     )
                     .map_err(|e| e.to_string())?;
                 }
-                let mut explicit_set = self.read_explicit_modifier_item_set_on_db(db);
+                let mut explicit_set = self.read_explicit_modifier_item_set_on_db(db)?;
                 explicit_set.insert(resolved_item_id.clone());
                 self.write_explicit_modifier_item_set_on_db(db, &explicit_set, &actor)?;
             }
 
             if input.menu_description.is_some() || input.menu_badges.is_some() {
-                let mut meta_map = self.read_item_editorial_meta_map_on_db(db);
+                let mut meta_map = self.read_item_editorial_meta_map_on_db(db)?;
                 let prev = meta_map.get(&variant_id).cloned().unwrap_or_default();
                 let next_desc = if let Some(ref raw_d) = input.menu_description {
                     sanitize_guest_text(raw_d, 160)
@@ -1130,7 +1179,7 @@ impl CoreEngine {
             }
 
             if active_int == 1 {
-                let mut deleted_set = self.read_deleted_variant_id_set(db);
+                let mut deleted_set = self.read_deleted_variant_id_set(db)?;
                 if deleted_set.remove(&variant_id) {
                     let list: Vec<String> = deleted_set.into_iter().collect();
                     let json = serde_json::to_string(&list).map_err(|e| e.to_string())?;
@@ -1146,10 +1195,7 @@ impl CoreEngine {
                     .map_err(|e| e.to_string())?;
                 }
             }
-            Ok(())
-        })?;
-
-        self.list_catalog_variants_detailed(&outlet_id)?
+        self.list_catalog_variants_detailed_on_db(db, &outlet_id)?
             .into_iter()
             .find(|v| v.base.id == variant_id)
             .ok_or_else(|| format!("Failed to reload catalog variant {variant_id}"))
@@ -1314,7 +1360,7 @@ impl CoreEngine {
                 )
                 .map_err(|e| e.to_string())?;
 
-                let mut deleted_set = self.read_deleted_variant_id_set(db);
+                let mut deleted_set = self.read_deleted_variant_id_set(db)?;
                 deleted_set.insert(target_id.clone());
                 let list: Vec<String> = deleted_set.iter().cloned().collect();
                 let json = serde_json::to_string(&list).map_err(|e| e.to_string())?;
@@ -1509,6 +1555,8 @@ impl CoreEngine {
         } else {
             0
         };
+        assert_non_negative_i64(input.price_delta_satang, "priceDeltaSatang")
+            .map_err(|e| format!("HTTP 400 {e}"))?;
         let sort_order = input.sort_order.unwrap_or(10);
         let mode_str = enum_to_string(&input.modifier_mode);
 

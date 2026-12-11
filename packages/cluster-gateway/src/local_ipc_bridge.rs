@@ -159,6 +159,23 @@ impl LocalIpcBridge {
         Ok(())
     }
 
+    /// R3-H04: Emits a logical replication frame into `LanClusterCoordinator` whenever the terminal
+    /// is actively operating in `MultiTerminalLanCluster` mode so paired followers can pull via `/cluster-api/replicate`.
+    fn emit_cluster_logical_tx(&self, tx_type: &str, reference_id: &str) {
+        let coord = self
+            .coordinator
+            .read()
+            .ok()
+            .and_then(|g| g.clone());
+        if let Some(c) = coord {
+            if c.get_operating_mode()
+                == crate::ipc_router::NetworkOperatingMode::MultiTerminalLanCluster
+            {
+                let _ = c.record_and_replicate_logical_tx(tx_type, reference_id, &[]);
+            }
+        }
+    }
+
     // --- Catalog, Inventory, PO & BOM ---
     pub fn get_inventory_catalog(&self, outlet_id: &str) -> Result<Vec<ItemVariantDto>, String> {
         self.note_read();
@@ -170,7 +187,10 @@ impl LocalIpcBridge {
         input: RecordStockDeltaInput,
     ) -> Result<RecordStockDeltaResult, String> {
         self.begin_write()?;
-        self.engine.record_stock_delta(input)
+        let ref_id = format!("{}:{}", input.outlet_id, input.variant_id);
+        let res = self.engine.record_stock_delta(input)?;
+        self.emit_cluster_logical_tx("STOCK_ADJUST", &ref_id);
+        Ok(res)
     }
 
     pub fn preview_purchase_order_costing(
@@ -186,7 +206,9 @@ impl LocalIpcBridge {
         input: CreatePurchaseOrderInput,
     ) -> Result<PoReceiveResult, String> {
         self.begin_write()?;
-        self.engine.receive_purchase_order_with_landed_costs(input)
+        let res = self.engine.receive_purchase_order_with_landed_costs(input)?;
+        self.emit_cluster_logical_tx("PO_RECEIVE", &res.purchase_order_id);
+        Ok(res)
     }
 
     pub fn upsert_bom_component_edge(&self, edge: BomEdgeDto) -> Result<(), String> {
@@ -249,7 +271,9 @@ impl LocalIpcBridge {
     // --- Shifts, Sales, KDS ---
     pub fn open_pos_shift(&self, input: OpenPosShiftInput) -> Result<PosShiftDto, String> {
         self.begin_write()?;
-        self.engine.open_pos_shift(input)
+        let res = self.engine.open_pos_shift(input)?;
+        self.emit_cluster_logical_tx("SHIFT_OPEN", &res.id);
+        Ok(res)
     }
 
     pub fn get_active_shift(
@@ -279,7 +303,9 @@ impl LocalIpcBridge {
         input: ClosePosShiftBlindDropInput,
     ) -> Result<PosShiftDto, String> {
         self.begin_write()?;
-        self.engine.close_pos_shift_blind_drop(input)
+        let res = self.engine.close_pos_shift_blind_drop(input)?;
+        self.emit_cluster_logical_tx("SHIFT_CLOSE", &res.id);
+        Ok(res)
     }
 
     pub fn checkout_sales_order(
@@ -287,7 +313,9 @@ impl LocalIpcBridge {
         request: CheckoutOrderRequest,
     ) -> Result<CheckoutOrderResult, String> {
         self.begin_write()?;
-        self.engine.checkout_sales_order(request)
+        let res = self.engine.checkout_sales_order(request)?;
+        self.emit_cluster_logical_tx("SALE_CHECKOUT", &res.sales_order_id);
+        Ok(res)
     }
 
     pub fn void_sales_order(
@@ -295,7 +323,9 @@ impl LocalIpcBridge {
         input: VoidSalesOrderInput,
     ) -> Result<VoidSalesOrderResult, String> {
         self.begin_write()?;
-        self.engine.void_sales_order(input)
+        let res = self.engine.void_sales_order(input)?;
+        self.emit_cluster_logical_tx("SALE_VOID", &res.sales_order_id);
+        Ok(res)
     }
 
     pub fn register_outlet(&self, input: RegisterOutletInput) -> Result<(), String> {
@@ -343,7 +373,9 @@ impl LocalIpcBridge {
         input: AcknowledgeKdsOrderInput,
     ) -> Result<AcknowledgeKdsOrderResult, String> {
         self.begin_write()?;
-        self.engine.acknowledge_and_advance_kds_order(input)
+        let res = self.engine.acknowledge_and_advance_kds_order(input)?;
+        self.emit_cluster_logical_tx("KDS_STATUS", &res.kitchen_order_id);
+        Ok(res)
     }
 
     // --- Resilience, Security & Reports ---
@@ -1191,5 +1223,61 @@ impl LocalIpcBridge {
         self.note_read();
         self.engine
             .generate_ar_aging_report(outlet_id, as_of_local_date)
+    }
+
+    pub fn list_ar_payment_slip_hashes(&self, ar_payment_id: &str) -> Result<Vec<String>, String> {
+        self.note_read();
+        self.engine.list_ar_payment_slip_hashes(ar_payment_id)
+    }
+
+    pub fn approve_staff_draft_atomic(
+        &self,
+        draft_id: &str,
+        reviewed_by_user_id: &str,
+        upsert_input: UpsertCatalogVariantInput,
+        resolved_category_name: Option<String>,
+        cost_micro_baht: Option<rube_shared_contracts::fixed_point::MicroBaht>,
+        receive_qty_milli: Option<rube_shared_contracts::fixed_point::MilliUnit>,
+        notes: Option<String>,
+    ) -> Result<
+        (
+            rube_shared_contracts::staff_scanner::StaffProductDraftDto,
+            CatalogVariantDetailDto,
+        ),
+        String,
+    > {
+        self.begin_write()?;
+        self.engine.approve_staff_draft_atomic(
+            draft_id,
+            reviewed_by_user_id,
+            upsert_input,
+            resolved_category_name,
+            cost_micro_baht,
+            receive_qty_milli,
+            notes,
+        )
+    }
+
+    pub fn finalize_staff_draft_approved_image(
+        &self,
+        draft_id: &str,
+        approved_image_url: Option<String>,
+    ) -> Result<Option<rube_shared_contracts::staff_scanner::StaffProductDraftDto>, String> {
+        self.begin_write()?;
+        self.engine
+            .finalize_staff_draft_approved_image(draft_id, approved_image_url)
+    }
+
+    /// R3-H05: Updates a variant's barcode through LocalIpcBridge so UPS Low-Battery Read-Only Lock
+    /// and Cluster Read-Only Quarantine (HTTP 423) fencing are strictly enforced.
+    pub fn update_variant_barcode(
+        &self,
+        variant_id: &str,
+        barcode: &str,
+    ) -> Result<(), String> {
+        self.begin_write()?;
+        self.engine.update_variant_barcode(variant_id, barcode)?;
+        self.emit_cluster_logical_tx("VARIANT_BARCODE", variant_id);
+        Ok(())
     }
 }

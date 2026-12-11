@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -32,6 +32,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { sanitizePinInput } from '../utils/keyboard-digits.ts';
 import {
   GoogleSwitch,
+  ModalDialog,
   SettingsCard,
   SettingsRow,
   UI_INTERACTION,
@@ -87,7 +88,6 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
 }) => {
   const { dateTime, pick } = useI18n();
   const uid = useId();
-  const revokeDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const [status, setStatus] = useState<CloudCompanionStatusDto>(initialStatus ?? FALLBACK_STATUS);
   const [enabled, setEnabled] = useState<boolean>(
@@ -157,8 +157,11 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
       setRemainingSeconds(0);
       return;
     }
+    let cancelled = false;
+    let pollInFlight = false;
     const expiresMs = Date.parse(pairing.expiresAtIso);
     const updateRemaining = () => {
+      if (cancelled) return;
       const diffSec = Math.max(0, Math.ceil((expiresMs - Date.now()) / 1000));
       setRemainingSeconds(diffSec);
       if (diffSec <= 0) {
@@ -169,9 +172,14 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
     const countdownTimer = setInterval(updateRemaining, 1000);
     const pollMs = Math.max(2000, Math.min(8000, pairing.pollIntervalMs || 3000));
     const pollTimer = setInterval(() => {
+      if (cancelled || pollInFlight || (typeof document !== 'undefined' && document.hidden)) {
+        return;
+      }
+      pollInFlight = true;
       void posTransport
         .pollCloudPairing()
         .then((res) => {
+          if (cancelled) return;
           applyStatusSnapshot(res.status);
           if (res.poll.status === 'CLAIMED') {
             setPairing(null);
@@ -190,29 +198,18 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
         })
         .catch(() => {
           // Transient polling error; keep retrying until expiry
+        })
+        .finally(() => {
+          pollInFlight = false;
         });
     }, pollMs);
 
     return () => {
+      cancelled = true;
       clearInterval(countdownTimer);
       clearInterval(pollTimer);
     };
   }, [pairing, onRefreshState, onToast, pick]);
-
-  // Sync native modal <dialog> for Disconnect / Revoke confirmation
-  useEffect(() => {
-    const dialog = revokeDialogRef.current;
-    if (!dialog) return;
-    if (revokeDialogOpen && !dialog.open) {
-      try {
-        dialog.showModal();
-      } catch {
-        // Ignore in non-DOM/SSR environments
-      }
-    } else if (!revokeDialogOpen && dialog.open) {
-      dialog.close();
-    }
-  }, [revokeDialogOpen]);
 
   const ownerLockBadge = !isOwner ? (
     <span className="inline-flex items-center gap-1 rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
@@ -773,12 +770,16 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
         </div>
       </SettingsCard>
 
-      {/* Native <dialog> Disconnect / Revoke Confirmation Modal (Modern Web Guidance) */}
-      <dialog
-        ref={revokeDialogRef}
-        aria-labelledby={`${uid}-revoke-title`}
-        onClose={() => setRevokeDialogOpen(false)}
-        className="m-auto w-[min(440px,calc(100vw-2rem))] rounded-[12px] border border-hairline bg-canvas p-0 text-ink shadow-xl"
+      {/* Managed native <dialog> Disconnect / Revoke Confirmation Modal */}
+      <ModalDialog
+        open={revokeDialogOpen}
+        canDismiss={!busy}
+        labelledBy={`${uid}-revoke-title`}
+        maxWidthClass="max-w-[440px]"
+        onClose={() => {
+          if (busy) return;
+          setRevokeDialogOpen(false);
+        }}
       >
         <div className="p-6 space-y-4">
           <div className="flex items-start gap-3">
@@ -806,21 +807,23 @@ export const CloudCompanionSettingsCard: React.FC<CloudCompanionSettingsCardProp
             <button
               type="button"
               autoFocus
+              disabled={busy}
               onClick={() => setRevokeDialogOpen(false)}
-              className={`h-10 rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-soft hover:border-ink hover:text-ink ${UI_INTERACTION.focusButton}`}
+              className={`h-10 rounded-[48px] border border-hairline bg-canvas px-4 font-google-display text-xs font-medium text-ink-soft hover:border-ink hover:text-ink disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
             >
               {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={() => void handleConfirmRevoke()}
-              className={`h-10 rounded-[48px] bg-danger px-5 font-google-display text-xs font-medium text-white hover:opacity-90 ${UI_INTERACTION.focusButton}`}
+              className={`h-10 rounded-[48px] bg-danger px-5 font-google-display text-xs font-medium text-white hover:opacity-90 disabled:opacity-50 ${UI_INTERACTION.focusButton}`}
             >
               {pick('ยืนยันยกเลิกการเชื่อมต่อ', 'ຢືນຢັນຍົກເລີກການເຊື່ອມຕໍ່', 'Disconnect Terminal')}
             </button>
           </div>
         </div>
-      </dialog>
+      </ModalDialog>
     </>
   );
 };
@@ -844,7 +847,6 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
 }) => {
   const { dateTime, locale, pick } = useI18n();
   const uid = useId();
-  const pinDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const [status, setStatus] = useState<CloudCompanionStatusDto>(initialStatus ?? FALLBACK_STATUS);
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState<boolean>(
@@ -869,20 +871,6 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
       setReleaseFeedUrl(initialStatus.config.releaseFeedUrl);
     }
   }, [initialStatus]);
-
-  useEffect(() => {
-    const dialog = pinDialogRef.current;
-    if (!dialog) return;
-    if (pinDialogOpen && !dialog.open) {
-      try {
-        dialog.showModal();
-      } catch {
-        // Ignore in SSR/non-DOM environments
-      }
-    } else if (!pinDialogOpen && dialog.open) {
-      dialog.close();
-    }
-  }, [pinDialogOpen]);
 
   const ownerLockBadge = !isOwner ? (
     <span className="inline-flex items-center gap-1 rounded-[48px] border border-hairline bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
@@ -1219,16 +1207,18 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
         )}
       </SettingsCard>
 
-      {/* Native <dialog> Owner PIN Confirmation Modal (Modern Web Guidance) */}
-      <dialog
-        ref={pinDialogRef}
-        aria-labelledby={`${uid}-pin-dialog-title`}
+      {/* Managed native <dialog> Owner PIN Confirmation Modal (blocks Escape while applying) */}
+      <ModalDialog
+        open={pinDialogOpen}
+        canDismiss={!applying}
+        labelledBy={`${uid}-pin-dialog-title`}
+        maxWidthClass="max-w-[460px]"
         onClose={() => {
+          if (applying) return;
           setPinDialogOpen(false);
           setOwnerPin('');
           setPinError(null);
         }}
-        className="m-auto w-[min(460px,calc(100vw-2rem))] rounded-[12px] border border-hairline bg-canvas p-0 text-ink shadow-xl"
       >
         <form onSubmit={(e) => void handleApplySubmit(e)} className="p-6 space-y-4">
           <div className="flex items-start gap-3">
@@ -1311,7 +1301,7 @@ export const AutoUpdateSettingsCard: React.FC<AutoUpdateSettingsCardProps> = ({
             </button>
           </div>
         </form>
-      </dialog>
+      </ModalDialog>
     </>
   );
 };

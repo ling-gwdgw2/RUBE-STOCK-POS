@@ -17,6 +17,7 @@ import {
   SqliteReadWritePoolEngine,
 } from '../../packages/core-engine/src/runtime/sqlite-engine.ts';
 import { RubePosInteractiveAppServer } from '../../packages/ui-presentation/src/server/pos-desktop-server.ts';
+import { computeCrc16CcittHex } from '../../packages/shared-contracts/src/lao-payment.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { resolveDigitFromKeyboardEvent, mapThaiKedmaneeDigitInput } from '../../packages/ui-presentation/src/app/utils/keyboard-digits.ts';
 
@@ -574,7 +575,9 @@ describe('Interactive POS & Warehouse Desktop/Web Application Server (E2E)', () 
             {
               paymentMethod: 'PROMPTPAY_QR',
               amountSatang: 3_000,
-              slipTransRefRaw: '0041000600000101030040220KBANK2026112599900015102TH9104ABCD',
+              slipTransRefRaw:
+                '0041000600000101030040220KBANK2026112599900015102TH9104' +
+                computeCrc16CcittHex('0041000600000101030040220KBANK2026112599900015102TH9104'),
             },
           ],
           lines: [
@@ -1020,7 +1023,7 @@ describe('Interactive POS & Warehouse Desktop/Web Application Server (E2E)', () 
     const appServer = new RubePosInteractiveAppServer({
       dbPath,
       enforceApiSessionAuth: true,
-      pinLockoutDurationMs: 120,
+      pinLockoutDurationMs: 600,
     });
     const { url, port } = await appServer.start(0, '127.0.0.1');
 
@@ -1069,7 +1072,7 @@ describe('Interactive POS & Warehouse Desktop/Web Application Server (E2E)', () 
       });
       assert.equal(duringLock.status, 429);
 
-      await new Promise((r) => setTimeout(r, 160));
+      await new Promise((r) => setTimeout(r, 660));
 
       const ownerAuthRes = await fetch(`${url}/api/auth/pin-login`, {
         method: 'POST',

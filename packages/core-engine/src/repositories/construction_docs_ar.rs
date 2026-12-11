@@ -26,7 +26,7 @@ use rube_shared_contracts::construction::{
     QuotationStatus, ReturnItemCondition, SalesReturnDto, SalesReturnItemDto,
     SalesReturnItemInput, SalesReturnRefundMethod,
 };
-use rube_shared_contracts::currency::CountryCode;
+use rube_shared_contracts::currency::{CountryCode, LaoQrVerificationPolicy};
 use rube_shared_contracts::fixed_point::{MilliUnit, Satang, TaxMode};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -133,8 +133,10 @@ pub struct CreateArBillingStatementInput {
     pub customer_id: String,
     pub project_id: Option<String>,
     pub due_date_iso: Option<String>,
+    #[serde(default)]
     pub ar_invoice_ids: Vec<String>,
     pub notes: Option<String>,
+    #[serde(default)]
     pub created_by_user_id: String,
 }
 
@@ -205,49 +207,79 @@ pub(crate) fn parse_canonical_transfer_slip_hash(
 
     let b = trimmed.as_bytes();
     // Match: 00 + (\d{2}) + 00060000010103 + (\d{3}) + 02 + (\d{2}) + ([A-Za-z0-9_-]+)
-    if b.len() >= 24
+    if b.len() > 25
         && &b[0..2] == b"00"
         && b[2..4].iter().all(u8::is_ascii_digit)
         && &b[4..18] == b"00060000010103"
         && b[18..21].iter().all(u8::is_ascii_digit)
         && &b[21..23] == b"02"
         && b[23..25].iter().all(u8::is_ascii_digit)
-        && b.len() > 25
         && b[25..]
             .iter()
             .all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
     {
-        let bank_code = String::from_utf8_lossy(&b[18..21]).to_string();
-        let trans_ref = String::from_utf8_lossy(&b[25..]).to_string();
-        let normalized_ref = trans_ref.to_ascii_uppercase();
-        let canonical = format!("BOT|{bank_code}|{normalized_ref}");
+        let outer_tlv_len: usize = trimmed[2..4].parse().unwrap_or(0);
+        let bank_code = trimmed[18..21].to_string();
+        let declared_len: usize = trimmed[23..25].parse().unwrap_or(0);
+        let tail_payload = &trimmed[25..];
+        if !(8..=64).contains(&declared_len)
+            || tail_payload.len() < declared_len
+            || outer_tlv_len != 21 + declared_len
+        {
+            return Err(
+                "HTTP 400 ความยาว TLV หรือรหัสอ้างอิงธุรกรรม (TransRef) ใน BOT Mini-QR ไม่สมบูรณ์"
+                    .to_string(),
+            );
+        }
+        // Validate all optional trailing BOT TLV tags after Tag `00` (e.g. `5102TH`, `9104XXXX`,
+        // or `5102TH9104XXXX`) and strictly verify Tag `91` CRC16-CCITT whenever present.
+        let remainder_after_tag00 = &tail_payload[declared_len..];
+        if let Err(err_reason) = rube_shared_contracts::lao_payment::validate_bot_mini_qr_trailing_tlvs(
+            trimmed,
+            remainder_after_tag00,
+        ) {
+            return Err(format!("HTTP 400 {err_reason}"));
+        }
+        // Canonical hash MUST match `hal-drivers::payment::verify_offline_bot_slip_mini_qr`
+        // (`sha256("{bank_code}:{trans_ref}")`) so Step 1 verification, checkout, void, and AR reversal share one hash space.
+        let trans_ref = &tail_payload[..declared_len];
+        let canonical = format!("{bank_code}:{trans_ref}");
         return Ok(ParsedTransferSlip {
             hash: sha256_hex_str(&canonical),
             bank_code,
-            last4: tail_last4(&normalized_ref),
+            last4: tail_last4(trans_ref),
         });
     }
 
     let bank_clean = explicit_bank_code
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_ascii_uppercase());
+        .map(|s| {
+            s.to_ascii_uppercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty());
 
     if country_code == CountryCode::La {
-        let valid_la = trimmed.len() >= 4
-            && trimmed.len() <= 128
-            && trimmed
+        let cleaned: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+        let valid_la = cleaned.len() >= 4
+            && cleaned.len() <= 160
+            && cleaned
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'/' | b':'));
         if !valid_la {
             return Err(
-                "HTTP 400 รูปแบบเลขอ้างอิงสลิปธนาคาร สปป.ลาว ไม่ถูกต้อง (ต้องมีความยาว 4–128 ตัวอักษร A-Z/0-9/-/_)"
+                "HTTP 400 รูปแบบเลขอ้างอิงสลิปธนาคาร สปป.ลาว ไม่ถูกต้อง (ต้องมีความยาว 4–160 ตัวอักษร A-Z/0-9/-/_)"
                     .to_string(),
             );
         }
-        let bank = bank_clean.unwrap_or_else(|| "LAO".to_string());
-        let ref_upper = trimmed.to_ascii_uppercase();
-        let canonical = format!("LAO|{bank}|{ref_upper}");
+        // Canonical hash MUST match `hal-drivers::payment::verify_offline_lao_transfer_slip`
+        // (`sha256("LA:{bank}:{ref_upper}")` with default bank `BCEL`).
+        let bank = bank_clean.unwrap_or_else(|| "BCEL".to_string());
+        let ref_upper = cleaned.to_ascii_uppercase();
+        let canonical = format!("LA:{bank}:{ref_upper}");
         return Ok(ParsedTransferSlip {
             hash: sha256_hex_str(&canonical),
             bank_code: bank,
@@ -506,6 +538,20 @@ impl CoreEngine {
         if let Some(rcpt) = in_pos {
             return Err(format!(
                 "HTTP 409 Conflict: สลิปโอนเงินนี้ถูกใช้ซ้ำแล้วในใบเสร็จ {rcpt}"
+            ));
+        }
+
+        let in_ar_lock: Option<String> = db
+            .query_row(
+                "SELECT ar_receipt_number FROM ar_active_slip_locks WHERE slip_trans_ref_hash = ?1 LIMIT 1",
+                params![slip_hash],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(ar_rcpt) = in_ar_lock {
+            return Err(format!(
+                "HTTP 409 Conflict: สลิปโอนเงินนี้ถูกใช้ซ้ำแล้วในใบเสร็จรับชำระหนี้ {ar_rcpt}"
             ));
         }
 
@@ -2241,6 +2287,9 @@ impl CoreEngine {
                 Vec::with_capacity(input.legs.len());
             let mut seen_hashes = HashSet::new();
 
+            let require_la_strict_ref = fiscal.country_code == CountryCode::La
+                && fiscal.lao_qr_verification_policy == LaoQrVerificationPolicy::StrictRef;
+
             for leg in &input.legs {
                 if leg.amount_satang <= 0 {
                     return Err("HTTP 400 legs[].amountSatang must be > 0".to_string());
@@ -2264,13 +2313,20 @@ impl CoreEngine {
                             }
                             self.check_slip_not_replayed_on_db(db, &parsed.hash)?;
                             Some(parsed.hash)
+                        } else if require_la_strict_ref {
+                            return Err(
+                                "HTTP 422 Unprocessable Entity: นโยบาย STRICT_REF ของ สปป.ลาว ต้องระบุเลขอ้างอิงสลิปสำหรับขาชำระ LAOQR / โอนธนาคาร"
+                                    .to_string(),
+                            );
                         } else {
                             None
                         }
                     }
                     _ => None,
                 };
-                cash_or_bank_received_satang += leg.amount_satang;
+                cash_or_bank_received_satang = cash_or_bank_received_satang
+                    .checked_add(leg.amount_satang)
+                    .ok_or_else(|| "HTTP 400 AR payment sum overflow".to_string())?;
                 prepared_legs.push((leg.payment_method, leg.amount_satang, slip_hash));
             }
 
@@ -2280,6 +2336,12 @@ impl CoreEngine {
                 return Err("HTTP 400 ยอดรับชำระสุทธิต้องมากกว่า 0".to_string());
             }
 
+            struct RawAlloc {
+                inv: ArInvoiceDto,
+                input_alloc: Satang,
+                explicit_wht: Option<Satang>,
+                explicit_disc: Option<Satang>,
+            }
             struct InvWork {
                 inv: ArInvoiceDto,
                 cash_alloc: Satang,
@@ -2288,10 +2350,8 @@ impl CoreEngine {
             }
 
             let mut seen_invoices = HashSet::new();
-            let mut works: Vec<InvWork> = Vec::with_capacity(input.allocations.len());
-            let mut sum_cash_alloc: Satang = 0;
-            let has_explicit_wht = input.allocations.iter().any(|a| a.wht_share_satang.is_some());
-            let has_explicit_disc = input.allocations.iter().any(|a| a.discount_share_satang.is_some());
+            let mut raw_allocs: Vec<RawAlloc> = Vec::with_capacity(input.allocations.len());
+            let mut sum_input_alloc: Satang = 0;
 
             for alloc in &input.allocations {
                 let iid = alloc.ar_invoice_id.trim();
@@ -2328,58 +2388,188 @@ impl CoreEngine {
                         alloc.allocated_satang, inv.invoice_number, inv.balance_satang
                     ));
                 }
-                sum_cash_alloc += alloc.allocated_satang;
-                let wht_sh = validate_non_neg(alloc.wht_share_satang.unwrap_or(0), "whtShareSatang")?;
-                let disc_sh =
-                    validate_non_neg(alloc.discount_share_satang.unwrap_or(0), "discountShareSatang")?;
-                works.push(InvWork {
+                sum_input_alloc += alloc.allocated_satang;
+                let explicit_wht = match alloc.wht_share_satang {
+                    Some(v) => Some(validate_non_neg(v, "whtShareSatang")?),
+                    None => None,
+                };
+                let explicit_disc = match alloc.discount_share_satang {
+                    Some(v) => Some(validate_non_neg(v, "discountShareSatang")?),
+                    None => None,
+                };
+                raw_allocs.push(RawAlloc {
                     inv,
-                    cash_alloc: alloc.allocated_satang,
-                    wht_share: wht_sh,
-                    disc_share: disc_sh,
+                    input_alloc: alloc.allocated_satang,
+                    explicit_wht,
+                    explicit_disc,
                 });
             }
 
-            if sum_cash_alloc != cash_or_bank_received_satang {
+            let step_minor: i64 = if fiscal.country_code == rube_shared_contracts::currency::CountryCode::La {
+                100
+            } else {
+                1
+            };
+            let distribute_with_step = |total: i64, caps: &[i64]| -> Result<Vec<i64>, String> {
+                if total == 0 {
+                    return Ok(vec![0; caps.len()]);
+                }
+                if step_minor > 1 && total % step_minor == 0 {
+                    let scaled_caps: Vec<i64> = caps.iter().map(|&c| c.max(0) / step_minor).collect();
+                    let scaled_sum: i128 = scaled_caps.iter().map(|&c| c as i128).sum();
+                    if ((total / step_minor) as i128) <= scaled_sum {
+                        let dist = distribute_bounded_integer_shares(total / step_minor, &scaled_caps)?;
+                        return Ok(dist.into_iter().map(|v| v * step_minor).collect());
+                    }
+                }
+                distribute_bounded_integer_shares(total, caps)
+            };
+
+            let mut works: Vec<InvWork> = Vec::with_capacity(raw_allocs.len());
+            if (wht_deducted_satang > 0 || settlement_discount_satang > 0)
+                && sum_input_alloc == total_settled_satang
+            {
+                // UI / TS domain total-settled convention: `allocatedSatang` includes cash + WHT + discount.
+                let mut wht_shares = vec![0i64; raw_allocs.len()];
+                let mut explicit_wht_sum: Satang = 0;
+                let mut unspec_wht_idx: Vec<usize> = Vec::new();
+                for (i, r) in raw_allocs.iter().enumerate() {
+                    if let Some(v) = r.explicit_wht {
+                        if v > r.input_alloc {
+                            return Err(format!(
+                                "HTTP 400 whtShareSatang ({v}) เกินยอดจัดสรร ({})",
+                                r.input_alloc
+                            ));
+                        }
+                        wht_shares[i] = v;
+                        explicit_wht_sum += v;
+                    } else {
+                        unspec_wht_idx.push(i);
+                    }
+                }
+                if explicit_wht_sum > wht_deducted_satang {
+                    return Err(format!(
+                        "HTTP 400 ผลรวม WHT รายบิล ({explicit_wht_sum}) เกินยอด WHT รวม ({wht_deducted_satang})"
+                    ));
+                }
+                let rem_wht = wht_deducted_satang - explicit_wht_sum;
+                if unspec_wht_idx.is_empty() {
+                    if rem_wht != 0 {
+                        return Err(format!(
+                            "HTTP 400 ผลรวม WHT รายบิล ({explicit_wht_sum}) ไม่ตรงกับยอด WHT รวม ({wht_deducted_satang})"
+                        ));
+                    }
+                } else if rem_wht > 0 {
+                    let caps: Vec<i64> = unspec_wht_idx.iter().map(|&i| raw_allocs[i].input_alloc).collect();
+                    let distributed = distribute_with_step(rem_wht, &caps)?;
+                    for (slot, sh) in unspec_wht_idx.into_iter().zip(distributed) {
+                        wht_shares[slot] = sh;
+                    }
+                }
+
+                let mut disc_shares = vec![0i64; raw_allocs.len()];
+                let mut explicit_disc_sum: Satang = 0;
+                let mut unspec_disc_idx: Vec<usize> = Vec::new();
+                for (i, r) in raw_allocs.iter().enumerate() {
+                    let max_disc = r.input_alloc - wht_shares[i];
+                    if let Some(v) = r.explicit_disc {
+                        if v > max_disc {
+                            return Err(format!(
+                                "HTTP 400 whtShareSatang + discountShareSatang ({}) เกินยอดจัดสรร ({})",
+                                wht_shares[i] + v,
+                                r.input_alloc
+                            ));
+                        }
+                        disc_shares[i] = v;
+                        explicit_disc_sum += v;
+                    } else {
+                        unspec_disc_idx.push(i);
+                    }
+                }
+                if explicit_disc_sum > settlement_discount_satang {
+                    return Err(format!(
+                        "HTTP 400 ผลรวมส่วนลดปิดยอดรายบิล ({explicit_disc_sum}) เกินยอดส่วนลดรวม ({settlement_discount_satang})"
+                    ));
+                }
+                let rem_disc = settlement_discount_satang - explicit_disc_sum;
+                if unspec_disc_idx.is_empty() {
+                    if rem_disc != 0 {
+                        return Err(format!(
+                            "HTTP 400 ผลรวมส่วนลดปิดยอดรายบิล ({explicit_disc_sum}) ไม่ตรงกับยอดส่วนลดรวม ({settlement_discount_satang})"
+                        ));
+                    }
+                } else if rem_disc > 0 {
+                    let caps: Vec<i64> = unspec_disc_idx
+                        .iter()
+                        .map(|&i| (raw_allocs[i].input_alloc - wht_shares[i]).max(0))
+                        .collect();
+                    let distributed = distribute_with_step(rem_disc, &caps)?;
+                    for (slot, sh) in unspec_disc_idx.into_iter().zip(distributed) {
+                        disc_shares[slot] = sh;
+                    }
+                }
+
+                for (i, r) in raw_allocs.into_iter().enumerate() {
+                    let cash_alloc = r.input_alloc - wht_shares[i] - disc_shares[i];
+                    works.push(InvWork {
+                        inv: r.inv,
+                        cash_alloc,
+                        wht_share: wht_shares[i],
+                        disc_share: disc_shares[i],
+                    });
+                }
+            } else if sum_input_alloc == cash_or_bank_received_satang {
+                // Direct Rust caller convention: `allocatedSatang` carries net cash/bank received only.
+                let has_explicit_wht = raw_allocs.iter().any(|r| r.explicit_wht.is_some());
+                let has_explicit_disc = raw_allocs.iter().any(|r| r.explicit_disc.is_some());
+                for r in raw_allocs {
+                    works.push(InvWork {
+                        inv: r.inv,
+                        cash_alloc: r.input_alloc,
+                        wht_share: r.explicit_wht.unwrap_or(0),
+                        disc_share: r.explicit_disc.unwrap_or(0),
+                    });
+                }
+
+                if has_explicit_wht {
+                    let wht_sum: Satang = works.iter().map(|w| w.wht_share).sum();
+                    if wht_sum != wht_deducted_satang {
+                        return Err(format!(
+                            "HTTP 400 ผลรวม WHT รายบิล ({wht_sum}) ไม่ตรงกับยอด WHT รวม ({wht_deducted_satang})"
+                        ));
+                    }
+                } else if wht_deducted_satang > 0 {
+                    let caps: Vec<i64> = works
+                        .iter()
+                        .map(|w| (w.inv.balance_satang - w.cash_alloc).max(0))
+                        .collect();
+                    let distributed = distribute_with_step(wht_deducted_satang, &caps)?;
+                    for (w, sh) in works.iter_mut().zip(distributed) {
+                        w.wht_share = sh;
+                    }
+                }
+
+                if has_explicit_disc {
+                    let disc_sum: Satang = works.iter().map(|w| w.disc_share).sum();
+                    if disc_sum != settlement_discount_satang {
+                        return Err(format!(
+                            "HTTP 400 ผลรวมส่วนลดปิดยอดรายบิล ({disc_sum}) ไม่ตรงกับยอดส่วนลดรวม ({settlement_discount_satang})"
+                        ));
+                    }
+                } else if settlement_discount_satang > 0 {
+                    let caps: Vec<i64> = works
+                        .iter()
+                        .map(|w| (w.inv.balance_satang - w.cash_alloc - w.wht_share).max(0))
+                        .collect();
+                    let distributed = distribute_with_step(settlement_discount_satang, &caps)?;
+                    for (w, sh) in works.iter_mut().zip(distributed) {
+                        w.disc_share = sh;
+                    }
+                }
+            } else {
                 return Err(format!(
-                    "HTTP 400 ผลรวมการจัดสรรเข้าบิล ({sum_cash_alloc}) ไม่ตรงกับยอดรับเงินจากช่องทางชำระ ({cash_or_bank_received_satang})"
+                    "HTTP 400 ผลรวมการจัดสรรเข้าบิล ({sum_input_alloc}) ไม่ตรงกับยอดรับเงินจากช่องทางชำระ ({cash_or_bank_received_satang}) หรือยอดปิดหนี้รวม ({total_settled_satang})"
                 ));
-            }
-
-            if has_explicit_wht {
-                let wht_sum: Satang = works.iter().map(|w| w.wht_share).sum();
-                if wht_sum != wht_deducted_satang {
-                    return Err(format!(
-                        "HTTP 400 ผลรวม WHT รายบิล ({wht_sum}) ไม่ตรงกับยอด WHT รวม ({wht_deducted_satang})"
-                    ));
-                }
-            } else if wht_deducted_satang > 0 {
-                let caps: Vec<i64> = works
-                    .iter()
-                    .map(|w| (w.inv.balance_satang - w.cash_alloc).max(0))
-                    .collect();
-                let distributed = distribute_bounded_integer_shares(wht_deducted_satang, &caps)?;
-                for (w, sh) in works.iter_mut().zip(distributed) {
-                    w.wht_share = sh;
-                }
-            }
-
-            if has_explicit_disc {
-                let disc_sum: Satang = works.iter().map(|w| w.disc_share).sum();
-                if disc_sum != settlement_discount_satang {
-                    return Err(format!(
-                        "HTTP 400 ผลรวมส่วนลดปิดยอดรายบิล ({disc_sum}) ไม่ตรงกับยอดส่วนลดรวม ({settlement_discount_satang})"
-                    ));
-                }
-            } else if settlement_discount_satang > 0 {
-                let caps: Vec<i64> = works
-                    .iter()
-                    .map(|w| (w.inv.balance_satang - w.cash_alloc - w.wht_share).max(0))
-                    .collect();
-                let distributed = distribute_bounded_integer_shares(settlement_discount_satang, &caps)?;
-                for (w, sh) in works.iter_mut().zip(distributed) {
-                    w.disc_share = sh;
-                }
             }
 
             for w in &works {
@@ -2477,6 +2667,24 @@ impl CoreEngine {
                     ],
                 )
                 .map_err(|e| e.to_string())?;
+
+                if let Some(ref sh) = slip_hash {
+                    db.execute(
+                        "INSERT INTO ar_active_slip_locks (
+                           slip_trans_ref_hash, ar_payment_id, ar_receipt_number
+                         ) VALUES (?1, ?2, ?3)",
+                        params![sh, ar_payment_id, ar_receipt_number],
+                    )
+                    .map_err(|e| {
+                        if e.to_string().contains("UNIQUE") {
+                            format!(
+                                "HTTP 409 Conflict: สลิปโอนเงินนี้ถูกใช้ซ้ำแล้วในระบบรับชำระหนี้"
+                            )
+                        } else {
+                            e.to_string()
+                        }
+                    })?;
+                }
             }
 
             for w in &works {
@@ -2514,28 +2722,86 @@ impl CoreEngine {
                     params![next_paid, next_wht, next_disc, next_bal, next_status, w.inv.id],
                 )
                 .map_err(|e| e.to_string())?;
-
-                if next_bal == 0 {
-                    // Auto-settle any ISSUED billing statements whose items are all settled
-                    db.execute(
-                        "UPDATE ar_billing_statements
-                         SET status = 'SETTLED'
-                         WHERE status = 'ISSUED'
-                           AND NOT EXISTS (
-                             SELECT 1
-                             FROM ar_billing_statement_items si
-                             JOIN ar_invoices inv ON inv.id = si.ar_invoice_id
-                             WHERE si.statement_id = ar_billing_statements.id
-                               AND inv.balance_satang > 0
-                           )",
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
             }
+
+            // R1-H01: Sync this customer's AR billing statements (auto-settle / reopen)
+            self.sync_customer_ar_billing_statements_on_db(db, &customer.id)?;
 
             self.get_ar_payment_by_id_on_db(db, &ar_payment_id)?
                 .ok_or_else(|| "Failed to load saved AR payment".to_string())
+        })
+    }
+
+    /// R1-H01: Synchronizes `ar_billing_statements.status` (`ISSUED <-> SETTLED`) for a customer
+    /// across all 4 balance-mutating flows (AR payment, AR payment reversal, CN AR offset, CN reversal).
+    fn sync_customer_ar_billing_statements_on_db(
+        &self,
+        db: &Connection,
+        customer_id: &str,
+    ) -> Result<(), String> {
+        let clean_cid = customer_id.trim();
+        if clean_cid.is_empty() {
+            return Ok(());
+        }
+        db.execute(
+            "UPDATE ar_billing_statements
+             SET status = 'SETTLED'
+             WHERE customer_id = ?1
+               AND status = 'ISSUED'
+               AND EXISTS (
+                 SELECT 1
+                 FROM ar_billing_statement_items si
+                 WHERE si.statement_id = ar_billing_statements.id
+               )
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM ar_billing_statement_items si
+                 JOIN ar_invoices inv ON inv.id = si.ar_invoice_id
+                 WHERE si.statement_id = ar_billing_statements.id
+                   AND inv.balance_satang > 0
+               )",
+            params![clean_cid],
+        )
+        .map_err(|e| e.to_string())?;
+
+        db.execute(
+            "UPDATE ar_billing_statements
+             SET status = 'ISSUED'
+             WHERE customer_id = ?1
+               AND status = 'SETTLED'
+               AND EXISTS (
+                 SELECT 1
+                 FROM ar_billing_statement_items si
+                 JOIN ar_invoices inv ON inv.id = si.ar_invoice_id
+                 WHERE si.statement_id = ar_billing_statements.id
+                   AND inv.balance_satang > 0
+               )",
+            params![clean_cid],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_ar_payment_slip_hashes(&self, ar_payment_id: &str) -> Result<Vec<String>, String> {
+        self.pool.execute_read(|db| {
+            let mut stmt = db
+                .prepare(
+                    "SELECT slip_trans_ref_hash
+                     FROM ar_payment_legs
+                     WHERE ar_payment_id = ?1 AND slip_trans_ref_hash IS NOT NULL",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![ar_payment_id.trim()], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            for r in rows {
+                let h = r.map_err(|e| e.to_string())?;
+                if !h.trim().is_empty() {
+                    out.push(h);
+                }
+            }
+            Ok(out)
         })
     }
 
@@ -2693,6 +2959,13 @@ impl CoreEngine {
                 .map_err(|e| e.to_string())?;
             }
 
+            // R2-M05: Release active slip locks for the reversed AR payment so the slip can be legitimately reused
+            db.execute(
+                "DELETE FROM ar_active_slip_locks WHERE ar_payment_id = ?1",
+                params![orig.id],
+            )
+            .map_err(|e| e.to_string())?;
+
             for alloc in &orig.allocations {
                 db.execute(
                     "INSERT INTO ar_payment_allocations (
@@ -2745,6 +3018,9 @@ impl CoreEngine {
                 )
                 .map_err(|e| e.to_string())?;
             }
+
+            // R1-H01: Reopen any SETTLED billing statements whose invoices now carry balance > 0
+            self.sync_customer_ar_billing_statements_on_db(db, &orig.customer_id)?;
 
             self.get_ar_payment_by_id_on_db(db, &rev_id)?
                 .ok_or_else(|| "Failed to load reversed AR payment".to_string())
@@ -2886,9 +3162,6 @@ impl CoreEngine {
         &self,
         input: CreateArBillingStatementInput,
     ) -> Result<ArBillingStatementDto, String> {
-        if input.ar_invoice_ids.is_empty() {
-            return Err("HTTP 400 ใบวางบิลต้องมีใบแจ้งหนี้อย่างน้อย 1 รายการ".to_string());
-        }
         let outlet_id = input
             .outlet_id
             .as_deref()
@@ -2896,6 +3169,12 @@ impl CoreEngine {
             .filter(|s| !s.is_empty())
             .unwrap_or("OUTLET-HQ")
             .to_string();
+        let project_filter = input
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
 
         self.pool.execute_write_immediate(|db| {
             let fiscal = self.get_fiscal_config_on_db(db)?;
@@ -2903,13 +3182,40 @@ impl CoreEngine {
                 .get_customer_by_id_on_db(db, input.customer_id.trim())?
                 .ok_or_else(|| format!("HTTP 404 Customer not found: {}", input.customer_id))?;
 
+            let target_ids: Vec<String> = if !input.ar_invoice_ids.is_empty() {
+                input.ar_invoice_ids.clone()
+            } else {
+                let mut stmt = db
+                    .prepare(
+                        "SELECT id FROM ar_invoices
+                         WHERE outlet_id = ?1
+                           AND customer_id = ?2
+                           AND (?3 IS NULL OR project_id = ?3)
+                           AND status IN ('OPEN', 'PARTIAL')
+                           AND balance_satang > 0
+                         ORDER BY due_date_iso ASC, created_at ASC",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(
+                        params![outlet_id, customer.id, project_filter.as_deref()],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                let mut collected = Vec::new();
+                for row in rows {
+                    collected.push(row.map_err(|e| e.to_string())?);
+                }
+                collected
+            };
+
             let mut seen = HashSet::new();
             let mut selected_invoices = Vec::new();
             let mut total_balance_satang: Satang = 0;
 
-            for raw_id in &input.ar_invoice_ids {
+            for raw_id in &target_ids {
                 let iid = raw_id.trim();
-                if !seen.insert(iid.to_string()) {
+                if iid.is_empty() || !seen.insert(iid.to_string()) {
                     continue;
                 }
                 let inv = self
@@ -3376,6 +3682,7 @@ impl CoreEngine {
                 conversion_factor_milli: MilliUnit,
                 current_mac_micro_baht: i64,
                 already_returned_sold_qty_milli: MilliUnit,
+                delivered_sold_qty_milli: MilliUnit,
             }
 
             let soi_rows = soi_stmt
@@ -3390,30 +3697,45 @@ impl CoreEngine {
                         conversion_factor_milli: r.get(6)?,
                         current_mac_micro_baht: r.get(7)?,
                         already_returned_sold_qty_milli: r.get(8)?,
+                        delivered_sold_qty_milli: r.get(9)?,
                     })
                 })
                 .map_err(|e| e.to_string())?;
+
+            let has_delivery_tracking: bool = db
+                .query_row(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM delivery_orders
+                       WHERE sales_order_id = ?1 AND status != 'CANCELLED'
+                     )",
+                    params![sales_order_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(|e| e.to_string())?
+                == 1;
 
             let mut soi_map: HashMap<String, SoiInfo> = HashMap::new();
             let mut order_merch_subtotal_satang: Satang = 0;
             for r in soi_rows {
                 let info = r.map_err(|e| e.to_string())?;
-                order_merch_subtotal_satang += info.line_total_satang;
+                order_merch_subtotal_satang = order_merch_subtotal_satang
+                    .checked_add(info.line_total_satang)
+                    .ok_or_else(|| "HTTP 400 Order merchandise subtotal overflow".to_string())?;
                 soi_map.insert(info.id.clone(), info);
             }
 
-            // Historical weighted COGS per variant for this sales_order_id
+            // Historical weighted COGS per variant accumulated in Rust i128 (never SQLite 64-bit
+            // multiplication, which overflows to IEEE-754 REAL on large LAK quantities/costs).
             let mut hist_cogs_map: HashMap<String, i64> = HashMap::new();
             {
+                let mut accum: HashMap<String, (i128, i128)> = HashMap::new();
                 let mut tx_stmt = db
                     .prepare(
-                        "SELECT variant_id, ABS(SUM(quantity_change_milli)),
-                                ABS(SUM(quantity_change_milli * unit_cost_micro_baht))
+                        "SELECT variant_id, quantity_change_milli, unit_cost_micro_baht
                          FROM inventory_transactions
                          WHERE reference_id = ?1
                            AND transaction_type IN ('SALE_DIRECT', 'SALE_BOM')
-                           AND quantity_change_milli < 0
-                         GROUP BY variant_id",
+                           AND quantity_change_milli < 0",
                     )
                     .map_err(|e| e.to_string())?;
                 let rows = tx_stmt
@@ -3422,11 +3744,27 @@ impl CoreEngine {
                     })
                     .map_err(|e| e.to_string())?;
                 for r in rows {
-                    let (vid, sum_q, sum_cost_q) = r.map_err(|e| e.to_string())?;
+                    let (vid, qty_chg, unit_cost) = r.map_err(|e| e.to_string())?;
+                    let abs_q = qty_chg.unsigned_abs() as i128;
+                    let cost_i128 = unit_cost.max(0) as i128;
+                    let weighted = abs_q
+                        .checked_mul(cost_i128)
+                        .ok_or_else(|| "HTTP 400 Historical COGS multiplication overflow".to_string())?;
+                    let entry = accum.entry(vid).or_insert((0, 0));
+                    entry.0 = entry
+                        .0
+                        .checked_add(abs_q)
+                        .ok_or_else(|| "HTTP 400 Historical quantity sum overflow".to_string())?;
+                    entry.1 = entry
+                        .1
+                        .checked_add(weighted)
+                        .ok_or_else(|| "HTTP 400 Historical weighted cost overflow".to_string())?;
+                }
+                for (vid, (sum_q, sum_cost_q)) in accum {
                     if sum_q > 0 {
-                        if let Ok(avg) = round_div_to_i64(sum_cost_q as i128, sum_q as i128) {
-                            hist_cogs_map.insert(vid, avg.max(0));
-                        }
+                        let avg = round_div_to_i64(sum_cost_q, sum_q)
+                            .map_err(|e| format!("HTTP 400 {e:?}"))?;
+                        hist_cogs_map.insert(vid, avg.max(0));
                     }
                 }
             }
@@ -3458,12 +3796,24 @@ impl CoreEngine {
                     return Err(format!("HTTP 404 Sales order item not found: {soi_id}"));
                 };
 
-                let remaining_returnable =
-                    (soi.ordered_sold_qty_milli - soi.already_returned_sold_qty_milli.max(0)).max(0);
+                let condition = item.return_condition.unwrap_or(ReturnItemCondition::Resellable);
+                let already_ret = soi.already_returned_sold_qty_milli.max(0);
+                let ordered_remaining = (soi.ordered_sold_qty_milli - already_ret).max(0);
+                let remaining_returnable = if has_delivery_tracking
+                    && condition == ReturnItemCondition::Resellable
+                {
+                    let delivered_remaining = (soi.delivered_sold_qty_milli - already_ret).max(0);
+                    ordered_remaining.min(delivered_remaining)
+                } else {
+                    ordered_remaining
+                };
                 if item.returned_sold_qty_milli > remaining_returnable {
                     return Err(format!(
-                        "HTTP 409 จำนวนรับคืน ({}) เกินยอดคงเหลือที่คืนได้ ({}) สำหรับรายการ {}",
-                        item.returned_sold_qty_milli, remaining_returnable, soi.id
+                        "HTTP 409 จำนวนรับคืน ({}) เกินยอดคงเหลือที่คืนได้ ({}) สำหรับรายการ {} (ส่งมอบแล้ว {})",
+                        item.returned_sold_qty_milli,
+                        remaining_returnable,
+                        soi.id,
+                        soi.delivered_sold_qty_milli
                     ));
                 }
 
@@ -3499,10 +3849,12 @@ impl CoreEngine {
                 .map_err(|e| format!("HTTP 400 {e:?}"))?
                 .max(0);
 
-                gross_items_return_satang += gross_line;
+                gross_items_return_satang = gross_items_return_satang
+                    .checked_add(gross_line)
+                    .ok_or_else(|| "HTTP 400 Gross return total overflow".to_string())?;
                 prep_lines.push(PrepReturnLine {
                     soi,
-                    condition: item.return_condition.unwrap_or(ReturnItemCondition::Resellable),
+                    condition,
                     returned_sold_qty_milli: item.returned_sold_qty_milli,
                     returned_base_qty_milli,
                     gross_line_return_satang: gross_line,
@@ -3586,16 +3938,16 @@ impl CoreEngine {
                     linked_cash_movement_id = Some(cm_id);
                 }
                 SalesReturnRefundMethod::ArCreditOffset => {
-                    let ar_row: Option<(String, Satang, Satang, String)> = db
+                    let ar_row: Option<(String, String, Satang, Satang, String)> = db
                         .query_row(
-                            "SELECT id, credit_note_satang, balance_satang, status
+                            "SELECT id, customer_id, credit_note_satang, balance_satang, status
                              FROM ar_invoices WHERE sales_order_id = ?1",
                             params![sales_order_id],
-                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                         )
                         .optional()
                         .map_err(|e| e.to_string())?;
-                    let Some((inv_id, cur_cn, cur_bal, inv_status)) = ar_row else {
+                    let Some((inv_id, inv_customer_id, cur_cn, cur_bal, inv_status)) = ar_row else {
                         return Err(format!(
                             "HTTP 404 บิล {receipt_number} ไม่พบรายการลูกหนี้ AR สำหรับหักกลบใบลดหนี้"
                         ));
@@ -3624,6 +3976,8 @@ impl CoreEngine {
                         params![next_cn, next_bal, next_status, inv_id],
                     )
                     .map_err(|e| e.to_string())?;
+                    // R1-H01: Auto-settle customer's billing statements when CN AR offset zeroes balances
+                    self.sync_customer_ar_billing_statements_on_db(db, &inv_customer_id)?;
                 }
                 SalesReturnRefundMethod::BankTransfer => {}
             }
@@ -3843,6 +4197,7 @@ impl CoreEngine {
                 SalesReturnRefundMethod::ArCreditOffset => {
                     let ar_row: Option<(
                         String,
+                        String,
                         Satang,
                         Satang,
                         Satang,
@@ -3852,7 +4207,7 @@ impl CoreEngine {
                         String,
                     )> = db
                         .query_row(
-                            "SELECT id, billed_satang, paid_satang, wht_settled_satang,
+                            "SELECT id, customer_id, billed_satang, paid_satang, wht_settled_satang,
                                     discount_settled_satang, credit_note_satang, balance_satang, status
                              FROM ar_invoices WHERE sales_order_id = ?1",
                             params![orig.sales_order_id],
@@ -3866,6 +4221,7 @@ impl CoreEngine {
                                     r.get(5)?,
                                     r.get(6)?,
                                     r.get(7)?,
+                                    r.get(8)?,
                                 ))
                             },
                         )
@@ -3873,6 +4229,7 @@ impl CoreEngine {
                         .map_err(|e| e.to_string())?;
                     if let Some((
                         inv_id,
+                        inv_customer_id,
                         billed,
                         paid,
                         wht,
@@ -3901,6 +4258,8 @@ impl CoreEngine {
                             params![next_cn, next_bal, next_status, inv_id],
                         )
                         .map_err(|e| e.to_string())?;
+                        // R1-H01: Reopen customer's billing statements when CN reversal restores AR balance > 0
+                        self.sync_customer_ar_billing_statements_on_db(db, &inv_customer_id)?;
                     }
                 }
                 SalesReturnRefundMethod::BankTransfer => {}

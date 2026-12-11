@@ -34,6 +34,9 @@ export function encodeChunkedRasterGsV0(
     );
   }
 
+  // R2-L03: Clamp band height to [1, 255] so zero/negative inputs can never trigger an infinite loop
+  const safeMaxBandHeightDots = Math.max(1, Math.min(255, Math.trunc(maxBandHeightDots) || 96));
+
   const packets: RasterBandPacket[] = [];
   let y = 0;
 
@@ -71,7 +74,7 @@ export function encodeChunkedRasterGsV0(
     }
 
     // Determine raster band height: stop early if a >= 16 white-row run begins within this band
-    const maxCandidateHeight = Math.min(maxBandHeightDots, totalHeightPx - y);
+    const maxCandidateHeight = Math.min(safeMaxBandHeightDots, totalHeightPx - y);
     let bandHeight = maxCandidateHeight;
     for (let offset = 1; offset < maxCandidateHeight; offset++) {
       if (countConsecutiveWhiteRows(y + offset, 16) >= 16) {
@@ -414,9 +417,35 @@ export interface SubmitPrintJobResult {
  * automatically flushes queued receipts when the cover is closed — never re-deducting inventory.
  */
 export class ThermalPrinterSpoolerQueue {
+  private static readonly MAX_COMPLETED_HISTORY = 50;
   private printerReady = true;
   private readonly pendingQueue: SpooledPrintJobRecord[] = [];
   private readonly completedPrintHistory: SpooledPrintJobRecord[] = [];
+
+  private pushBoundedCompletedHistory(record: SpooledPrintJobRecord, canDedupeByOrder: boolean): void {
+    // R2-H02: Strip heavy 203-DPI ESC/POS bitmap payload bytes when archiving into bounded history
+    const compact: SpooledPrintJobRecord = {
+      ...record,
+      renderedJob: {
+        ...record.renderedJob,
+        packets: [],
+        wirePayloadBytes: new Uint8Array(0),
+      },
+    };
+    if (canDedupeByOrder) {
+      const idx = this.completedPrintHistory.findIndex(
+        (j) => j.salesOrderId === compact.salesOrderId
+      );
+      if (idx >= 0) {
+        this.completedPrintHistory[idx] = compact;
+        return;
+      }
+    }
+    while (this.completedPrintHistory.length >= ThermalPrinterSpoolerQueue.MAX_COMPLETED_HISTORY) {
+      this.completedPrintHistory.shift();
+    }
+    this.completedPrintHistory.push(compact);
+  }
 
   public isPrinterReady(): boolean {
     return this.printerReady;
@@ -450,18 +479,7 @@ export class ThermalPrinterSpoolerQueue {
       Boolean(params.salesOrderId) && !params.salesOrderId.startsWith('MANUAL-');
 
     if (this.printerReady) {
-      if (canDedupeByOrder) {
-        const idx = this.completedPrintHistory.findIndex(
-          (j) => j.salesOrderId === params.salesOrderId
-        );
-        if (idx >= 0) {
-          this.completedPrintHistory[idx] = record;
-        } else {
-          this.completedPrintHistory.push(record);
-        }
-      } else {
-        this.completedPrintHistory.push(record);
-      }
+      this.pushBoundedCompletedHistory(record, canDedupeByOrder);
       return {
         status: 'PRINTED_IMMEDIATELY',
         jobId: record.jobId,
@@ -509,7 +527,7 @@ export class ThermalPrinterSpoolerQueue {
     if (this.printerReady && this.pendingQueue.length > 0) {
       while (this.pendingQueue.length > 0) {
         const nextJob = this.pendingQueue.shift()!;
-        this.completedPrintHistory.push(nextJob);
+        this.pushBoundedCompletedHistory(nextJob, false);
         autoFlushedJobs.push(nextJob);
       }
     }

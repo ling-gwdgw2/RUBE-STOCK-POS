@@ -243,30 +243,34 @@ export function computeVatSatang(
 
 /**
  * Formatting helpers for UI Presentation Views (`INV_VIEW`, `PO_VIEW`, `BOM_VIEW`, `POS_TERMINAL`)
+ * Uses pure `BigInt` integer division & rounding (zero IEEE-754 float math).
  */
 export function formatMilliUnitsToQtyString(milli: MilliUnit, unitName = ''): string {
-  const sign = milli < 0 ? '-' : '';
-  const abs = Math.abs(milli);
-  const whole = Math.floor(abs / 1_000);
-  const frac = String(abs % 1_000).padStart(3, '0');
+  const n = BigInt(Math.trunc(milli));
+  const sign = n < 0n ? '-' : '';
+  const abs = n < 0n ? -n : n;
+  const whole = abs / 1_000n;
+  const frac = String(abs % 1_000n).padStart(3, '0');
   return unitName ? `${sign}${whole}.${frac} ${unitName}` : `${sign}${whole}.${frac}`;
 }
 
 export function formatSatangToThbString(satang: Satang): string {
-  const sign = satang < 0 ? '-' : '';
-  const abs = Math.abs(satang);
-  const whole = Math.floor(abs / 100);
-  const frac = String(abs % 100).padStart(2, '0');
+  const n = BigInt(Math.trunc(satang));
+  const sign = n < 0n ? '-' : '';
+  const abs = n < 0n ? -n : n;
+  const whole = abs / 100n;
+  const frac = String(abs % 100n).padStart(2, '0');
   return `${sign}${whole.toLocaleString('en-US')}.${frac}`;
 }
 
 export function formatMicroBahtToThbString(microBaht: MicroBaht): string {
-  const sign = microBaht < 0 ? '-' : '';
-  const abs = Math.abs(microBaht);
+  const n = BigInt(Math.trunc(microBaht));
+  const sign = n < 0n ? '-' : '';
+  const abs = n < 0n ? -n : n;
   // Display 4 decimal places in Baht (10,000 Micro-Baht = 0.0100 THB, 100 Micro-Baht = 0.0001 THB)
-  const scaled4 = Math.round(abs / 100);
-  const whole = Math.floor(scaled4 / 10_000);
-  const frac = String(scaled4 % 10_000).padStart(4, '0');
+  const scaled4 = roundDivBigInt(abs, 100n);
+  const whole = scaled4 / 10_000n;
+  const frac = String(scaled4 % 10_000n).padStart(4, '0');
   return `${sign}${whole.toLocaleString('en-US')}.${frac}`;
 }
 

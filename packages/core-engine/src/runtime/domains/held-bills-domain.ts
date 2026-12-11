@@ -56,12 +56,18 @@ export class HeldBillsDomain {
         );
       }
     }
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(row.value) as unknown;
-      return Array.isArray(parsed) ? (parsed as HeldBillRecordDto[]) : [];
-    } catch {
-      return [];
+      parsed = JSON.parse(row.value) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Corrupted store_config JSON for key '${cfgKey}': ${err instanceof Error ? err.message : String(err)}`
+      );
     }
+    if (!Array.isArray(parsed)) {
+      throw new Error(`Corrupted store_config JSON for key '${cfgKey}': expected JSON array`);
+    }
+    return parsed as HeldBillRecordDto[];
   }
 
   public assertNewHeldBillCapacity(currentCount: number): void {

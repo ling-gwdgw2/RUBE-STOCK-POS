@@ -55,13 +55,72 @@ use tower::ServiceExt;
 
 const STAFF_DEVICE_COOKIE_NAME: &str = "rube_staff_token";
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use rube_core_engine::db::platform_sealer::{OsPlatformSecretSealer, PlatformSecretSealer};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedLanTlsCert {
     cert_pem: String,
-    private_key_pem: String,
+    /// Sealed private key blob (DPAPI on Windows / machine-sealed on Linux)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sealed_private_key_base64: Option<String>,
+    /// Legacy plaintext key field retained ONLY for one-time automatic migration to sealed format
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_key_pem: Option<String>,
     fingerprint_sha256_hex: String,
     san_signature: String,
+}
+
+fn write_restricted_tls_file(cert_file: &Path, json: &str) {
+    if let Some(parent) = cert_file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = cert_file.with_extension("json.part");
+    if fs::write(&tmp, json).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        if cert_file.exists() {
+            let _ = fs::remove_file(cert_file);
+        }
+        let _ = fs::rename(&tmp, cert_file);
+    }
+}
+
+fn unseal_persisted_private_key(
+    cert_file: &Path,
+    parsed: &PersistedLanTlsCert,
+) -> Option<(String, bool)> {
+    let seal_dir = cert_file.parent().unwrap_or_else(|| Path::new("."));
+    let sealer = OsPlatformSecretSealer::new(seal_dir);
+    if let Some(ref sealed_b64) = parsed.sealed_private_key_base64 {
+        if let Ok(blob) = STANDARD.decode(sealed_b64.as_bytes()) {
+            if let Ok(plain_bytes) = sealer.unseal_bytes(&blob) {
+                if let Ok(pem) = String::from_utf8(plain_bytes.to_vec()) {
+                    return Some((pem, false));
+                }
+            }
+        }
+    }
+    if let Some(ref legacy_pem) = parsed.private_key_pem {
+        if !legacy_pem.trim().is_empty() {
+            return Some((legacy_pem.clone(), true));
+        }
+    }
+    None
+}
+
+fn seal_private_key_to_base64(cert_file: &Path, private_key_pem: &str) -> Result<String, String> {
+    let seal_dir = cert_file.parent().unwrap_or_else(|| Path::new("."));
+    let sealer = OsPlatformSecretSealer::new(seal_dir);
+    let sealed = sealer
+        .seal_bytes(private_key_pem.as_bytes())
+        .map_err(|e| format!("Failed to OS-seal Staff Scanner TLS private key: {e}"))?;
+    Ok(STANDARD.encode(sealed))
 }
 
 fn build_rustls_acceptor(cert_pem: &str, key_pem: &str) -> Result<TlsAcceptor, String> {
@@ -79,10 +138,11 @@ fn build_rustls_acceptor(cert_pem: &str, key_pem: &str) -> Result<TlsAcceptor, S
         .map_err(|e| format!("Failed to parse TLS private key PEM: {e}"))?
         .ok_or_else(|| "No private key found in TLS PEM".to_string())?;
 
-    let server_cfg = rustls::ServerConfig::builder()
+    // R3-M02: Enforce TLS 1.3-only for Staff Scanner LAN HTTPS transport
+    let server_cfg = rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
         .with_no_client_auth()
         .with_single_cert(certs, key)
-        .map_err(|e| format!("TLS server config build error: {e}"))?;
+        .map_err(|e| format!("TLS 1.3 server config build error: {e}"))?;
     Ok(TlsAcceptor::from(Arc::new(server_cfg)))
 }
 
@@ -100,28 +160,38 @@ fn ensure_persisted_lan_tls_cert(
     let san_sig = sorted_sans.join(",");
 
     if let Ok(raw) = fs::read_to_string(cert_file) {
-        if let Ok(parsed) = serde_json::from_str::<PersistedLanTlsCert>(&raw) {
+        if let Ok(mut parsed) = serde_json::from_str::<PersistedLanTlsCert>(&raw) {
             if parsed.san_signature == san_sig {
-                if let Ok(acc) = build_rustls_acceptor(&parsed.cert_pem, &parsed.private_key_pem) {
-                    return Ok((parsed, acc));
+                if let Some((key_pem, needs_reseal)) = unseal_persisted_private_key(cert_file, &parsed) {
+                    if let Ok(acc) = build_rustls_acceptor(&parsed.cert_pem, &key_pem) {
+                        if needs_reseal {
+                            if let Ok(sealed_b64) = seal_private_key_to_base64(cert_file, &key_pem) {
+                                parsed.sealed_private_key_base64 = Some(sealed_b64);
+                                parsed.private_key_pem = None;
+                                if let Ok(json) = serde_json::to_string_pretty(&parsed) {
+                                    write_restricted_tls_file(cert_file, &json);
+                                }
+                            }
+                        }
+                        return Ok((parsed, acc));
+                    }
                 }
             }
         }
     }
 
     let generated = generate_lan_https_san_cert("RUBE-STOCK-POS Staff Scanner", &sorted_sans)?;
+    let acceptor = build_rustls_acceptor(&generated.cert_pem, &generated.private_key_pem)?;
+    let sealed_key = seal_private_key_to_base64(cert_file, &generated.private_key_pem)?;
     let persisted = PersistedLanTlsCert {
         cert_pem: generated.cert_pem,
-        private_key_pem: generated.private_key_pem,
+        sealed_private_key_base64: Some(sealed_key),
+        private_key_pem: None,
         fingerprint_sha256_hex: generated.fingerprint_sha256_hex,
         san_signature: san_sig,
     };
-    let acceptor = build_rustls_acceptor(&persisted.cert_pem, &persisted.private_key_pem)?;
-    if let Some(parent) = cert_file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
     if let Ok(json) = serde_json::to_string_pretty(&persisted) {
-        let _ = fs::write(cert_file, json);
+        write_restricted_tls_file(cert_file, &json);
     }
     Ok((persisted, acceptor))
 }
@@ -147,6 +217,7 @@ struct StaffScannerInnerState {
     bound_port: Mutex<u16>,
     bound_https: Mutex<bool>,
     active_cert_fp: Mutex<Option<String>>,
+    active_san_signature: Mutex<String>,
     tls_acceptor: RwLock<Option<TlsAcceptor>>,
     last_error: Mutex<Option<String>>,
     http_client: reqwest::Client,
@@ -185,6 +256,7 @@ impl StaffScannerListenerManager {
                 bound_port: Mutex::new(0),
                 bound_https: Mutex::new(true),
                 active_cert_fp: Mutex::new(None),
+                active_san_signature: Mutex::new(String::new()),
                 tls_acceptor: RwLock::new(None),
                 last_error: Mutex::new(None),
                 http_client,
@@ -275,6 +347,37 @@ impl StaffScannerListenerManager {
         let current_port = self.inner.bound_port.lock().map(|g| *g).unwrap_or(0);
         let current_https = self.inner.bound_https.lock().map(|g| *g).unwrap_or(true);
         if current_port > 0 && current_port == cfg.port && current_https == cfg.use_https {
+            // R3-M02: Refresh LAN HTTPS TLS certificate dynamically if host LAN IPs or customHostOverride changed (DHCP)
+            if cfg.use_https {
+                let mut sans = detect_lan_ipv4_addresses();
+                if !cfg.custom_host_override.trim().is_empty() {
+                    sans.push(cfg.custom_host_override.trim().to_string());
+                }
+                sans.sort();
+                sans.dedup();
+                let desired_sig = sans.join(",");
+                let prev_sig = self
+                    .inner
+                    .active_san_signature
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if prev_sig != desired_sig {
+                    if let Ok((persisted, acceptor)) =
+                        ensure_persisted_lan_tls_cert(&self.inner.tls_cert_file, &sans)
+                    {
+                        if let Ok(mut fp) = self.inner.active_cert_fp.lock() {
+                            *fp = Some(persisted.fingerprint_sha256_hex);
+                        }
+                        if let Ok(mut ta) = self.inner.tls_acceptor.write() {
+                            *ta = Some(acceptor);
+                        }
+                        if let Ok(mut sig) = self.inner.active_san_signature.lock() {
+                            *sig = persisted.san_signature;
+                        }
+                    }
+                }
+            }
             return self.get_runtime_status(Some(cfg));
         }
 
@@ -313,6 +416,9 @@ impl StaffScannerListenerManager {
                 ensure_persisted_lan_tls_cert(&self.inner.tls_cert_file, &sans)?;
             if let Ok(mut fp) = self.inner.active_cert_fp.lock() {
                 *fp = Some(persisted.fingerprint_sha256_hex);
+            }
+            if let Ok(mut sig) = self.inner.active_san_signature.lock() {
+                *sig = persisted.san_signature;
             }
             if let Ok(mut ta) = self.inner.tls_acceptor.write() {
                 *ta = Some(acceptor);
@@ -367,7 +473,13 @@ impl StaffScannerListenerManager {
                             });
 
                             if let Some(acceptor) = tls_opt {
-                                if let Ok(tls_stream) = acceptor.accept(stream).await {
+                                // Enforce 5-second TLS handshake timeout to defend against LAN Slowloris
+                                if let Ok(Ok(tls_stream)) = tokio::time::timeout(
+                                    Duration::from_secs(5),
+                                    acceptor.accept(stream),
+                                )
+                                .await
+                                {
                                     let io = TokioIo::new(tls_stream);
                                     let _ = HyperAutoBuilder::new(TokioExecutor::new())
                                         .serve_connection(io, hyper_svc)
@@ -481,7 +593,13 @@ impl StaffScannerInnerState {
         }
         if let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) {
             let trimmed = origin.trim();
-            if !trimmed.is_empty() && trimmed != "null" {
+            if trimmed.eq_ignore_ascii_case("null") {
+                return Err(
+                    "HTTP 403 Forbidden: Null Origin is not permitted on Staff LAN server"
+                        .to_string(),
+                );
+            }
+            if !trimmed.is_empty() {
                 let parsed = reqwest::Url::parse(trimmed)
                     .map_err(|_| "HTTP 403 Forbidden: Malformed Origin header".to_string())?;
                 let origin_host = match parsed.port() {
@@ -699,11 +817,11 @@ async fn staff_pair_handler(
         body.device_name.as_deref().unwrap_or("Staff Phone"),
     ) {
         Ok(paired) => {
+            // R3-M02: Deliver staff device session strictly via HttpOnly SameSite=Strict cookie (never expose raw token to JS JSON)
             let cookie = state.build_device_cookie_header(Some(&paired.device_token));
             let mut resp = Json(serde_json::json!({
                 "ok": true,
                 "device": paired.device,
-                "deviceToken": paired.device_token,
             }))
             .into_response();
             if let Ok(hv) = HeaderValue::from_str(&cookie) {
@@ -991,12 +1109,11 @@ async fn staff_submit_draft_handler(
         .ipc
         .get_verified_business_profile_mode()
         .unwrap_or(BusinessProfile::Hybrid);
-    let valid_cat_ids: HashSet<String> = state
-        .ipc
-        .list_categories()
-        .unwrap_or_default()
+    let all_cats = state.ipc.list_categories().unwrap_or_default();
+    let has_const = all_cats.iter().any(|c| c.id.starts_with("CAT-CONST-"));
+    let valid_cat_ids: HashSet<String> = all_cats
         .into_iter()
-        .filter(|c| is_server_category_in_profile(c, active_profile, "WAREHOUSE", false))
+        .filter(|c| is_server_category_in_profile(c, active_profile, "WAREHOUSE", has_const))
         .map(|c| c.id)
         .collect();
 

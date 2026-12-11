@@ -10,7 +10,10 @@
 use crate::domains::math_i128::{
     round_div_to_i64, FixedPointError, SATANG_TO_MICRO_BAHT, SCALE_BASIS_POINTS, SCALE_MILLI,
 };
-use rube_shared_contracts::{BasisPoints, MicroBaht, MilliUnit, Satang, TaxMode};
+use rube_shared_contracts::construction::ProratedReturnRefundResult;
+use rube_shared_contracts::{BasisPoints, MicroBaht, MilliUnit, Satang};
+
+pub use rube_shared_contracts::construction::compute_prorated_return_refund;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaterialEstimatorResult {
@@ -20,15 +23,7 @@ pub struct MaterialEstimatorResult {
     pub covered_area_milli: MilliUnit,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProratedReturnRefundBreakdown {
-    pub gross_items_return_satang: Satang,
-    pub prorated_bill_discount_satang: Satang,
-    pub restocking_fee_satang: Satang,
-    pub subtotal_refund_satang: Satang,
-    pub tax_refund_satang: Satang,
-    pub total_refund_satang: Satang,
-}
+pub type ProratedReturnRefundBreakdown = ProratedReturnRefundResult;
 
 /// Converts a sold/purchased pack quantity (`MilliUnit`) into base `MilliUnit`s:
 /// `base_qty_milli = round_div(sold_qty_milli * conversion_factor_milli, 1_000)`
@@ -165,102 +160,6 @@ pub fn compute_line_weight_grams(
     )
 }
 
-/// Computes Prorated Partial-Return Credit Note (`CN-`) totals with order-level discount proration & restocking fee.
-pub fn compute_prorated_return_refund(
-    gross_items_return_satang: Satang,
-    order_merchandise_subtotal_satang: Satang,
-    order_manual_discount_satang: Satang,
-    restocking_fee_satang: Satang,
-    vat_rate_bps: BasisPoints,
-    tax_mode: TaxMode,
-) -> Result<ProratedReturnRefundBreakdown, FixedPointError> {
-    if gross_items_return_satang < 0 {
-        return Err(FixedPointError::NegativeCostOrAmount(gross_items_return_satang));
-    }
-    if order_merchandise_subtotal_satang < 0 {
-        return Err(FixedPointError::NegativeCostOrAmount(
-            order_merchandise_subtotal_satang,
-        ));
-    }
-    if order_manual_discount_satang < 0 {
-        return Err(FixedPointError::NegativeCostOrAmount(
-            order_manual_discount_satang,
-        ));
-    }
-    if restocking_fee_satang < 0 {
-        return Err(FixedPointError::NegativeCostOrAmount(restocking_fee_satang));
-    }
-
-    let prorated_bill_discount_satang =
-        if order_merchandise_subtotal_satang > 0 && order_manual_discount_satang > 0 {
-            let p = round_div_to_i64(
-                (gross_items_return_satang as i128) * (order_manual_discount_satang as i128),
-                order_merchandise_subtotal_satang as i128,
-            )?;
-            p.min(gross_items_return_satang)
-        } else {
-            0
-        };
-
-    let after_discount =
-        (gross_items_return_satang - prorated_bill_discount_satang - restocking_fee_satang).max(0);
-    if after_discount == 0 {
-        return Ok(ProratedReturnRefundBreakdown {
-            gross_items_return_satang,
-            prorated_bill_discount_satang,
-            restocking_fee_satang,
-            subtotal_refund_satang: 0,
-            tax_refund_satang: 0,
-            total_refund_satang: 0,
-        });
-    }
-
-    let rate = vat_rate_bps.max(0) as i128;
-    match tax_mode {
-        TaxMode::None if true => Ok(ProratedReturnRefundBreakdown {
-            gross_items_return_satang,
-            prorated_bill_discount_satang,
-            restocking_fee_satang,
-            subtotal_refund_satang: after_discount,
-            tax_refund_satang: 0,
-            total_refund_satang: after_discount,
-        }),
-        _ if rate == 0 => Ok(ProratedReturnRefundBreakdown {
-            gross_items_return_satang,
-            prorated_bill_discount_satang,
-            restocking_fee_satang,
-            subtotal_refund_satang: after_discount,
-            tax_refund_satang: 0,
-            total_refund_satang: after_discount,
-        }),
-        TaxMode::Inclusive => {
-            let tax_refund_satang =
-                round_div_to_i64((after_discount as i128) * rate, SCALE_BASIS_POINTS + rate)?;
-            Ok(ProratedReturnRefundBreakdown {
-                gross_items_return_satang,
-                prorated_bill_discount_satang,
-                restocking_fee_satang,
-                subtotal_refund_satang: after_discount - tax_refund_satang,
-                tax_refund_satang,
-                total_refund_satang: after_discount,
-            })
-        }
-        TaxMode::Exclusive => {
-            let tax_refund_satang =
-                round_div_to_i64((after_discount as i128) * rate, SCALE_BASIS_POINTS)?;
-            Ok(ProratedReturnRefundBreakdown {
-                gross_items_return_satang,
-                prorated_bill_discount_satang,
-                restocking_fee_satang,
-                subtotal_refund_satang: after_discount,
-                tax_refund_satang,
-                total_refund_satang: after_discount + tax_refund_satang,
-            })
-        }
-        TaxMode::None => unreachable!(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,7 +221,8 @@ mod tests {
             100_000,
             5_000,
             700,
-            TaxMode::Inclusive,
+            rube_shared_contracts::TaxMode::Inclusive,
+            rube_shared_contracts::currency::CurrencyCode::Thb,
         )
         .unwrap();
         assert_eq!(res.prorated_bill_discount_satang, 20_000);

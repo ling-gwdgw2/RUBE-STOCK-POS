@@ -4,17 +4,19 @@
 //! (zero-TCP in-process `rubeipc://` custom URI scheme handler).
 
 use crate::auth_rbac::{
-    extract_bearer_token, issue_signed_auth_token, require_role, sign_staff_draft_image_token,
-    verify_signed_auth_token, verify_staff_draft_image_token, AuthTokenPurpose, PinFailTracker,
+    clear_pin_failures, extract_bearer_token, issue_signed_auth_token,
+    issue_signed_auth_token_with_scope, normalize_override_scope, record_pin_failure, require_role,
+    sign_staff_draft_image_token, verify_signed_auth_token, verify_staff_draft_image_token,
+    AuthTokenPurpose, PinFailTracker, PIN_FAILURE_WINDOW_MS,
 };
 use crate::auto_update::AutoUpdateService;
 use crate::cloud_sync::{CloudEventPublisher, CloudSyncWorker};
+use crate::cluster_mtls_listener::ClusterMtlsListenerManager;
 use crate::error_i18n::resolve_request_locale;
 use crate::guest_qr_listener::GuestQrListenerManager;
 use crate::media_usb_reports::{
-    get_barcode_label_config, get_printer_config, read_store_config_json, save_barcode_label_config,
-    save_printer_config, validate_printer_tcp_target, write_store_config_json, MediaStorageHelper,
-    PrinterHardwareConfig, UsbBackupHelper,
+    get_barcode_label_config, get_printer_config, save_barcode_label_config, save_printer_config,
+    validate_printer_tcp_target, MediaStorageHelper, PrinterHardwareConfig, UsbBackupHelper,
 };
 use crate::staff_scanner_listener::StaffScannerListenerManager;
 use axum::http::HeaderMap;
@@ -22,6 +24,7 @@ use rube_cluster_gateway::{
     ClusterNodeRoleState, LanClusterCoordinator, LanClusterCoordinatorOptions, LocalIpcBridge,
     NetworkOperatingMode,
 };
+use rube_core_engine::repositories::epoch_millis_now;
 use rube_core_engine::repositories::types::{OpenPosShiftInput, StaffUserDto};
 use rube_core_engine::CoreEngine;
 use rube_hal_drivers::printer::ThermalPrinterSpoolerQueue;
@@ -71,6 +74,11 @@ pub struct AppServerOptions {
     /// Enables the 3-second native OS UPS/battery background polling loop (`GetSystemPowerStatus`
     /// on Windows, `/sys/class/power_supply` on Linux). Enabled by default in production.
     pub enable_os_ups_polling: bool,
+    /// When true (headless LAN server bound to `0.0.0.0` or private LAN IP), permits RFC1918
+    /// private LAN IPv4 `Host` and `Origin` headers alongside loopback.
+    pub allow_private_lan_hosts: bool,
+    /// Optional explicit extra allowed hostnames for headless LAN deployments.
+    pub allowed_lan_hosts: Vec<String>,
 }
 
 impl AppServerOptions {
@@ -90,6 +98,8 @@ impl AppServerOptions {
             release_public_key_pem: None,
             required_ipc_nonce: None,
             enable_os_ups_polling: true,
+            allow_private_lan_hosts: false,
+            allowed_lan_hosts: Vec::new(),
         }
     }
 }
@@ -133,6 +143,7 @@ pub struct AppState {
     pub ups_monitor: Arc<UpsPowerHidMonitor>,
     pub guest_qr: Arc<GuestQrListenerManager>,
     pub staff_scanner: Arc<StaffScannerListenerManager>,
+    pub cluster_listener: Arc<ClusterMtlsListenerManager>,
     pub cloud_worker: Arc<CloudSyncWorker>,
     pub cloud_events: Arc<CloudEventPublisher>,
     pub auto_update: Arc<AutoUpdateService>,
@@ -145,6 +156,8 @@ pub struct AppState {
     pub pin_lockout_duration_ms: i64,
     pub required_ipc_nonce: Option<String>,
     pub enable_os_ups_polling: bool,
+    pub allow_private_lan_hosts: bool,
+    pub allowed_lan_hosts: Vec<String>,
     pub ups_poll_cancel: Mutex<Option<CancellationToken>>,
 
     pub force_wizard_preview: AtomicBool,
@@ -156,7 +169,11 @@ pub struct AppState {
     pub checkout_seq: AtomicU64,
 
     pub session_hmac_secret: Mutex<Option<String>>,
-    pub revoked_nonces: Mutex<HashSet<String>>,
+    /// Maps revoked token nonce -> expiration epoch ms (persisted to SQLCipher `store_config` so logout survives restart).
+    pub revoked_nonces: Mutex<HashMap<String, i64>>,
+    /// R3-M03: Watermark epoch ms — any Session token issued at or before this timestamp is treated as revoked
+    /// if the explicit nonce cache ever reaches capacity, guaranteeing unexpired revoked tokens never resurrect.
+    pub session_revocation_cutoff_ms: std::sync::atomic::AtomicI64,
     pub pin_fail_trackers: Mutex<HashMap<String, PinFailTracker>>,
     pub used_slip_hashes: Mutex<HashSet<String>>,
     pub staff_approvals_in_flight_drafts: Mutex<HashSet<String>>,
@@ -253,6 +270,13 @@ impl AppState {
             Arc::new(move || ups_for_staff.is_write_locked_by_low_battery()),
         ));
 
+        let ups_for_cluster = Arc::clone(&ups_monitor);
+        let cluster_listener = Arc::new(ClusterMtlsListenerManager::new(
+            Arc::clone(&cluster_coordinator),
+            Arc::clone(&ipc),
+            Arc::new(move || ups_for_cluster.is_write_locked_by_low_battery()),
+        ));
+
         let ups_for_cloud = Arc::clone(&ups_monitor);
         let cloud_worker = Arc::new(CloudSyncWorker::new(
             Arc::clone(&engine),
@@ -301,6 +325,7 @@ impl AppState {
             ups_monitor,
             guest_qr,
             staff_scanner,
+            cluster_listener,
             cloud_worker,
             cloud_events,
             auto_update,
@@ -312,6 +337,13 @@ impl AppState {
             pin_lockout_duration_ms: opts.pin_lockout_duration_ms,
             required_ipc_nonce: opts.required_ipc_nonce,
             enable_os_ups_polling: opts.enable_os_ups_polling,
+            allow_private_lan_hosts: opts.allow_private_lan_hosts,
+            allowed_lan_hosts: opts
+                .allowed_lan_hosts
+                .into_iter()
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| !h.is_empty())
+                .collect(),
             ups_poll_cancel: Mutex::new(None),
             force_wizard_preview: AtomicBool::new(false),
             seeded: AtomicBool::new(already_onboarded),
@@ -321,7 +353,8 @@ impl AppState {
             count_seq: AtomicU64::new(1),
             checkout_seq: AtomicU64::new(1),
             session_hmac_secret: Mutex::new(None),
-            revoked_nonces: Mutex::new(HashSet::new()),
+            revoked_nonces: Mutex::new(HashMap::new()),
+            session_revocation_cutoff_ms: std::sync::atomic::AtomicI64::new(0),
             pin_fail_trackers: Mutex::new(HashMap::new()),
             used_slip_hashes: Mutex::new(HashSet::new()),
             staff_approvals_in_flight_drafts: Mutex::new(HashSet::new()),
@@ -333,6 +366,8 @@ impl AppState {
             shift_open_lock: tokio::sync::Mutex::new(()),
         });
         state.sync_doc_sequences_from_db();
+        state.hydrate_revoked_nonces_from_db();
+        state.hydrate_pin_fail_trackers_from_db();
         state
     }
 
@@ -369,9 +404,14 @@ impl AppState {
                 tokio::select! {
                     _ = token.cancelled() => break,
                     _ = interval.tick() => {
-                        if let Some(report) = poll_os_power_status() {
-                            ups_monitor.handle_hid_power_report(report);
-                        }
+                        // R2-L02: Execute OS power probe & SQLite WAL TRUNCATE checkpoint off Tokio async workers
+                        let mon = Arc::clone(&ups_monitor);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Some(report) = poll_os_power_status() {
+                                mon.handle_hid_power_report(report);
+                            }
+                        })
+                        .await;
                     }
                 }
             }
@@ -392,6 +432,7 @@ impl AppState {
         self.cloud_worker.stop();
         self.guest_qr.stop().await;
         self.staff_scanner.stop().await;
+        self.cluster_listener.stop().await;
         if let Err(err) = self.engine.pool().checkpoint_wal_truncate() {
             eprintln!("[RUBE-POS] Shutdown WAL checkpoint warning: {err}");
         }
@@ -444,26 +485,36 @@ impl AppState {
                 return s.clone();
             }
         }
-        if let Some(existing) = read_store_config_json(&self.engine, "api_session_hmac_secret") {
-            let trimmed = existing.trim();
-            if trimmed.len() >= 32 {
-                if let Ok(mut guard) = self.session_hmac_secret.lock() {
-                    *guard = Some(trimmed.to_string());
+        match self
+            .engine
+            .get_verified_protected_store_config("api_session_hmac_secret")
+        {
+            Ok(Some(existing)) => {
+                let trimmed = existing.trim();
+                if trimmed.len() >= 32 {
+                    if let Ok(mut guard) = self.session_hmac_secret.lock() {
+                        *guard = Some(trimmed.to_string());
+                    }
+                    return trimmed.to_string();
                 }
-                return trimmed.to_string();
+            }
+            Ok(None) => {}
+            Err(err) => {
+                // Protected session secret failed HMAC verification (tamper or unsigned row):
+                // never trust the tampered value; rotate to a fresh CSPRNG secret and re-sign.
+                eprintln!("[RUBE-POS][SECURITY] Session secret HMAC verification failed, rotating secret: {err}");
             }
         }
         let mut bytes = [0u8; 32];
-        let _ = getrandom::getrandom(&mut bytes);
+        getrandom::getrandom(&mut bytes)
+            .expect("OS CSPRNG failure while generating session HMAC secret");
         let generated = hex::encode(bytes);
-        if self.ipc.is_system_onboarded().unwrap_or(false) {
-            let _ = write_store_config_json(
-                &self.engine,
-                "api_session_hmac_secret",
-                &generated,
-                true,
-                "SYSTEM",
-            );
+        if !self.ups_monitor.is_write_locked_by_low_battery()
+            && self.ipc.is_system_onboarded().unwrap_or(false)
+        {
+            let _ = self
+                .engine
+                .upsert_protected_store_config("api_session_hmac_secret", &generated, "SYSTEM");
         }
         if let Ok(mut guard) = self.session_hmac_secret.lock() {
             *guard = Some(generated.clone());
@@ -473,13 +524,12 @@ impl AppState {
 
     pub fn ensure_session_hmac_secret_persisted(&self) {
         let secret = self.get_or_create_session_hmac_secret();
-        let _ = write_store_config_json(
-            &self.engine,
-            "api_session_hmac_secret",
-            &secret,
-            true,
-            "SYSTEM",
-        );
+        if self.ups_monitor.is_write_locked_by_low_battery() {
+            return;
+        }
+        let _ = self
+            .engine
+            .upsert_protected_store_config("api_session_hmac_secret", &secret, "SYSTEM");
     }
 
     pub fn issue_auth_token(
@@ -491,18 +541,167 @@ impl AppState {
         issue_signed_auth_token(&secret, user_id, purpose)
     }
 
+    pub fn issue_auth_token_with_scope(
+        &self,
+        user_id: &str,
+        purpose: AuthTokenPurpose,
+        override_scope: Option<&str>,
+    ) -> Result<(String, i64), String> {
+        let secret = self.get_or_create_session_hmac_secret();
+        issue_signed_auth_token_with_scope(&secret, user_id, purpose, override_scope)
+    }
+
+    fn hydrate_pin_fail_trackers_from_db(&self) {
+        let now_ms = epoch_millis_now();
+        let Ok(Some(raw)) = self
+            .engine
+            .get_verified_protected_store_config("pin_lockout_state_json")
+        else {
+            return;
+        };
+        let Ok(parsed) = serde_json::from_str::<HashMap<String, PinFailTracker>>(&raw) else {
+            return;
+        };
+        if let Ok(mut guard) = self.pin_fail_trackers.lock() {
+            for (k, mut tracker) in parsed {
+                tracker
+                    .fail_timestamps
+                    .retain(|ts| now_ms.saturating_sub(*ts) < PIN_FAILURE_WINDOW_MS);
+                let still_locked = tracker.locked_until_ms > now_ms;
+                let within_backoff_window = tracker.last_lockout_end_ms > 0
+                    && now_ms.saturating_sub(tracker.last_lockout_end_ms) <= PIN_FAILURE_WINDOW_MS;
+                if still_locked || !tracker.fail_timestamps.is_empty() || within_backoff_window {
+                    guard.insert(k, tracker);
+                }
+            }
+        }
+    }
+
+    fn persist_pin_fail_trackers_to_db(&self, snapshot: &HashMap<String, PinFailTracker>) {
+        if self.ups_monitor.is_write_locked_by_low_battery() {
+            return;
+        }
+        if let Ok(json) = serde_json::to_string(snapshot) {
+            let _ = self.engine.upsert_protected_store_config(
+                "pin_lockout_state_json",
+                &json,
+                "SYSTEM",
+            );
+        }
+    }
+
+    pub fn record_pin_failure_and_persist(&self, keys: &[String], now_ms: i64) {
+        let snapshot = if let Ok(mut trackers) = self.pin_fail_trackers.lock() {
+            record_pin_failure(&mut trackers, keys, now_ms, self.pin_lockout_duration_ms);
+            Some(trackers.clone())
+        } else {
+            None
+        };
+        if let Some(snap) = snapshot {
+            self.persist_pin_fail_trackers_to_db(&snap);
+        }
+    }
+
+    pub fn clear_pin_failures_and_persist(&self, keys: &[String]) {
+        let snapshot = if let Ok(mut trackers) = self.pin_fail_trackers.lock() {
+            clear_pin_failures(&mut trackers, keys);
+            Some(trackers.clone())
+        } else {
+            None
+        };
+        if let Some(snap) = snapshot {
+            self.persist_pin_fail_trackers_to_db(&snap);
+        }
+    }
+
+    fn hydrate_revoked_nonces_from_db(&self) {
+        let now_ms = epoch_millis_now();
+        if let Ok(Some(raw_cutoff)) = self
+            .engine
+            .get_verified_protected_store_config("revoked_session_cutoff_ms")
+        {
+            if let Ok(ms) = raw_cutoff.trim().parse::<i64>() {
+                if ms > 0 {
+                    self.session_revocation_cutoff_ms
+                        .store(ms, Ordering::Relaxed);
+                }
+            }
+        }
+        let Ok(Some(raw)) = self
+            .engine
+            .get_verified_protected_store_config("revoked_auth_nonces_json")
+        else {
+            return;
+        };
+        let Ok(parsed) = serde_json::from_str::<HashMap<String, i64>>(&raw) else {
+            return;
+        };
+        if let Ok(mut guard) = self.revoked_nonces.lock() {
+            for (nonce, exp_ms) in parsed {
+                if exp_ms > now_ms {
+                    guard.insert(nonce, exp_ms);
+                }
+            }
+        }
+    }
+
+    fn persist_revoked_nonces_to_db(&self, snapshot: &HashMap<String, i64>) {
+        if self.ups_monitor.is_write_locked_by_low_battery() {
+            return;
+        }
+        if let Ok(json) = serde_json::to_string(snapshot) {
+            let _ = self.engine.upsert_protected_store_config(
+                "revoked_auth_nonces_json",
+                &json,
+                "SYSTEM",
+            );
+        }
+        let cutoff = self.session_revocation_cutoff_ms.load(Ordering::Relaxed);
+        if cutoff > 0 {
+            let _ = self.engine.upsert_protected_store_config(
+                "revoked_session_cutoff_ms",
+                &cutoff.to_string(),
+                "SYSTEM",
+            );
+        }
+    }
+
     pub fn verify_auth_token(
         &self,
         raw_token: &str,
         purpose: AuthTokenPurpose,
     ) -> Result<StaffUserDto, String> {
+        self.verify_auth_token_with_scopes(raw_token, purpose, None)
+    }
+
+    pub fn verify_auth_token_with_scopes(
+        &self,
+        raw_token: &str,
+        purpose: AuthTokenPurpose,
+        allowed_scopes: Option<&[&str]>,
+    ) -> Result<StaffUserDto, String> {
         let secret = self.get_or_create_session_hmac_secret();
-        let revoked = self
+        let now_ms = epoch_millis_now();
+        let revoked: HashSet<String> = self
             .revoked_nonces
             .lock()
-            .map(|g| g.clone())
+            .map(|g| {
+                g.iter()
+                    .filter(|(_, exp)| **exp > now_ms)
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
             .unwrap_or_default();
         let payload = verify_signed_auth_token(&secret, raw_token, purpose, &revoked)?;
+        if purpose == AuthTokenPurpose::Session {
+            let cutoff_ms = self.session_revocation_cutoff_ms.load(Ordering::Relaxed);
+            if cutoff_ms > 0 && payload.iat <= cutoff_ms {
+                return Err(
+                    "HTTP 401 Unauthorized: เซสชันถูกยกเลิกแล้ว กรุณายืนยันรหัส PIN พนักงานใหม่"
+                        .to_string(),
+                );
+            }
+        }
         let users = self.ipc.list_staff_users()?;
         let Some(user) = users
             .into_iter()
@@ -521,18 +720,57 @@ impl AppState {
                         .to_string(),
                 );
             }
-            // Enforce strict single-use (one-time nonce) semantics atomically under the mutex
-            // so a captured or reused `X-Rube-Override-Token` can never be replayed.
-            let mut revoked_guard = self
-                .revoked_nonces
-                .lock()
-                .map_err(|_| "Internal auth nonce lock error".to_string())?;
-            if !revoked_guard.insert(payload.nonce) {
+            // CRIT-01 (Fail-Closed): Every OVERRIDE token MUST carry a specific non-ANY scope
+            // claim AND every override-accepting endpoint MUST declare non-empty allowed_scopes.
+            // Checked BEFORE burning the single-use nonce so mismatched actions are strictly rejected.
+            let Some(norm_tok) = normalize_override_scope(payload.scope.as_deref())
+                .filter(|s| !s.is_empty() && s != "ANY")
+            else {
                 return Err(
-                    "HTTP 403 Forbidden: รหัสอนุมัติผู้จัดการ (Override Token) ถูกใช้งานไปแล้ว กรุณากด PIN ผู้จัดการใหม่"
+                    "HTTP 403 Forbidden: รหัสอนุมัติผู้จัดการ (Override Token) ต้องระบุขอบเขตคำสั่ง (overrideScope) ที่ชัดเจน"
                         .to_string(),
                 );
+            };
+            let Some(accepted) = allowed_scopes.filter(|list| !list.is_empty()) else {
+                return Err(
+                    "HTTP 403 Forbidden: คำสั่งนี้ไม่รองรับการใช้ Override Token ที่ไม่จำกัดขอบเขต"
+                        .to_string(),
+                );
+            };
+            let scope_ok = accepted
+                .iter()
+                .any(|s| norm_tok.eq_ignore_ascii_case(s));
+            if !scope_ok {
+                return Err(format!(
+                    "HTTP 403 Forbidden: รหัสอนุมัติผู้จัดการ (Override Token) จำกัดสิทธิ์เฉพาะ '{}' ไม่สามารถใช้กับคำสั่งนี้ได้",
+                    norm_tok
+                ));
             }
+            // Enforce strict single-use (one-time nonce) semantics atomically under the mutex
+            // and persist so consumed override tokens stay invalid across restarts.
+            let persist_snapshot = {
+                let mut revoked_guard = self
+                    .revoked_nonces
+                    .lock()
+                    .map_err(|_| "Internal auth nonce lock error".to_string())?;
+                revoked_guard.retain(|_, exp| *exp > now_ms);
+                if revoked_guard.contains_key(&payload.nonce) {
+                    return Err(
+                        "HTTP 403 Forbidden: รหัสอนุมัติผู้จัดการ (Override Token) ถูกใช้งานไปแล้ว กรุณากด PIN ผู้จัดการใหม่"
+                            .to_string(),
+                    );
+                }
+                // R3-M03: Cap active nonce table safely without ever evicting unexpired override nonces
+                if revoked_guard.len() >= 2048 {
+                    return Err(
+                        "HTTP 429 Too Many Requests: ระบบตรวจสอบโทเค็นอนุมัติหนาแน่น กรุณารอสักครู่แล้วลองใหม่"
+                            .to_string(),
+                    );
+                }
+                revoked_guard.insert(payload.nonce, payload.exp);
+                revoked_guard.clone()
+            };
+            self.persist_revoked_nonces_to_db(&persist_snapshot);
         }
         Ok(user)
     }
@@ -572,8 +810,25 @@ impl AppState {
             if let Ok(payload) =
                 verify_signed_auth_token(&secret, &tok, AuthTokenPurpose::Session, &empty)
             {
-                if let Ok(mut g) = self.revoked_nonces.lock() {
-                    g.insert(payload.nonce);
+                let now_ms = epoch_millis_now();
+                let snapshot = if let Ok(mut g) = self.revoked_nonces.lock() {
+                    // R3-M03: Purge ONLY genuinely expired entries; if unexpired entries still hit capacity,
+                    // advance `session_revocation_cutoff_ms` to now_ms before compacting so ZERO unexpired
+                    // revoked tokens can ever resurrect!
+                    g.retain(|_, exp| *exp > now_ms);
+                    if g.len() >= 1024 {
+                        self.session_revocation_cutoff_ms
+                            .fetch_max(now_ms, Ordering::SeqCst);
+                        // Keep only entries with exp > now_ms that might be override tokens (short TTL <= 5m)
+                        g.retain(|_, exp| *exp <= now_ms + 5 * 60 * 1_000 && *exp > now_ms);
+                    }
+                    g.insert(payload.nonce, payload.exp);
+                    Some(g.clone())
+                } else {
+                    None
+                };
+                if let Some(snap) = snapshot {
+                    self.persist_revoked_nonces_to_db(&snap);
                 }
             }
         }
@@ -593,13 +848,24 @@ impl AppState {
         session_user: Option<&StaffUserDto>,
         denied_message: &str,
     ) -> Result<(bool, Option<StaffUserDto>), String> {
+        self.resolve_manager_override_approver_for_scopes(headers, session_user, None, denied_message)
+    }
+
+    pub fn resolve_manager_override_approver_for_scopes(
+        &self,
+        headers: &HeaderMap,
+        session_user: Option<&StaffUserDto>,
+        allowed_scopes: Option<&[&str]>,
+        denied_message: &str,
+    ) -> Result<(bool, Option<StaffUserDto>), String> {
         if let Some(tok) = headers
             .get("x-rube-override-token")
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let approver = self.verify_auth_token(tok, AuthTokenPurpose::Override)?;
+            let approver =
+                self.verify_auth_token_with_scopes(tok, AuthTokenPurpose::Override, allowed_scopes)?;
             if !matches!(approver.role, UserRole::Owner | UserRole::Manager) {
                 return Err(
                     "HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้น"
@@ -624,13 +890,23 @@ impl AppState {
         headers: &HeaderMap,
         session_user: Option<&StaffUserDto>,
     ) -> Result<Option<String>, String> {
+        self.resolve_optional_override_approver_for_scopes(headers, session_user, None)
+    }
+
+    pub fn resolve_optional_override_approver_for_scopes(
+        &self,
+        headers: &HeaderMap,
+        session_user: Option<&StaffUserDto>,
+        allowed_scopes: Option<&[&str]>,
+    ) -> Result<Option<String>, String> {
         if let Some(tok) = headers
             .get("x-rube-override-token")
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let approver = self.verify_auth_token(tok, AuthTokenPurpose::Override)?;
+            let approver =
+                self.verify_auth_token_with_scopes(tok, AuthTokenPurpose::Override, allowed_scopes)?;
             if !matches!(approver.role, UserRole::Owner | UserRole::Manager) {
                 return Err(
                     "HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้น"
@@ -684,7 +960,7 @@ impl AppState {
     }
 
     pub fn reserved_internal_ports(&self) -> Vec<u16> {
-        let mut ports = vec![4173, 4174, 4175];
+        let mut ports = vec![4173, 4174, 4175, 4443];
         let gp = self.guest_qr.get_runtime_status(None).port;
         if gp > 0 {
             ports.push(gp);
@@ -692,6 +968,10 @@ impl AppState {
         let sp = self.staff_scanner.get_runtime_status(None).port;
         if sp > 0 {
             ports.push(sp);
+        }
+        let cp = self.cluster_listener.get_status().bound_port;
+        if cp > 0 {
+            ports.push(cp);
         }
         if let Ok(sc) = self.engine.get_staff_scanner_config() {
             if sc.port > 0 {
@@ -727,7 +1007,7 @@ impl AppState {
         save_barcode_label_config(&self.engine, cfg, &reserved, actor_user_id)
     }
 
-    pub fn validate_printer_tcp_target(&self, host: &str, port: u16) -> Result<(), String> {
+    pub fn validate_printer_tcp_target(&self, host: &str, port: u16) -> Result<std::net::IpAddr, String> {
         let reserved = self.reserved_internal_ports();
         validate_printer_tcp_target(host, port, &reserved)
     }
@@ -846,7 +1126,11 @@ impl AppState {
             .execute_read(|db| {
                 let p1: Option<i64> = db
                     .query_row(
-                        "SELECT 1 FROM payment_transactions WHERE slip_trans_ref_hash = ?1 LIMIT 1",
+                        "SELECT 1
+                         FROM payment_transactions pt
+                         JOIN sales_orders so ON so.id = pt.sales_order_id
+                         WHERE pt.slip_trans_ref_hash = ?1 AND so.status = 'COMPLETED'
+                         LIMIT 1",
                         params![hash_hex],
                         |r| r.get(0),
                     )
@@ -857,7 +1141,15 @@ impl AppState {
                 }
                 let p2: Option<i64> = db
                     .query_row(
-                        "SELECT 1 FROM ar_payment_legs WHERE slip_trans_ref_hash = ?1 LIMIT 1",
+                        "SELECT 1
+                         FROM ar_payment_legs apl
+                         JOIN ar_payments ap ON ap.id = apl.ar_payment_id
+                         WHERE apl.slip_trans_ref_hash = ?1
+                           AND ap.entry_kind = 'ORIGINAL'
+                           AND NOT EXISTS (
+                             SELECT 1 FROM ar_payments rev WHERE rev.reversal_of_payment_id = ap.id
+                           )
+                         LIMIT 1",
                         params![hash_hex],
                         |r| r.get(0),
                     )
@@ -872,6 +1164,17 @@ impl AppState {
             }
         }
         found
+    }
+
+    pub fn evict_slip_hashes(&self, hashes: &[String]) {
+        if hashes.is_empty() {
+            return;
+        }
+        if let Ok(mut set) = self.used_slip_hashes.lock() {
+            for h in hashes {
+                set.remove(h);
+            }
+        }
     }
 
     pub fn compute_cart_totals(

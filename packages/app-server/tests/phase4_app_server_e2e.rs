@@ -529,12 +529,12 @@ async fn test_3_pos_checkout_bot_slip_anti_replay_reprint_override_void_and_repo
     .await;
     assert_eq!(st_void_no_mgr, StatusCode::FORBIDDEN);
 
-    // 6. Obtain stateless Manager Override token (OWNER PIN 9999) and void succeeds!
+    // 6. Obtain stateless Manager Override token (OWNER PIN 999999) with explicit VOID_ORDER scope and void succeeds!
     let (st_ov_tok, ov_json) = send_json(
         &router,
         Method::POST,
         "/api/auth/pin-login",
-        Some(json!({ "pin": "999999", "statelessOverride": true })),
+        Some(json!({ "pin": "999999", "statelessOverride": true, "overrideScope": "VOID_ORDER" })),
         &[],
     )
     .await;
@@ -1018,6 +1018,46 @@ async fn test_6_on_demand_guest_qr_lan_server_zero_trust_and_offline_fonts() {
         .await
         .expect("POST /api/guest/orders");
     assert!(order_resp.status().is_success(), "guest order failed: {}", order_resp.status());
+    let guest_order_json: serde_json::Value = order_resp.json().await.expect("parse guest order response");
+    let guest_order_id = guest_order_json["order"]["id"]
+        .as_str()
+        .expect("guest order id")
+        .to_string();
+
+    // 3b. Verify GET /api/qr-ordering/orders and POST /api/qr-ordering/orders/accept top-level contract
+    let (st_list, list_res) = send_json(
+        &router,
+        Method::GET,
+        "/api/qr-ordering/orders?outletId=OUTLET-HQ",
+        None,
+        &auth,
+    )
+    .await;
+    assert_eq!(st_list, StatusCode::OK);
+    assert!(list_res["tableSessions"].is_array());
+    assert!(list_res["serviceCalls"].is_array());
+    assert!(list_res["pendingCount"].as_u64().unwrap_or(0) >= 1);
+
+    let (st_accept, accept_res) = send_json(
+        &router,
+        Method::POST,
+        "/api/qr-ordering/orders/accept",
+        Some(json!({
+            "outletId": "OUTLET-HQ",
+            "guestOrderId": guest_order_id
+        })),
+        &auth,
+    )
+    .await;
+    assert_eq!(st_accept, StatusCode::OK, "accept guest order failed: {accept_res}");
+    assert!(
+        accept_res["kdsSequenceIds"].is_array(),
+        "accept must expose top-level kdsSequenceIds: {accept_res}"
+    );
+    assert!(
+        accept_res["heldBillId"].as_str().map(|s| !s.is_empty()).unwrap_or(false),
+        "accept must expose top-level heldBillId: {accept_res}"
+    );
 
     // 4. Disable Guest QR -> listener stops cleanly!
     let (st_off, off_res) = send_json(
@@ -1108,13 +1148,24 @@ async fn test_7_on_demand_staff_scanner_https_tls13_pairing_and_draft_approval()
         .await
         .expect("POST /staff-api/pair");
     assert_eq!(pair_resp.status(), 200);
+    // R3-M02: Staff session token must be issued via HttpOnly Set-Cookie, NOT raw JSON deviceToken
+    let cookie_pair = pair_resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .expect("HttpOnly Set-Cookie on /staff-api/pair")
+        .to_string();
     let pair_json: Value = pair_resp.json().await.unwrap();
-    let device_token = pair_json["deviceToken"].as_str().expect("deviceToken");
+    assert!(
+        pair_json.get("deviceToken").is_none(),
+        "R3-M02: /staff-api/pair must NOT expose raw deviceToken in JSON"
+    );
 
-    // 3b.5 Fetch staff session over TLS to get valid category ID
+    // 3b.5 Fetch staff session over TLS using HttpOnly Cookie to get valid category ID
     let staff_boot_json: Value = tls_client
         .get(format!("{base}/staff-api/session"))
-        .header("x-staff-device-token", device_token)
+        .header("cookie", &cookie_pair)
         .send()
         .await
         .expect("GET /staff-api/session")
@@ -1131,7 +1182,7 @@ async fn test_7_on_demand_staff_scanner_https_tls13_pairing_and_draft_approval()
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let draft_resp = tls_client
         .post(format!("{base}/staff-api/drafts"))
-        .header("x-staff-device-token", device_token)
+        .header("cookie", &cookie_pair)
         .json(&json!({
             "mode": "CREATE",
             "barcode": "8850999888777",
@@ -1651,7 +1702,7 @@ async fn test_11_c8_pin_lockout_no_reset_single_use_override_and_anti_audit_spoo
         &router,
         Method::POST,
         "/api/auth/pin-login",
-        Some(json!({ "pin": "999999", "statelessOverride": true })),
+        Some(json!({ "pin": "999999", "statelessOverride": true, "overrideScope": "VOID_ORDER" })),
         &[],
     )
     .await;
@@ -1817,7 +1868,7 @@ async fn test_11_c8_pin_lockout_no_reset_single_use_override_and_anti_audit_spoo
             &router,
             Method::POST,
             "/api/auth/pin-login",
-            Some(json!({ "pin": "000000", "statelessOverride": true })),
+            Some(json!({ "pin": "000000", "statelessOverride": true, "overrideScope": "VOID_ORDER" })),
             &[],
         )
         .await;
@@ -1839,7 +1890,7 @@ async fn test_11_c8_pin_lockout_no_reset_single_use_override_and_anti_audit_spoo
         &router,
         Method::POST,
         "/api/auth/pin-login",
-        Some(json!({ "pin": "111111", "statelessOverride": true })),
+        Some(json!({ "pin": "111111", "statelessOverride": true, "overrideScope": "VOID_ORDER" })),
         &[],
     )
     .await;
@@ -1850,7 +1901,7 @@ async fn test_11_c8_pin_lockout_no_reset_single_use_override_and_anti_audit_spoo
         &router,
         Method::POST,
         "/api/auth/pin-login",
-        Some(json!({ "pin": "999999", "statelessOverride": true })),
+        Some(json!({ "pin": "999999", "statelessOverride": true, "overrideScope": "VOID_ORDER" })),
         &[],
     )
     .await;

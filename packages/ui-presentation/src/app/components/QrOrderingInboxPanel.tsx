@@ -34,6 +34,7 @@ import type {
   TableQrSessionDto,
 } from '../types.ts';
 import {
+  ensureThermalFontsReady,
   renderTableQrSlipTo203DpiCanvasRaster,
   type PackedCanvasRasterResult,
 } from '../utils/thai-canvas-rasterizer.ts';
@@ -97,8 +98,8 @@ interface QrOrderingInboxPanelProps {
 export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
   outletId,
   bootstrap,
-  guestOrders,
-  tableSessions,
+  guestOrders = [],
+  tableSessions = [],
   qrStatus,
   syncing,
   onRefreshOrders,
@@ -115,9 +116,12 @@ export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
 
   const qrConfig: QrOrderingConfigDto =
     bootstrap.qrOrderingConfig ?? DEFAULT_QR_ORDERING_CONFIG;
-  const pendingCalls = serviceCalls.filter((c) => c.status === 'PENDING');
-  const pendingOrders = guestOrders.filter((o) => o.status === 'PENDING_CONFIRM');
-  const handledOrders = guestOrders.filter((o) => o.status !== 'PENDING_CONFIRM').slice(0, 25);
+  const safeOrders = Array.isArray(guestOrders) ? guestOrders : [];
+  const safeTableSessions = Array.isArray(tableSessions) ? tableSessions : [];
+  const safeCalls = Array.isArray(serviceCalls) ? serviceCalls : [];
+  const pendingCalls = safeCalls.filter((c) => c.status === 'PENDING');
+  const pendingOrders = safeOrders.filter((o) => o.status === 'PENDING_CONFIRM');
+  const handledOrders = safeOrders.filter((o) => o.status !== 'PENDING_CONFIRM').slice(0, 25);
 
   const money = (satang: number) => formatMoney(satang, fiscal.currencyCode);
 
@@ -144,11 +148,12 @@ export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
         outletId,
         guestOrderId: order.id,
       });
+      const kdsSeqCount = Array.isArray(res.kdsSequenceIds) ? res.kdsSequenceIds.length : 0;
       await onAcceptedOrder();
       onToast(
         pick(
-          `รับออเดอร์ ${order.orderCode} (${order.tableLabel}) -> รวมเข้าบิลโต๊ะ & ยิงเข้าจอครัว KDS (${res.kdsSequenceIds.length} ใบ) สำเร็จ`,
-          `ຮັບອໍເດີ ${order.orderCode} (${order.tableLabel}) -> ລວມບິນໂຕະ & ສົ່ງຄົວ KDS (${res.kdsSequenceIds.length} ໃບ) ສຳເລັດ`,
+          `รับออเดอร์ ${order.orderCode} (${order.tableLabel}) -> รวมเข้าบิลโต๊ะ & ยิงเข้าจอครัว KDS (${kdsSeqCount} ใบ) สำเร็จ`,
+          `ຮັບອໍເດີ ${order.orderCode} (${order.tableLabel}) -> ລວມບິນໂຕະ & ສົ່ງຄົວ KDS (${kdsSeqCount} ໃບ) ສຳເລັດ`,
           `Accepted ${order.orderCode} (${order.tableLabel}) -> Merged to Held Bill & sent to KDS`
         ),
         'success'
@@ -273,7 +278,7 @@ export const QrOrderingInboxPanel: React.FC<QrOrderingInboxPanelProps> = ({
             </span>
             <span>
               {pick('โต๊ะที่เปิด QR อยู่:', 'ໂຕະທີ່ເປີດ QR ຢູ່:', 'Active Table QRs:')}{' '}
-              <strong className="text-ink tabular-nums-google">{tableSessions.length}</strong>
+              <strong className="text-ink tabular-nums-google">{safeTableSessions.length}</strong>
             </span>
             <span>·</span>
             <span>
@@ -695,16 +700,18 @@ export const TableQrSlipModal: React.FC<TableQrSlipModalProps> = ({
   outletId,
   bootstrap,
   currentUser,
-  tableSessions,
+  tableSessions = [],
   onClose,
   onSessionsChanged,
   onToast,
 }) => {
   const { dateTime, fiscal, locale, pick } = useI18n();
   const qrCfg = bootstrap.qrOrderingConfig ?? DEFAULT_QR_ORDERING_CONFIG;
-  const paperWidthMm: 80 | 58 = bootstrap.printerConfig.paperWidthMm;
+  const paperWidthMm: 80 | 58 = bootstrap.printerConfig?.paperWidthMm ?? 80;
+  const safeTableSessions = Array.isArray(tableSessions) ? tableSessions : [];
+  const safeTableLabels = Array.isArray(qrCfg.tableLabels) ? qrCfg.tableLabels : [];
 
-  const [selectedTable, setSelectedTable] = useState<string>(qrCfg.tableLabels[0] ?? 'T01');
+  const [selectedTable, setSelectedTable] = useState<string>(safeTableLabels[0] ?? 'T01');
   const [sessionOverride, setSessionOverride] = useState<{
     tableUpper: string;
     session: TableQrSessionDto | null;
@@ -715,13 +722,13 @@ export const TableQrSlipModal: React.FC<TableQrSlipModalProps> = ({
   const nfcWriteAbortRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef(true);
 
-  const matchedTableLabel = qrCfg.tableLabels.find(
+  const matchedTableLabel = safeTableLabels.find(
     (lbl) => lbl.toUpperCase() === selectedTable.toUpperCase()
   );
-  const effectiveSelectedTable = matchedTableLabel ?? qrCfg.tableLabels[0] ?? 'T01';
+  const effectiveSelectedTable = matchedTableLabel ?? safeTableLabels[0] ?? 'T01';
   const effectiveTableUpper = effectiveSelectedTable.trim().toUpperCase();
   const matchedPropSession =
-    tableSessions.find((s) => s.tableLabel.trim().toUpperCase() === effectiveTableUpper) ?? null;
+    safeTableSessions.find((s) => s.tableLabel.trim().toUpperCase() === effectiveTableUpper) ?? null;
   const activeSession =
     sessionOverride && sessionOverride.tableUpper === effectiveTableUpper
       ? sessionOverride.session
@@ -766,24 +773,31 @@ export const TableQrSlipModal: React.FC<TableQrSlipModalProps> = ({
       setSlipRaster(null);
       return;
     }
-    try {
-      const raster = renderTableQrSlipTo203DpiCanvasRaster({
-        paperWidthMm,
-        receiptLocale: fiscal.receiptLocale,
-        storeName: bootstrap.storeSettings.storeName,
-        tableLabel: activeSession.tableLabel,
-        menuUrl: activeSession.menuUrl,
-        wifiSsid: qrCfg.wifiSsid,
-        wifiPassword: qrCfg.wifiPassword,
-        wifiSecurity: qrCfg.wifiSecurity,
-        wifiQrPayload: activeSession.wifiQrPayload,
-        openedByName: activeSession.openedByName,
-        openedAtText: dateTime(activeSession.openedAtIso),
-      });
-      setSlipRaster(raster);
-    } catch {
-      setSlipRaster(null);
-    }
+    let cancelled = false;
+    void ensureThermalFontsReady().then(() => {
+      if (cancelled) return;
+      try {
+        const raster = renderTableQrSlipTo203DpiCanvasRaster({
+          paperWidthMm,
+          receiptLocale: fiscal.receiptLocale,
+          storeName: bootstrap.storeSettings.storeName,
+          tableLabel: activeSession.tableLabel,
+          menuUrl: activeSession.menuUrl,
+          wifiSsid: qrCfg.wifiSsid,
+          wifiPassword: qrCfg.wifiPassword,
+          wifiSecurity: qrCfg.wifiSecurity,
+          wifiQrPayload: activeSession.wifiQrPayload,
+          openedByName: activeSession.openedByName,
+          openedAtText: dateTime(activeSession.openedAtIso),
+        });
+        setSlipRaster(raster);
+      } catch {
+        setSlipRaster(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [
     open,
     activeSession,
@@ -1032,9 +1046,9 @@ export const TableQrSlipModal: React.FC<TableQrSlipModalProps> = ({
             )}
           </div>
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
-            {qrCfg.tableLabels.map((lbl) => {
+            {safeTableLabels.map((lbl) => {
               const isSelected = lbl.toUpperCase() === effectiveSelectedTable.toUpperCase();
-              const hasActive = tableSessions.some(
+              const hasActive = safeTableSessions.some(
                 (s) => s.tableLabel.toUpperCase() === lbl.toUpperCase()
               );
               return (

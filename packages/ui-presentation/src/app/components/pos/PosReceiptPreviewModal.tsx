@@ -145,7 +145,11 @@ export const PosReceiptPreviewModal: React.FC<PosReceiptPreviewModalProps> = ({
                   lastPrintedReceipt.canvasRasterPreviewUrl ? (
                   <img
                     src={lastPrintedReceipt.canvasRasterPreviewUrl}
-                    alt="203-DPI Thai Monochrome Thermal Receipt Raster"
+                    alt={pick(
+                      'ภาพตัวอย่างใบเสร็จความร้อน 203-DPI ขาวดำ',
+                      'ຮູບຕົວຢ່າງໃບຮັບເງິນຄວາມຮ້ອນ 203-DPI ຂາວດຳ',
+                      '203-DPI Monochrome Thermal Receipt Raster Preview'
+                    )}
                     className="w-full h-auto block"
                   />
                 ) : (

@@ -291,17 +291,6 @@ pub(crate) fn hmac_sha256_hex(secret: &[u8], data: &str) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
-pub(crate) fn verify_hmac_sha256_hex(secret: &[u8], data: &str, expected_hex: &str) -> bool {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-    let Ok(expected) = hex::decode(expected_hex.trim()) else {
-        return false;
-    };
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("HMAC key");
-    mac.update(data.as_bytes());
-    mac.verify_slice(&expected).is_ok()
-}
-
 pub(crate) fn bool_to_sqlite(b: bool) -> i64 {
     if b { 1 } else { 0 }
 }

@@ -178,10 +178,17 @@ impl UpsPowerHidMonitor {
             UpsProtectionState::OnBatteryCheckpointTriggered => UpsUiAlertBannerDto {
                 visible: true,
                 severity: UpsAlertSeverity::WarningOnBattery,
-                headline_thai: format!(
-                    "แจ้งเตือนไฟดับ: กำลังใช้ไฟสำรองจาก UPS ({}%) — บันทึก WAL Checkpoint ลงดิสก์เรียบร้อยแล้ว",
-                    g.last_battery_charge_percent
-                ),
+                headline_thai: if ckpt_flushed {
+                    format!(
+                        "แจ้งเตือนไฟดับ: กำลังใช้ไฟสำรองจาก UPS ({}%) — บันทึก WAL Checkpoint ลงดิสก์เรียบร้อยแล้ว",
+                        g.last_battery_charge_percent
+                    )
+                } else {
+                    format!(
+                        "แจ้งเตือนไฟดับ: กำลังใช้ไฟสำรองจาก UPS ({}%) — กำลังลองบันทึก WAL Checkpoint ลงดิสก์ซ้ำ (ยังค้างอยู่)",
+                        g.last_battery_charge_percent
+                    )
+                },
                 battery_charge_percent: g.last_battery_charge_percent,
                 estimated_runtime_seconds: g.last_estimated_runtime_seconds,
                 wal_checkpoint_flushed: ckpt_flushed,

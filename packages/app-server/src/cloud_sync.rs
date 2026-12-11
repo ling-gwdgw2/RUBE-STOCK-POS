@@ -49,21 +49,106 @@ struct ActivePairingSession {
     expires_at_ms: i64,
 }
 
+fn is_trusted_cloud_domain(host: &str, extra_allowed_hosts: &[String]) -> bool {
+    if host.ends_with(".cloudfunctions.net")
+        || host.ends_with(".run.app")
+        || host.ends_with(".web.app")
+        || host.ends_with(".firebaseapp.com")
+        || host == "rubepos.com"
+        || host.ends_with(".rubepos.com")
+        || host == "rube-pos.app"
+        || host.ends_with(".rube-pos.app")
+    {
+        return true;
+    }
+    extra_allowed_hosts
+        .iter()
+        .any(|h| !h.trim().is_empty() && host.eq_ignore_ascii_case(h.trim()))
+}
+
+fn extract_extra_allowed_cloud_hosts(
+    web_portal_base_url: &str,
+    allowed_download_hosts: &[String],
+) -> Vec<String> {
+    let mut hosts: Vec<String> = allowed_download_hosts
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty() && h.parse::<std::net::IpAddr>().is_err())
+        .collect();
+    if let Ok(parsed) = reqwest::Url::parse(web_portal_base_url.trim()) {
+        if parsed.scheme() == "https" {
+            if let Some(h) = parsed.host_str() {
+                let lower = h.trim().to_ascii_lowercase();
+                if !lower.is_empty()
+                    && lower.parse::<std::net::IpAddr>().is_err()
+                    && lower != "localhost"
+                    && !lower.ends_with(".localhost")
+                    && !lower.ends_with(".local")
+                    && !lower.ends_with(".internal")
+                {
+                    hosts.push(lower);
+                }
+            }
+        }
+    }
+    hosts
+}
+
+/// R3-H06: Validates Cloud Companion API base URL against SSRF, credential smuggling,
+/// private/loopback/link-local IP targets, and unapproved third-party hosts.
 pub fn is_allowed_cloud_api_url(raw_url: &str, allow_local_loopback: bool) -> Result<(), String> {
+    is_allowed_cloud_api_url_with_extra_hosts(raw_url, allow_local_loopback, &[])
+}
+
+pub fn is_allowed_cloud_api_url_with_extra_hosts(
+    raw_url: &str,
+    allow_local_loopback: bool,
+    extra_allowed_hosts: &[String],
+) -> Result<(), String> {
     let parsed = reqwest::Url::parse(raw_url.trim())
         .map_err(|_| "Invalid Cloud API URL format".to_string())?;
-    let host = parsed
-        .host_str()
-        .unwrap_or("")
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Cloud API URL must not contain embedded credentials".to_string());
+    }
+    let raw_host = parsed.host_str().unwrap_or("").trim();
+    if raw_host.is_empty() {
+        return Err("Cloud API URL is missing host".to_string());
+    }
+    let bare_host = raw_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host)
         .to_ascii_lowercase();
-    let is_loopback = host == "127.0.0.1" || host == "localhost" || host == "[::1]";
-    if parsed.scheme() == "https" {
+    let is_loopback =
+        bare_host == "127.0.0.1" || bare_host == "localhost" || bare_host == "::1";
+    if allow_local_loopback && is_loopback && matches!(parsed.scheme(), "http" | "https") {
         return Ok(());
     }
-    if parsed.scheme() == "http" && allow_local_loopback && is_loopback {
-        return Ok(());
+    if parsed.scheme() != "https" {
+        return Err("Cloud API URL must use HTTPS".to_string());
     }
-    Err("Cloud API URL must use HTTPS".to_string())
+    if bare_host.parse::<std::net::IpAddr>().is_ok() {
+        return Err(format!(
+            "Cloud API URL host '{raw_host}' must be a trusted HTTPS domain (raw IP addresses are blocked)"
+        ));
+    }
+    if bare_host == "localhost"
+        || bare_host.ends_with(".localhost")
+        || bare_host.ends_with(".local")
+        || bare_host.ends_with(".internal")
+        || bare_host.ends_with(".lan")
+        || !bare_host.contains('.')
+    {
+        return Err(format!(
+            "Cloud API URL host '{raw_host}' points to a local/private network (SSRF blocked)"
+        ));
+    }
+    if !is_trusted_cloud_domain(&bare_host, extra_allowed_hosts) {
+        return Err(format!(
+            "Cloud API URL host '{raw_host}' is not in the trusted Cloud Companion domain allowlist"
+        ));
+    }
+    Ok(())
 }
 
 pub struct CloudSyncWorker {
@@ -202,7 +287,13 @@ impl CloudSyncWorker {
                 skipped_reason: Some("NOT_PAIRED".to_string()),
             });
         }
-        if let Err(err) = is_allowed_cloud_api_url(&cfg.api_base_url, self.allow_local_loopback) {
+        let extra_hosts =
+            extract_extra_allowed_cloud_hosts(&cfg.web_portal_base_url, &cfg.allowed_download_hosts);
+        if let Err(err) = is_allowed_cloud_api_url_with_extra_hosts(
+            &cfg.api_base_url,
+            self.allow_local_loopback,
+            &extra_hosts,
+        ) {
             return Ok(FlushOutboxResultDto {
                 attempted: 0,
                 delivered: 0,
@@ -344,7 +435,13 @@ impl CloudSyncWorker {
         business_profile: &str,
     ) -> Result<CloudPairingStartResponseDto, String> {
         let cfg = self.engine.get_cloud_config()?;
-        is_allowed_cloud_api_url(&cfg.api_base_url, self.allow_local_loopback)
+        let extra_hosts =
+            extract_extra_allowed_cloud_hosts(&cfg.web_portal_base_url, &cfg.allowed_download_hosts);
+        is_allowed_cloud_api_url_with_extra_hosts(
+            &cfg.api_base_url,
+            self.allow_local_loopback,
+            &extra_hosts,
+        )
             .map_err(|e| format!("HTTP 400 Bad Request: {e}"))?;
 
         let endpoint = format!(
@@ -460,7 +557,13 @@ impl CloudSyncWorker {
         }
 
         let cfg = self.engine.get_cloud_config()?;
-        is_allowed_cloud_api_url(&cfg.api_base_url, self.allow_local_loopback)
+        let extra_hosts =
+            extract_extra_allowed_cloud_hosts(&cfg.web_portal_base_url, &cfg.allowed_download_hosts);
+        is_allowed_cloud_api_url_with_extra_hosts(
+            &cfg.api_base_url,
+            self.allow_local_loopback,
+            &extra_hosts,
+        )
             .map_err(|e| format!("HTTP 400 Bad Request: {e}"))?;
 
         let endpoint = format!(
@@ -578,8 +681,17 @@ impl CloudSyncWorker {
         let token = self.engine.get_unsealed_cloud_terminal_token().ok().flatten();
 
         if let Some(tok) = token {
+            let extra_hosts = extract_extra_allowed_cloud_hosts(
+                &cfg.web_portal_base_url,
+                &cfg.allowed_download_hosts,
+            );
             if !cfg.api_base_url.trim().is_empty()
-                && is_allowed_cloud_api_url(&cfg.api_base_url, self.allow_local_loopback).is_ok()
+                && is_allowed_cloud_api_url_with_extra_hosts(
+                    &cfg.api_base_url,
+                    self.allow_local_loopback,
+                    &extra_hosts,
+                )
+                .is_ok()
             {
                 let endpoint = format!("{}/revokeTerminal", cfg.api_base_url.trim_end_matches('/'));
                 let _ = self

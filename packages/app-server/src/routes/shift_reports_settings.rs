@@ -1,8 +1,8 @@
 //! Modular Axum Routes: Shifts, Cash Drawer, Reports, Settings, Staff RBAC, USB Backup & UPS (`shift_reports_settings.rs`).
 
 use crate::auth_rbac::{
-    is_privileged_role, resolve_profile_feature_flags, sanitize_shift_for_role,
-    sanitize_z_report_for_role,
+    is_privileged_role, resolve_profile_feature_flags, sanitize_drawer_movement_for_role,
+    sanitize_drawer_movements_for_role, sanitize_shift_for_role, sanitize_z_report_for_role,
 };
 use crate::error_i18n::{ApiError, ApiResult};
 use crate::media_usb_reports::{
@@ -238,11 +238,43 @@ async fn cash_movement_handler(
         Some(&body.performed_by_user_id),
         "USR-CASHIER-01",
     );
+    let resolved_outlet = body
+        .expected_outlet_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&state.default_outlet_id)
+        .to_string();
+    let resolved_terminal = state.resolve_terminal_id(&headers, body.expected_terminal_id.as_deref());
+    if body.expected_outlet_id.is_none() {
+        body.expected_outlet_id = Some(resolved_outlet.clone());
+    }
+    if body.expected_terminal_id.is_none() {
+        body.expected_terminal_id = Some(resolved_terminal.clone());
+    }
+    if body.shift_id.trim().is_empty() {
+        let active = state
+            .ipc
+            .get_active_shift(&resolved_outlet, &resolved_terminal)
+            .map_err(|e| ApiError::from_message(e, locale))?
+            .ok_or_else(|| {
+                ApiError::from_message(
+                    "HTTP 409 Conflict: ไม่พบกะที่เปิดอยู่สำหรับทำรายการลิ้นชักเงินสด",
+                    locale,
+                )
+            })?;
+        body.shift_id = active.id;
+    }
     let mov = state
         .ipc
         .record_cash_drawer_movement(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "movement": mov })))
+    let mov_sanitized = sanitize_drawer_movement_for_role(
+        &mov,
+        session_user.as_ref(),
+        state.enforce_api_session_auth,
+    );
+    Ok(Json(serde_json::json!({ "ok": true, "movement": mov_sanitized })))
 }
 
 async fn list_cash_movements_handler(
@@ -265,10 +297,15 @@ async fn list_cash_movements_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let shift_id = q.get("shiftId").map(String::as_str).unwrap_or("");
-    let movements = state
+    let movements_raw = state
         .ipc
         .list_cash_drawer_movements(shift_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
+    let movements = sanitize_drawer_movements_for_role(
+        &movements_raw,
+        session_user.as_ref(),
+        state.enforce_api_session_auth,
+    );
     Ok(Json(serde_json::json!({ "movements": movements })))
 }
 
@@ -296,6 +333,14 @@ async fn close_blind_drop_handler(
         Some(&body.closed_by_user_id),
         "USR-CASHIER-01",
     );
+    // R3-H08: Bind expected outlet & terminal scope on blind drop close so a cashier
+    // cannot close a shift belonging to another outlet or terminal by guessing shiftId.
+    if body.expected_outlet_id.is_none() {
+        body.expected_outlet_id = Some(state.default_outlet_id.clone());
+    }
+    if body.expected_terminal_id.is_none() {
+        body.expected_terminal_id = Some(state.resolve_terminal_id(&headers, None));
+    }
     let shift_id = body.shift_id.clone();
     let closed_shift = state
         .ipc
@@ -325,16 +370,30 @@ async fn close_blind_drop_handler(
         .cloud_events
         .on_shift_closed(&closed_shift.outlet_id, &z, closed_by_name);
 
+    let can_view_backup_infra = (!state.enforce_api_session_auth && session_user.is_none())
+        || is_privileged_role(session_user.as_ref().map(|u| u.role));
     Ok(Json(serde_json::json!({
         "ok": true,
         "shift": closed_shift,
         "closedShift": closed_shift,
         "zReport": z_ui,
-        "usbBackup": backup_res.as_ref().map(|r| &r.usb_backup),
+        "usbBackup": if can_view_backup_infra {
+            serde_json::to_value(backup_res.as_ref().map(|r| &r.usb_backup)).unwrap_or(serde_json::Value::Null)
+        } else {
+            serde_json::Value::Null
+        },
         "usedFallbackLocal": backup_res.as_ref().map(|r| r.used_fallback_local).unwrap_or(false),
         "backupWarningThai": backup_res.as_ref().and_then(|r| r.backup_warning_thai.clone()),
-        "usbBackupConfig": state.usb_backup.get_config_status(false),
-        "usbBackups": state.usb_backup.list_backup_files(),
+        "usbBackupConfig": if can_view_backup_infra {
+            serde_json::to_value(state.usb_backup.get_config_status(false)).unwrap_or(serde_json::Value::Null)
+        } else {
+            serde_json::Value::Null
+        },
+        "usbBackups": if can_view_backup_infra {
+            serde_json::to_value(state.usb_backup.list_backup_files()).unwrap_or_else(|_| serde_json::json!([]))
+        } else {
+            serde_json::json!([])
+        },
     })))
 }
 
@@ -345,6 +404,9 @@ struct CloseAndReopenShiftBody {
     terminal_id: Option<String>,
     shift_id: Option<String>,
     counted_cash_satang: i64,
+    counted_foreign_thb_satang: Option<i64>,
+    counted_foreign_usd_satang: Option<i64>,
+    counted_cash_is_native_only: Option<bool>,
     closed_by_user_id: Option<String>,
     reopen_next_shift: Option<bool>,
     notes: Option<String>,
@@ -392,6 +454,9 @@ async fn close_and_reopen_shift_handler(
         .close_pos_shift_blind_drop(ClosePosShiftBlindDropInput {
             shift_id: shift_id.clone(),
             counted_cash_satang: body.counted_cash_satang,
+            counted_foreign_thb_satang: body.counted_foreign_thb_satang,
+            counted_foreign_usd_satang: body.counted_foreign_usd_satang,
+            counted_cash_is_native_only: body.counted_cash_is_native_only,
             closed_by_user_id: closed_by.clone(),
             notes: body.notes,
             expected_outlet_id: Some(outlet_id.clone()),
@@ -515,14 +580,17 @@ async fn reports_bundle_handler(
             )
         })
     });
-    let abb = state
-        .ipc
-        .generate_abb_sales_tax_report(outlet_id, range.as_ref())
-        .map_err(|e| ApiError::from_message(e, locale))?;
-    let abb_ui = format_abb_report_for_ui(&abb, &fiscal);
-
     let privileged = !state.enforce_api_session_auth
         || is_privileged_role(session_user.as_ref().map(|u| u.role));
+    let abb_ui = if privileged {
+        let abb = state
+            .ipc
+            .generate_abb_sales_tax_report(outlet_id, range.as_ref())
+            .map_err(|e| ApiError::from_message(e, locale))?;
+        Some(format_abb_report_for_ui(&abb, &fiscal))
+    } else {
+        None
+    };
     let valuation_ui = if privileged {
         state
             .ipc
@@ -855,13 +923,23 @@ async fn update_locale_handler(
     let session_user = state
         .resolve_session_user(&headers)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let actor = session_user
-        .as_ref()
-        .map(|u| u.id.as_str())
-        .unwrap_or("USR-OWNER-01");
+    // R3-H01: Require authenticated staff session before mutating store locale settings
+    state
+        .require_role(
+            session_user.as_ref(),
+            &[
+                UserRole::Owner,
+                UserRole::Manager,
+                UserRole::Cashier,
+                UserRole::Warehouse,
+                UserRole::Kitchen,
+            ],
+        )
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    let actor = state.authoritative_actor_id(session_user.as_ref(), None, "USR-OWNER-01");
     let fiscal = state
         .ipc
-        .update_ui_locale(Some(body.ui_locale), body.receipt_locale, actor)
+        .update_ui_locale(Some(body.ui_locale), body.receipt_locale, &actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
     Ok(Json(serde_json::json!({ "ok": true, "fiscalConfig": fiscal })))
 }
@@ -1158,11 +1236,15 @@ async fn post_ups_state_handler(
 
     let prev_ckpts = state.ups_monitor.get_emergency_checkpoint_count();
     let runtime_secs = body.estimated_runtime_seconds.unwrap_or(600);
-    let next_state = state.ups_monitor.handle_hid_power_report(UpsHidPowerReport {
+    let ups_mon = Arc::clone(&state.ups_monitor);
+    let report = UpsHidPowerReport {
         ac_present: body.ac_present,
         battery_charge_percent: body.battery_charge_percent,
         estimated_runtime_seconds: runtime_secs,
-    });
+    };
+    let next_state = tokio::task::spawn_blocking(move || ups_mon.handle_hid_power_report(report))
+        .await
+        .map_err(|e| ApiError::from_message(format!("HTTP 500 UPS state worker error: {e}"), locale))?;
     let new_ckpts = state.ups_monitor.get_emergency_checkpoint_count();
     let event = UpsPowerStateEvent {
         ac_present: body.ac_present,

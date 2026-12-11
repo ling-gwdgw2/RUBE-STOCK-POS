@@ -1808,58 +1808,65 @@
       };
     }
   }
+  var pollTrackedOrdersInFlight = false;
+  var loadMenuInFlight = false;
   async function pollTrackedOrders() {
-    if (BOOT.previewMode) return;
-    let changed = false;
-    if (state.menu && state.menu.signedTableValid && state.menu.lockedTableLabel && BOOT.initialToken) {
-      try {
-        let tblUrl = "/api/guest/table-orders?t=" + encodeURIComponent(state.menu.lockedTableLabel) + "&s=" + encodeURIComponent(BOOT.initialToken) + "&lang=" + encodeURIComponent(state.lang);
-        if (BOOT.outletId && BOOT.outletId !== "OUTLET-HQ") {
-          tblUrl += "&o=" + encodeURIComponent(BOOT.outletId);
-        }
-        const tRes = await fetch(tblUrl);
-        if (tRes.ok) {
-          const tData = await tRes.json();
-          if (tData.tableBillSummary) {
-            state.tableBillSummary = tData.tableBillSummary;
-            state.lastOrdersSyncIso = (/* @__PURE__ */ new Date()).toTimeString().slice(0, 8);
-            changed = true;
+    if (BOOT.previewMode || pollTrackedOrdersInFlight) return;
+    pollTrackedOrdersInFlight = true;
+    try {
+      let changed = false;
+      if (state.menu && state.menu.signedTableValid && state.menu.lockedTableLabel && BOOT.initialToken) {
+        try {
+          let tblUrl = "/api/guest/table-orders?t=" + encodeURIComponent(state.menu.lockedTableLabel) + "&s=" + encodeURIComponent(BOOT.initialToken) + "&lang=" + encodeURIComponent(state.lang);
+          if (BOOT.outletId && BOOT.outletId !== "OUTLET-HQ") {
+            tblUrl += "&o=" + encodeURIComponent(BOOT.outletId);
           }
-        } else if (tRes.status === 403) {
-          state.tableBillSummary = null;
-          await loadMenu({ silent: true });
-          return;
-        }
-      } catch (_e) {
-      }
-    }
-    for (let i = 0; i < state.trackedOrderIds.length; i++) {
-      const id = state.trackedOrderIds[i];
-      const existing = state.trackedOrders[id];
-      if (existing && (existing.status === "SERVED" || existing.status === "SETTLED" || existing.status === "REJECTED")) {
-        continue;
-      }
-      try {
-        const tok = state.trackedOrderTokens[id] || existing && existing.trackingToken || "";
-        let statusUrl = "/api/guest/order-status?id=" + encodeURIComponent(id);
-        if (tok) statusUrl += "&token=" + encodeURIComponent(tok);
-        if (BOOT.outletId && BOOT.outletId !== "OUTLET-HQ") {
-          statusUrl += "&o=" + encodeURIComponent(BOOT.outletId);
-        }
-        const res = await fetch(statusUrl);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.order) {
-            state.trackedOrders[id] = data.order;
-            changed = true;
+          const tRes = await fetch(tblUrl);
+          if (tRes.ok) {
+            const tData = await tRes.json();
+            if (tData.tableBillSummary) {
+              state.tableBillSummary = tData.tableBillSummary;
+              state.lastOrdersSyncIso = (/* @__PURE__ */ new Date()).toTimeString().slice(0, 8);
+              changed = true;
+            }
+          } else if (tRes.status === 403) {
+            state.tableBillSummary = null;
+            await loadMenu({ silent: true });
+            return;
           }
+        } catch (_e) {
         }
-      } catch (_e) {
       }
-    }
-    if (changed) {
-      renderTabs();
-      if (state.tab === "orders") renderOrdersTracker();
+      for (let i = 0; i < state.trackedOrderIds.length; i++) {
+        const id = state.trackedOrderIds[i];
+        const existing = state.trackedOrders[id];
+        if (existing && (existing.status === "SERVED" || existing.status === "SETTLED" || existing.status === "REJECTED")) {
+          continue;
+        }
+        try {
+          const tok = state.trackedOrderTokens[id] || existing && existing.trackingToken || "";
+          let statusUrl = "/api/guest/order-status?id=" + encodeURIComponent(id);
+          if (tok) statusUrl += "&token=" + encodeURIComponent(tok);
+          if (BOOT.outletId && BOOT.outletId !== "OUTLET-HQ") {
+            statusUrl += "&o=" + encodeURIComponent(BOOT.outletId);
+          }
+          const res = await fetch(statusUrl);
+          if (res.ok) {
+            const data = await res.json();
+            if (data.order) {
+              state.trackedOrders[id] = data.order;
+              changed = true;
+            }
+          }
+        } catch (_e) {
+        }
+      }
+      if (changed) {
+        renderTabs();
+        if (state.tab === "orders") renderOrdersTracker();
+      }
+    } finally {
+      pollTrackedOrdersInFlight = false;
     }
   }
   function applyLoadedMenuData(data) {
@@ -1919,6 +1926,8 @@
       return;
     }
     const silent = Boolean(opts && opts.silent);
+    if (silent && loadMenuInFlight) return;
+    loadMenuInFlight = true;
     try {
       const qs = new URLSearchParams();
       if (BOOT.outletId && BOOT.outletId !== "OUTLET-HQ") qs.set("o", BOOT.outletId);
@@ -1935,6 +1944,8 @@
       if (!silent) {
         setBanner(err && err.message ? err.message : L().loadError, "error", "");
       }
+    } finally {
+      loadMenuInFlight = false;
     }
   }
   document.querySelectorAll(".lang-btn").forEach(function(btn) {
@@ -2056,10 +2067,17 @@
   if (!BOOT.previewMode) {
     void pollTrackedOrders();
     window.setInterval(function() {
-      void pollTrackedOrders();
+      if (!document.hidden) void pollTrackedOrders();
     }, 4e3);
     window.setInterval(function() {
-      void loadMenu({ silent: true });
+      if (!document.hidden) void loadMenu({ silent: true });
     }, 25e3);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", function() {
+        if (!document.hidden) {
+          void pollTrackedOrders();
+        }
+      });
+    }
   }
 })();

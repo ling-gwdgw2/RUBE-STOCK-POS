@@ -13,7 +13,7 @@ use crate::repositories::types::{
     ConsumedComponentDto, KitchenOrderItemDto, KitchenOrderTicketDto, ProductionBuildResult,
 };
 use rube_shared_contracts::fixed_point::{
-    assert_positive_i64, MicroBaht, MilliUnit, Satang, SCALE_BASIS_POINTS, SCALE_MILLI,
+    assert_positive_i64, MicroBaht, MilliUnit, Satang, SCALE_MILLI,
 };
 use rube_shared_contracts::ipc_commands::{BomEdgeDto, ComponentRole};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -54,6 +54,7 @@ pub struct LiveRecipePreviewResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcknowledgeKdsOrderInput {
+    #[serde(default)]
     pub terminal_id: String,
     pub kitchen_order_id: String,
     pub new_status: String, // "PREPARING" | "READY" | "SERVED"
@@ -170,11 +171,40 @@ impl CoreEngine {
         component_variant_id: &str,
     ) -> Result<(), String> {
         self.pool.execute_write_immediate(|db| {
+            let parent_item_id: Option<String> = db
+                .query_row(
+                    "SELECT item_id FROM item_variants WHERE id = ?1",
+                    params![composite_variant_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
             db.execute(
                 "DELETE FROM item_components WHERE composite_variant_id = ?1 AND component_variant_id = ?2",
                 params![composite_variant_id, component_variant_id],
             )
             .map_err(|e| e.to_string())?;
+
+            if let Some(item_id) = parent_item_id {
+                let remaining_edges: i64 = db
+                    .query_row(
+                        "SELECT COUNT(*)
+                         FROM item_components ic
+                         JOIN item_variants v ON v.id = ic.composite_variant_id
+                         WHERE v.item_id = ?1",
+                        params![item_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                if remaining_edges == 0 {
+                    db.execute(
+                        "UPDATE items SET is_composite = 0 WHERE id = ?1",
+                        params![item_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
             Ok(())
         })
     }
@@ -200,107 +230,194 @@ impl CoreEngine {
             .unwrap_or_else(|| new_prefixed_id("BATCH"));
 
         self.pool.execute_write_immediate(|db| {
-            let direct_edges: Vec<(String, i64, i64)> = {
-                let mut stmt = db
-                    .prepare(
-                        "SELECT component_variant_id, quantity_milli, wastage_basis_points
-                         FROM item_components WHERE composite_variant_id = ?1",
-                    )
-                    .map_err(|e| e.to_string())?;
-                let rows = stmt
-                    .query_map(params![input.composite_variant_id], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                    })
-                    .map_err(|e| e.to_string())?;
-                let mut list = Vec::new();
-                for r in rows {
-                    list.push(r.map_err(|e| e.to_string())?);
-                }
-                list
+            let target_meta: Option<(String, bool)> = db
+                .query_row(
+                    "SELECT i.name, i.use_production
+                     FROM item_variants v
+                     JOIN items i ON i.id = v.item_id
+                     WHERE v.id = ?1",
+                    params![input.composite_variant_id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? == 1)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some((target_name, target_use_production)) = target_meta else {
+                return Err(format!(
+                    "HTTP 404 Pre-built composite variant not found: {}",
+                    input.composite_variant_id
+                ));
             };
-            if direct_edges.is_empty() {
+            if !target_use_production {
+                return Err(format!(
+                    "HTTP 400 Variant '{}' ({}) is not configured as a pre-built production item (use_production = 1 required)",
+                    input.composite_variant_id, target_name
+                ));
+            }
+
+            let all_edges = self.list_bom_edges_on_db(db)?;
+            let has_direct_edges = all_edges
+                .iter()
+                .any(|e| e.composite_variant_id == input.composite_variant_id);
+            if !has_direct_edges {
                 return Err(format!(
                     "HTTP 400 No BOM recipe edges defined for pre-built item '{}'",
                     input.composite_variant_id
                 ));
             }
 
-            let mut total_batch_cost_micro_times_milli: i128 = 0;
-            let mut consumed_components = Vec::new();
-
-            for (comp_id, qty_milli, waste_bps) in direct_edges {
-                let raw_needed = round_div_to_i64(
-                    (input.built_qty_milli as i128) * (qty_milli as i128),
-                    SCALE_MILLI,
-                )
-                .map_err(|e| e.to_string())?;
-                let waste_factor = SCALE_BASIS_POINTS + (waste_bps.max(0) as i128);
-                let consumed_qty_milli = round_div_to_i64(
-                    (raw_needed as i128) * waste_factor,
-                    SCALE_BASIS_POINTS,
-                )
-                .map_err(|e| e.to_string())?
-                .max(1);
-
-                let lvl: Option<(i64, i64)> = db
-                    .query_row(
-                        "SELECT COALESCE(il.in_stock_milli, 0),
+            let mut snap_map: HashMap<String, VariantStockSnapshot> = HashMap::new();
+            let mut stock_info_map: HashMap<String, (String, MilliUnit, MicroBaht, bool)> =
+                HashMap::new();
+            {
+                let mut stmt = db
+                    .prepare(
+                        "SELECT v.id, i.name, i.is_composite, i.use_production, COALESCE(i.track_stock, 1),
+                                COALESCE(il.in_stock_milli, 0),
                                 COALESCE(il.average_cost_micro_baht, v.default_purchase_cost_micro_baht, 0)
                          FROM item_variants v
-                         LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?1
-                         WHERE v.id = ?2",
-                        params![outlet_id, comp_id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
+                         JOIN items i ON i.id = v.item_id
+                         LEFT JOIN inventory_levels il ON il.variant_id = v.id AND il.outlet_id = ?1",
                     )
-                    .optional()
                     .map_err(|e| e.to_string())?;
-                let Some((stock_before, mac_micro)) = lvl else {
-                    return Err(format!("HTTP 404 Component variant not found: {comp_id}"));
+                let rows = stmt
+                    .query_map(params![outlet_id], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, i64>(2)? == 1,
+                            r.get::<_, i64>(3)? == 1,
+                            r.get::<_, i64>(4)? == 1,
+                            r.get::<_, MilliUnit>(5)?,
+                            r.get::<_, MicroBaht>(6)?,
+                        ))
+                    })
+                    .map_err(|e| e.to_string())?;
+                for r in rows {
+                    let (vid, name, is_comp, use_prod, track_stock, in_stock, mac) =
+                        r.map_err(|e| e.to_string())?;
+                    snap_map.insert(
+                        vid.clone(),
+                        VariantStockSnapshot {
+                            variant_id: vid.clone(),
+                            is_composite: is_comp,
+                            use_production: use_prod,
+                            average_cost_micro_baht: mac,
+                        },
+                    );
+                    stock_info_map.insert(vid, (name, in_stock, mac, track_stock));
+                }
+            }
+
+            // Expand recursively starting from target (setting use_production = false on root ONLY so
+            // multi-level sub-recipes expand while stopping at any child sub-node with use_production = true).
+            let root_for_build = VariantStockSnapshot {
+                variant_id: input.composite_variant_id.clone(),
+                is_composite: true,
+                use_production: false,
+                average_cost_micro_baht: snap_map
+                    .get(&input.composite_variant_id)
+                    .map(|s| s.average_cost_micro_baht)
+                    .unwrap_or(0),
+            };
+            let deds = compute_multilevel_bom_deductions(
+                &root_for_build,
+                input.built_qty_milli,
+                &[],
+                &snap_map,
+                &all_edges,
+            )
+            .map_err(|e| format!("HTTP 400 {e:?}"))?;
+
+            // Consolidate required quantities and enforce negative-stock guard BEFORE any mutation
+            let mut ordered_components: Vec<(String, MilliUnit, MicroBaht, bool)> = Vec::new();
+            for d in deds {
+                let consumed_qty_milli = -d.quantity_change_milli;
+                if consumed_qty_milli <= 0 {
+                    continue;
+                }
+                let Some((comp_name, stock_before, mac_micro, track_stock)) =
+                    stock_info_map.get(&d.variant_id)
+                else {
+                    return Err(format!("HTTP 404 Component variant not found: {}", d.variant_id));
                 };
-                let stock_after = stock_before - consumed_qty_milli;
+                if *track_stock && *stock_before < consumed_qty_milli {
+                    return Err(format!(
+                        "HTTP 409 Insufficient stock for component '{}' ({}): needed {}, available {}",
+                        comp_name, d.variant_id, consumed_qty_milli, stock_before
+                    ));
+                }
+                ordered_components.push((d.variant_id, consumed_qty_milli, *mac_micro, *track_stock));
+            }
+            if ordered_components.is_empty() {
+                return Err(format!(
+                    "HTTP 400 Production build for '{}' resolved to zero component consumption",
+                    input.composite_variant_id
+                ));
+            }
 
-                db.execute(
-                    "INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
-                     VALUES (?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(outlet_id, variant_id) DO UPDATE SET
-                       in_stock_milli = excluded.in_stock_milli,
-                       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-                    params![
-                        format!("INV-{outlet_id}-{comp_id}"),
-                        outlet_id,
-                        comp_id,
-                        stock_after,
-                        mac_micro
-                    ],
-                )
-                .map_err(|e| e.to_string())?;
+            let mut total_batch_cost_micro_times_milli: i128 = 0;
+            let mut consumed_components = Vec::with_capacity(ordered_components.len());
 
-                db.execute(
-                    "INSERT INTO inventory_transactions (
-                       id, outlet_id, variant_id, transaction_type, quantity_change_milli,
-                       stock_before_milli, stock_after_milli, unit_cost_micro_baht,
-                       reference_type, reference_id, performed_by
-                     ) VALUES (?1, ?2, ?3, 'PRODUCTION_BUILD', ?4, ?5, ?6, ?7, 'PRODUCTION_BATCH', ?8, ?9)",
-                    params![
-                        new_prefixed_id("TX"),
-                        outlet_id,
-                        comp_id,
-                        -consumed_qty_milli,
-                        stock_before,
-                        stock_after,
-                        mac_micro,
-                        batch_ref,
-                        input.performed_by_user_id
-                    ],
-                )
-                .map_err(|e| e.to_string())?;
+            for (comp_id, consumed_qty_milli, mac_micro, track_stock) in ordered_components {
+                if track_stock {
+                    let stock_before = stock_info_map
+                        .get(&comp_id)
+                        .map(|(_, s, _, _)| *s)
+                        .unwrap_or(0);
+                    let stock_after = stock_before
+                        .checked_sub(consumed_qty_milli)
+                        .ok_or_else(|| "HTTP 400 Stock subtraction underflow".to_string())?;
+                    if stock_after < 0 {
+                        return Err(format!(
+                            "HTTP 409 Insufficient stock for component '{comp_id}'"
+                        ));
+                    }
 
-                let component_cost_micro = round_div_to_i64(
-                    (consumed_qty_milli as i128) * (mac_micro as i128),
-                    SCALE_MILLI,
-                )
-                .map_err(|e| e.to_string())?;
-                total_batch_cost_micro_times_milli += (consumed_qty_milli as i128) * (mac_micro as i128);
+                    db.execute(
+                        "INSERT INTO inventory_levels (id, outlet_id, variant_id, in_stock_milli, average_cost_micro_baht)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(outlet_id, variant_id) DO UPDATE SET
+                           in_stock_milli = excluded.in_stock_milli,
+                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                        params![
+                            format!("INV-{outlet_id}-{comp_id}"),
+                            outlet_id,
+                            comp_id,
+                            stock_after,
+                            mac_micro
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                    db.execute(
+                        "INSERT INTO inventory_transactions (
+                           id, outlet_id, variant_id, transaction_type, quantity_change_milli,
+                           stock_before_milli, stock_after_milli, unit_cost_micro_baht,
+                           reference_type, reference_id, performed_by
+                         ) VALUES (?1, ?2, ?3, 'PRODUCTION_BUILD', ?4, ?5, ?6, ?7, 'PRODUCTION_BATCH', ?8, ?9)",
+                        params![
+                            new_prefixed_id("TX"),
+                            outlet_id,
+                            comp_id,
+                            -consumed_qty_milli,
+                            stock_before,
+                            stock_after,
+                            mac_micro,
+                            batch_ref,
+                            input.performed_by_user_id
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+
+                let prod_cost = (consumed_qty_milli as i128)
+                    .checked_mul(mac_micro as i128)
+                    .ok_or_else(|| "HTTP 400 Production cost overflow".to_string())?;
+                let component_cost_micro =
+                    round_div_to_i64(prod_cost, SCALE_MILLI).map_err(|e| e.to_string())?;
+                total_batch_cost_micro_times_milli = total_batch_cost_micro_times_milli
+                    .checked_add(prod_cost)
+                    .ok_or_else(|| "HTTP 400 Total batch cost overflow".to_string())?;
 
                 consumed_components.push(ConsumedComponentDto {
                     component_variant_id: comp_id,
@@ -325,7 +442,9 @@ impl CoreEngine {
                 .optional()
                 .map_err(|e| e.to_string())?;
             let (comp_before, comp_mac_before) = comp_lvl.unwrap_or((0, 0));
-            let new_composite_stock_milli = comp_before + input.built_qty_milli;
+            let new_composite_stock_milli = comp_before
+                .checked_add(input.built_qty_milli)
+                .ok_or_else(|| "HTTP 400 Composite stock overflow".to_string())?;
             let new_composite_mac_micro_baht = compute_new_mac(
                 comp_before,
                 comp_mac_before,

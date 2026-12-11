@@ -204,7 +204,8 @@ pub struct RenderedThaiAbbPrintJob {
 }
 
 /// Converts a real 1-bit monochrome packed bitmap (rendered from WebView2 HTML5 `<canvas>` OR headless Rust raster)
-/// into chunked `GS v 0` bands (`<= 8 KB`), `ESC J` whitespace feeds, `ESC p` drawer kick, and `GS V` cut.
+/// into chunked `GS v 0` bands (`<= 4 KB`, max 48 dots/band on 80mm = 3,464 bytes), `ESC J` whitespace feeds,
+/// `ESC p` drawer kick, and `GS V` cut.
 pub fn build_esc_pos_wire_job_from_1bit_bitmap(
     packed_monochrome_bitmap: &[u8],
     width_px: u16,
@@ -213,7 +214,7 @@ pub fn build_esc_pos_wire_job_from_1bit_bitmap(
     cut_paper: bool,
     formatted_text_lines: Vec<String>,
 ) -> Result<RenderedThaiAbbPrintJob, String> {
-    let packets = encode_chunked_raster_gs_v0(packed_monochrome_bitmap, width_px, height_px, 96)?;
+    let packets = encode_chunked_raster_gs_v0(packed_monochrome_bitmap, width_px, height_px, 48)?;
     let max_packet_byte_length = packets.iter().map(|p| p.raw_bytes.len()).max().unwrap_or(0);
 
     let mut wire = Vec::new();
@@ -538,16 +539,19 @@ pub fn render_thai_receipt_abb_esc_pos_job(
     let gap_before_idx = lines.len().saturating_sub(5);
     let (bitmap, total_height_px) =
         render_headless_text_lines_to_1bit_bitmap(&lines, width_px, Some(gap_before_idx))?;
-    let packets = encode_chunked_raster_gs_v0(&bitmap, width_px, total_height_px, 64)?;
+    // Max 48 dots/band: on 80mm (72 bytes/row) -> 8 + 72*48 = 3,464 bytes (< 4,096 byte printer RAM limit)
+    let packets = encode_chunked_raster_gs_v0(&bitmap, width_px, total_height_px, 48)?;
     let max_packet_byte_length = packets.iter().map(|p| p.raw_bytes.len()).max().unwrap_or(0);
 
     let mut wire = Vec::new();
+    wire.extend_from_slice(&ESC_POS_INIT);
     if input.kick_cash_drawer {
         wire.extend_from_slice(&ESC_POS_KICK_DRAWER);
     }
     for pkt in &packets {
         wire.extend_from_slice(&pkt.raw_bytes);
     }
+    wire.extend_from_slice(&ESC_POS_FEED_4_LINES);
     wire.extend_from_slice(&ESC_POS_CUT_PAPER);
 
     Ok(RenderedThaiAbbPrintJob {

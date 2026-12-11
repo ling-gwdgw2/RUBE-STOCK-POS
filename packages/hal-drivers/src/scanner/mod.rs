@@ -9,48 +9,73 @@ use rube_shared_contracts::fixed_point::{round_div_i128, MilliUnit, Satang};
 use rube_shared_contracts::hal_events::ScaleBarcodeMode;
 use serde::{Deserialize, Serialize};
 
-fn lookup_physical_code(code: &str) -> Option<char> {
+fn lookup_physical_code(code: &str) -> Option<(char, char)> {
+    // (unshifted_ascii, shifted_ascii) covering all US-ANSI printable ASCII (32..=126)
     match code {
-        "Digit0" | "Numpad0" => Some('0'),
-        "Digit1" | "Numpad1" => Some('1'),
-        "Digit2" | "Numpad2" => Some('2'),
-        "Digit3" | "Numpad3" => Some('3'),
-        "Digit4" | "Numpad4" => Some('4'),
-        "Digit5" | "Numpad5" => Some('5'),
-        "Digit6" | "Numpad6" => Some('6'),
-        "Digit7" | "Numpad7" => Some('7'),
-        "Digit8" | "Numpad8" => Some('8'),
-        "Digit9" | "Numpad9" => Some('9'),
-        "Minus" | "NumpadSubtract" => Some('-'),
-        "Period" => Some('.'),
-        "Slash" => Some('/'),
-        "Semicolon" => Some(';'),
-        "KeyA" => Some('A'),
-        "KeyB" => Some('B'),
-        "KeyC" => Some('C'),
-        "KeyD" => Some('D'),
-        "KeyE" => Some('E'),
-        "KeyF" => Some('F'),
-        "KeyG" => Some('G'),
-        "KeyH" => Some('H'),
-        "KeyI" => Some('I'),
-        "KeyJ" => Some('J'),
-        "KeyK" => Some('K'),
-        "KeyL" => Some('L'),
-        "KeyM" => Some('M'),
-        "KeyN" => Some('N'),
-        "KeyO" => Some('O'),
-        "KeyP" => Some('P'),
-        "KeyQ" => Some('Q'),
-        "KeyR" => Some('R'),
-        "KeyS" => Some('S'),
-        "KeyT" => Some('T'),
-        "KeyU" => Some('U'),
-        "KeyV" => Some('V'),
-        "KeyW" => Some('W'),
-        "KeyX" => Some('X'),
-        "KeyY" => Some('Y'),
-        "KeyZ" => Some('Z'),
+        "Digit0" => Some(('0', ')')),
+        "Digit1" => Some(('1', '!')),
+        "Digit2" => Some(('2', '@')),
+        "Digit3" => Some(('3', '#')),
+        "Digit4" => Some(('4', '$')),
+        "Digit5" => Some(('5', '%')),
+        "Digit6" => Some(('6', '^')),
+        "Digit7" => Some(('7', '&')),
+        "Digit8" => Some(('8', '*')),
+        "Digit9" => Some(('9', '(')),
+        "Numpad0" => Some(('0', '0')),
+        "Numpad1" => Some(('1', '1')),
+        "Numpad2" => Some(('2', '2')),
+        "Numpad3" => Some(('3', '3')),
+        "Numpad4" => Some(('4', '4')),
+        "Numpad5" => Some(('5', '5')),
+        "Numpad6" => Some(('6', '6')),
+        "Numpad7" => Some(('7', '7')),
+        "Numpad8" => Some(('8', '8')),
+        "Numpad9" => Some(('9', '9')),
+        "NumpadSubtract" => Some(('-', '-')),
+        "NumpadAdd" => Some(('+', '+')),
+        "NumpadMultiply" => Some(('*', '*')),
+        "NumpadDivide" => Some(('/', '/')),
+        "NumpadDecimal" => Some(('.', '.')),
+        "NumpadEqual" => Some(('=', '=')),
+        "Space" => Some((' ', ' ')),
+        "Backquote" => Some(('`', '~')),
+        "Minus" => Some(('-', '_')),
+        "Equal" => Some(('=', '+')),
+        "BracketLeft" => Some(('[', '{')),
+        "BracketRight" => Some((']', '}')),
+        "Backslash" | "IntlBackslash" => Some(('\\', '|')),
+        "Semicolon" => Some((';', ':')),
+        "Quote" => Some(('\'', '"')),
+        "Comma" => Some((',', '<')),
+        "Period" => Some(('.', '>')),
+        "Slash" => Some(('/', '?')),
+        "KeyA" => Some(('a', 'A')),
+        "KeyB" => Some(('b', 'B')),
+        "KeyC" => Some(('c', 'C')),
+        "KeyD" => Some(('d', 'D')),
+        "KeyE" => Some(('e', 'E')),
+        "KeyF" => Some(('f', 'F')),
+        "KeyG" => Some(('g', 'G')),
+        "KeyH" => Some(('h', 'H')),
+        "KeyI" => Some(('i', 'I')),
+        "KeyJ" => Some(('j', 'J')),
+        "KeyK" => Some(('k', 'K')),
+        "KeyL" => Some(('l', 'L')),
+        "KeyM" => Some(('m', 'M')),
+        "KeyN" => Some(('n', 'N')),
+        "KeyO" => Some(('o', 'O')),
+        "KeyP" => Some(('p', 'P')),
+        "KeyQ" => Some(('q', 'Q')),
+        "KeyR" => Some(('r', 'R')),
+        "KeyS" => Some(('s', 'S')),
+        "KeyT" => Some(('t', 'T')),
+        "KeyU" => Some(('u', 'U')),
+        "KeyV" => Some(('v', 'V')),
+        "KeyW" => Some(('w', 'W')),
+        "KeyX" => Some(('x', 'X')),
+        "KeyY" => Some(('y', 'Y')),
+        "KeyZ" => Some(('z', 'Z')),
         _ => None,
     }
 }
@@ -67,6 +92,8 @@ pub enum PhysicalKeyCodeEntry {
         code: String,
         #[serde(rename = "shiftKey", default)]
         shift_key: Option<bool>,
+        #[serde(rename = "capsLock", default)]
+        caps_lock: Option<bool>,
     },
 }
 
@@ -79,34 +106,50 @@ impl PhysicalKeyCodeEntry {
         Self::WithShift {
             code: code.into(),
             shift_key: Some(shift_key),
+            caps_lock: None,
+        }
+    }
+
+    pub fn with_modifiers(code: impl Into<String>, shift_key: bool, caps_lock: bool) -> Self {
+        Self::WithShift {
+            code: code.into(),
+            shift_key: Some(shift_key),
+            caps_lock: Some(caps_lock),
         }
     }
 }
 
-/// Maps a sequence of physical `KeyboardEvent.code` values to an ASCII barcode string,
-/// completely immune to Windows Thai Kedmanee/Pattachote keyboard layouts.
+/// Maps a sequence of physical `KeyboardEvent.code` values to an ASCII barcode/2D QR string,
+/// completely immune to Windows Thai Kedmanee/Pattachote and Lao keyboard layouts across all ASCII 32..=126.
 pub fn decode_physical_key_codes_to_barcode(codes: &[PhysicalKeyCodeEntry]) -> String {
     let mut result = String::with_capacity(codes.len());
     for entry in codes {
-        let (code, shift_key) = match entry {
-            PhysicalKeyCodeEntry::Code(c) => (c.as_str(), None),
-            PhysicalKeyCodeEntry::WithShift { code, shift_key } => (code.as_str(), *shift_key),
+        let (code, shift_key, caps_lock) = match entry {
+            PhysicalKeyCodeEntry::Code(c) => (c.as_str(), None, false),
+            PhysicalKeyCodeEntry::WithShift {
+                code,
+                shift_key,
+                caps_lock,
+            } => (code.as_str(), *shift_key, caps_lock.unwrap_or(false)),
         };
         if code == "Enter" || code == "NumpadEnter" {
             break;
         }
-        let Some(mapped) = lookup_physical_code(code) else {
+        let Some((unshifted, shifted)) = lookup_physical_code(code) else {
             continue;
         };
-        if code == "Minus" && shift_key == Some(true) {
-            result.push('_');
-        } else if code.starts_with("Key") {
+        if code.starts_with("Key") {
             match shift_key {
-                Some(true) | None => result.push(mapped),
-                Some(false) => result.push(mapped.to_ascii_lowercase()),
+                None => result.push(shifted), // Backward-compatible uppercase 1D barcode mode
+                Some(shift) => {
+                    let is_upper = shift ^ caps_lock;
+                    result.push(if is_upper { shifted } else { unshifted });
+                }
             }
+        } else if shift_key == Some(true) {
+            result.push(shifted);
         } else {
-            result.push(mapped);
+            result.push(unshifted);
         }
     }
     result
@@ -199,18 +242,34 @@ pub fn extract_scale_plu5_from_sku(sku_or_plu: &str) -> String {
     format!("{tail:0>5}")
 }
 
-/// Matches a catalog variant against the 5-digit PLU parsed from a Scale EAN-13 barcode.
+/// Matches a catalog variant against the 5-digit PLU parsed from a Scale EAN-13 barcode
+/// using strict PLU / padded SKU equality (never arbitrary mid-barcode substring `.contains()`).
 pub fn matches_scale_barcode_plu(sku: &str, barcode: Option<&str>, parsed_plu5: &str) -> bool {
     if parsed_plu5.len() != 5 || !parsed_plu5.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    if sku == parsed_plu5 || sku.ends_with(parsed_plu5) {
+    let clean_sku = sku.trim();
+    if clean_sku == parsed_plu5 {
         return true;
     }
-    if barcode.map(|b| b.contains(parsed_plu5)).unwrap_or(false) {
-        return true;
+    if let Some(bc) = barcode.map(str::trim).filter(|s| !s.is_empty()) {
+        if bc == parsed_plu5 {
+            return true;
+        }
+        // Match explicit 13-digit scale barcode templates (`20..29` + 5-digit PLU)
+        if bc.len() == 13
+            && bc.bytes().all(|b| b.is_ascii_digit())
+            && matches!(bc[0..2].parse::<u32>(), Ok(20..=29))
+            && &bc[2..7] == parsed_plu5
+        {
+            return true;
+        }
+        // Match short internal PLU barcodes (<= 8 digits) ending with the exact 5-digit PLU
+        if bc.len() <= 8 && bc.bytes().all(|b| b.is_ascii_digit()) && bc.ends_with(parsed_plu5) {
+            return true;
+        }
     }
-    let derived = extract_scale_plu5_from_sku(sku);
+    let derived = extract_scale_plu5_from_sku(clean_sku);
     !derived.is_empty() && derived == parsed_plu5
 }
 

@@ -499,10 +499,10 @@ export function parseMoneyInputToMinor(
  * Formats a basis-points VAT rate (`700` -> `"7"`, `1000` -> `"10"`, `750` -> `"7.5"`).
  */
 export function formatVatRatePercent(vatRateBps: BasisPoints): string {
-  const abs = Math.max(0, Math.round(vatRateBps));
-  const whole = Math.floor(abs / 100);
-  const rem = abs % 100;
-  if (rem === 0) return String(whole);
+  const n = BigInt(Math.max(0, Math.trunc(vatRateBps)));
+  const whole = n / 100n;
+  const rem = n % 100n;
+  if (rem === 0n) return String(whole);
   return `${whole}.${String(rem).padStart(2, '0').replace(/0+$/, '')}`;
 }
 
@@ -638,8 +638,15 @@ export function normalizeFxRatesConfig(
   const base: FxRatesConfigDto = { ...DEFAULT_FX_RATES_CONFIG };
   if (raw && typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
-    const rawThb = Math.round(Number(obj.thbToLakRate));
-    const rawUsd = Math.round(Number(obj.usdToLakRate));
+    const parseFxInt = (v: unknown): number => {
+      if (typeof v === 'number' && Number.isSafeInteger(v)) return v;
+      if (typeof v === 'string' && /^\d+$/.test(v.trim())) {
+        return Number.parseInt(v.trim(), 10);
+      }
+      return Number.NaN;
+    };
+    const rawThb = parseFxInt(obj.thbToLakRate);
+    const rawUsd = parseFxInt(obj.usdToLakRate);
     if (Number.isSafeInteger(rawThb) && rawThb >= 1 && rawThb <= 10_000_000) {
       base.thbToLakRate = rawThb;
     }
@@ -689,6 +696,29 @@ export function foreignMinorToBaseLakMinor(
   if (foreignMinor === 0) return 0;
   const wholeLak = roundDivBigInt(BigInt(foreignMinor) * BigInt(rateWholeLakPerUnit), 100n);
   return toSafeFixedPointNumber(wholeLak * 100n, 'foreignMinorToBaseLakMinor');
+}
+
+/**
+ * Computes exact rounded LAK change due (`x100` minor units) for a foreign cash tender,
+ * matching Rust `sales_shift.rs` (`cashRoundingStepMajor` physical banknote rounding).
+ */
+export function computeFxCashChangeBaseLakMinor(
+  equivalentBaseLakMinor: Satang,
+  amountDueNowLakMinor: Satang,
+  cashRoundingStepMajor: CashRoundingStepMajor | number = 0
+): Satang {
+  const eq = BigInt(Math.max(0, Math.trunc(equivalentBaseLakMinor)));
+  const due = BigInt(Math.max(0, Math.trunc(amountDueNowLakMinor)));
+  if (eq <= due) return 0;
+  const rawChange = eq - due;
+  const stepMajor = normalizeCashRoundingStepMajor(cashRoundingStepMajor);
+  if (stepMajor > 0 && rawChange > 0n) {
+    const stepMinor = BigInt(stepMajor) * 100n;
+    const roundedSteps = roundDivBigInt(rawChange, stepMinor);
+    const rounded = roundedSteps * stepMinor;
+    return toSafeFixedPointNumber(rounded > eq ? eq : rounded, 'computeFxCashChangeBaseLakMinor');
+  }
+  return toSafeFixedPointNumber(rawChange, 'computeFxCashChangeBaseLakMinor');
 }
 
 /**

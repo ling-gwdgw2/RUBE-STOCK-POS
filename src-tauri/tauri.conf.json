@@ -10,10 +10,11 @@
     "frontendDist": "../packages/ui-presentation/dist"
   },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": "default-src 'self' http://rubeipc.localhost rubeipc://localhost data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://rubeipc.localhost rubeipc://localhost data: blob:; font-src 'self' http://rubeipc.localhost rubeipc://localhost data:; connect-src 'self' http://rubeipc.localhost rubeipc://localhost http://127.0.0.1:*; frame-src 'self' http://rubeipc.localhost rubeipc://localhost blob: data:; object-src 'none'; base-uri 'self'"
+      "csp": "default-src 'self' http://rubeipc.localhost rubeipc://localhost data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://rubeipc.localhost rubeipc://localhost data: blob:; font-src 'self' http://rubeipc.localhost rubeipc://localhost data:; connect-src 'self' http://rubeipc.localhost rubeipc://localhost; frame-src 'self' http://rubeipc.localhost rubeipc://localhost blob: data:; object-src 'none'; base-uri 'self'",
+      "devCsp": "default-src 'self' http://rubeipc.localhost rubeipc://localhost http://localhost:5173 data: blob:; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline'; img-src 'self' http://rubeipc.localhost rubeipc://localhost http://127.0.0.1:* data: blob:; font-src 'self' http://rubeipc.localhost rubeipc://localhost data:; connect-src 'self' http://rubeipc.localhost rubeipc://localhost http://127.0.0.1:* ws://localhost:5173; frame-src 'self' http://rubeipc.localhost rubeipc://localhost blob: data:; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

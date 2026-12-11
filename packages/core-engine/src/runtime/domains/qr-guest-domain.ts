@@ -129,19 +129,22 @@ export class QrGuestDomain {
     const row = db.prepare(`SELECT value FROM store_config WHERE key = ?`).get(key) as
       | { value?: string }
       | undefined;
-    if (!row?.value) return {};
+    if (!row?.value || !row.value.trim()) return {};
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(row.value) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<
-          string,
-          { tableLabel: string; sessionNonce: string; openedByName: string; openedAtIso: string }
-        >;
-      }
-    } catch {
-      // ignore corrupted fallback
+      parsed = JSON.parse(row.value) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Corrupted store_config JSON for key '${key}': ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`Corrupted store_config JSON for key '${key}': expected JSON object`);
+    }
+    return parsed as Record<
+      string,
+      { tableLabel: string; sessionNonce: string; openedByName: string; openedAtIso: string }
+    >;
   }
 
   private writeTableSessionsMapOnDb(
@@ -307,13 +310,19 @@ export class QrGuestDomain {
     const row = db.prepare(`SELECT value FROM store_config WHERE key = ?`).get(key) as
       | { value?: string }
       | undefined;
-    if (!row?.value) return [];
+    if (!row?.value || !row.value.trim()) return [];
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(row.value) as unknown;
-      return Array.isArray(parsed) ? (parsed as GuestOrderRecordDto[]) : [];
-    } catch {
-      return [];
+      parsed = JSON.parse(row.value) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Corrupted store_config JSON for key '${key}': ${err instanceof Error ? err.message : String(err)}`
+      );
     }
+    if (!Array.isArray(parsed)) {
+      throw new Error(`Corrupted store_config JSON for key '${key}': expected JSON array`);
+    }
+    return parsed as GuestOrderRecordDto[];
   }
 
   public writeGuestOrdersOnDb(
@@ -1341,13 +1350,19 @@ export class QrGuestDomain {
     const row = db.prepare(`SELECT value FROM store_config WHERE key = ?`).get(key) as
       | { value?: string }
       | undefined;
-    if (!row?.value) return [];
+    if (!row?.value || !row.value.trim()) return [];
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(row.value) as unknown;
-      return Array.isArray(parsed) ? (parsed as GuestServiceCallDto[]) : [];
-    } catch {
-      return [];
+      parsed = JSON.parse(row.value) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Corrupted store_config JSON for key '${key}': ${err instanceof Error ? err.message : String(err)}`
+      );
     }
+    if (!Array.isArray(parsed)) {
+      throw new Error(`Corrupted store_config JSON for key '${key}': expected JSON array`);
+    }
+    return parsed as GuestServiceCallDto[];
   }
 
   private writeServiceCallsOnDb(

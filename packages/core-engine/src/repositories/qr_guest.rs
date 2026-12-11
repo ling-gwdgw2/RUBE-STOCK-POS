@@ -132,7 +132,8 @@ fn build_table_nfc_url(base_url: &str, table_label: &str, token: &str, outlet_id
 
 fn new_hex_nonce_16() -> String {
     let mut bytes = [0u8; 8];
-    let _ = getrandom::getrandom(&mut bytes);
+    getrandom::getrandom(&mut bytes)
+        .expect("OS CSPRNG failure while generating table QR session nonce");
     hex::encode(bytes)
 }
 
@@ -239,21 +240,22 @@ impl CoreEngine {
         &self,
         db: &Connection,
         outlet_id: &str,
-    ) -> BTreeMap<String, StoredTableSession> {
+    ) -> Result<BTreeMap<String, StoredTableSession>, String> {
         let key = format!("qr_table_sessions_{outlet_id}");
         let raw: Option<String> = db
             .query_row("SELECT value FROM store_config WHERE key = ?1", params![key], |r| {
                 r.get(0)
             })
             .optional()
-            .ok()
-            .flatten();
-        if let Some(json) = raw {
-            if let Ok(map) = serde_json::from_str::<BTreeMap<String, StoredTableSession>>(&json) {
-                return map;
-            }
+            .map_err(|e| e.to_string())?;
+        let Some(json) = raw else {
+            return Ok(BTreeMap::new());
+        };
+        if json.trim().is_empty() {
+            return Ok(BTreeMap::new());
         }
-        BTreeMap::new()
+        serde_json::from_str::<BTreeMap<String, StoredTableSession>>(&json)
+            .map_err(|e| format!("Corrupted store_config JSON for key '{key}': {e}"))
     }
 
     fn write_table_sessions_map_on_db(
@@ -305,7 +307,7 @@ impl CoreEngine {
 
         let cfg = self.pool.execute_write_immediate(|db| {
             let qr_cfg = self.get_qr_ordering_config_on_db(db);
-            let mut map = self.read_table_sessions_map_on_db(db, &outlet_id);
+            let mut map = self.read_table_sessions_map_on_db(db, &outlet_id)?;
             map.insert(
                 clean_table.to_ascii_uppercase(),
                 StoredTableSession {
@@ -356,7 +358,7 @@ impl CoreEngine {
     ) -> Result<Vec<TableQrSessionDto>, String> {
         self.pool.execute_read(|db| {
             let cfg = self.get_qr_ordering_config_on_db(db);
-            let map = self.read_table_sessions_map_on_db(db, outlet_id);
+            let map = self.read_table_sessions_map_on_db(db, outlet_id)?;
             let default_base = format!("http://127.0.0.1:{}", cfg.port);
             let effective_base = base_url.unwrap_or(&default_base).trim_end_matches('/');
             let wifi = build_wifi_qr_payload(&cfg.wifi_ssid, &cfg.wifi_password, cfg.wifi_security);
@@ -413,7 +415,7 @@ impl CoreEngine {
             actor_user_id.trim()
         };
         self.pool.execute_write_immediate(|db| {
-            let mut map = self.read_table_sessions_map_on_db(db, outlet_id);
+            let mut map = self.read_table_sessions_map_on_db(db, outlet_id)?;
             let removed = map.remove(&clean_table.to_ascii_uppercase()).is_some();
             if removed {
                 self.write_table_sessions_map_on_db(db, outlet_id, &map, actor)?;
@@ -468,7 +470,13 @@ impl CoreEngine {
                 session_nonce: None,
             };
         }
-        let map = self.read_table_sessions_map_on_db(db, outlet_id);
+        let Ok(map) = self.read_table_sessions_map_on_db(db, outlet_id) else {
+            return VerifyTableQrTokenResult {
+                valid: false,
+                expired: true,
+                session_nonce: None,
+            };
+        };
         match map.get(&clean_table.to_ascii_uppercase()) {
             Some(sess) if sess.session_nonce == nonce => VerifyTableQrTokenResult {
                 valid: true,
@@ -508,7 +516,11 @@ impl CoreEngine {
         let Some(json) = raw else {
             return Ok(Vec::new());
         };
-        Ok(serde_json::from_str::<Vec<GuestOrderRecordDto>>(&json).unwrap_or_default())
+        if json.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        serde_json::from_str::<Vec<GuestOrderRecordDto>>(&json)
+            .map_err(|e| format!("Corrupted store_config JSON for key '{key}': {e}"))
     }
 
     pub(crate) fn write_guest_orders_on_db(
@@ -519,12 +531,31 @@ impl CoreEngine {
         actor_user_id: &str,
     ) -> Result<(), String> {
         let key = format!("qr_guest_orders_{outlet_id}");
-        let trimmed: &[GuestOrderRecordDto] = if orders.len() > 200 {
-            &orders[..200]
+        // R1-M03: Partition active guest orders before capping to 200 so active kitchen/table orders are never truncated
+        let json = if orders.len() > 200 {
+            let mut active: Vec<&GuestOrderRecordDto> = Vec::new();
+            let mut terminal: Vec<&GuestOrderRecordDto> = Vec::new();
+            for o in orders {
+                if matches!(
+                    o.status,
+                    QrGuestOrderStatus::Served
+                        | QrGuestOrderStatus::Settled
+                        | QrGuestOrderStatus::Rejected
+                ) {
+                    terminal.push(o);
+                } else {
+                    active.push(o);
+                }
+            }
+            let terminal_keep = 200usize.saturating_sub(active.len());
+            let mut retained: Vec<&GuestOrderRecordDto> =
+                Vec::with_capacity(active.len() + terminal_keep.min(terminal.len()));
+            retained.extend(active);
+            retained.extend(terminal.into_iter().take(terminal_keep));
+            serde_json::to_string(&retained).map_err(|e| e.to_string())?
         } else {
-            orders
+            serde_json::to_string(orders).map_err(|e| e.to_string())?
         };
-        let json = serde_json::to_string(trimmed).map_err(|e| e.to_string())?;
         db.execute(
             "INSERT INTO store_config (key, value, is_protected, updated_by, updated_at)
              VALUES (?1, ?2, 0, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -1130,7 +1161,7 @@ impl CoreEngine {
     fn validate_modifier_selections_on_db(
         &self,
         db: &Connection,
-        is_composite_item: bool,
+        _is_composite_item: bool,
         selected_mod_ids: &[String],
         item_id: &str,
     ) -> Result<Vec<(String, String, Satang)>, String> {
@@ -1220,7 +1251,8 @@ impl CoreEngine {
                     ));
                 }
             }
-            let enforce_req = allowed_set.is_some() || is_composite_item;
+            // R1-M05: Only enforce required modifier groups that are actually bound to this item
+            let enforce_req = allowed_set.is_some();
             if enforce_req && min_sel > 0 && mods_count > 0 && count < min_sel {
                 return Err(format!(
                     "HTTP 400 กรุณาเลือก \"{g_name}\" อย่างน้อย {min_sel} รายการ"
@@ -1729,9 +1761,14 @@ impl CoreEngine {
             })
             .optional()
             .map_err(|e| e.to_string())?;
-        Ok(raw
-            .and_then(|j| serde_json::from_str::<Vec<GuestServiceCallDto>>(&j).ok())
-            .unwrap_or_default())
+        let Some(json) = raw else {
+            return Ok(Vec::new());
+        };
+        if json.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        serde_json::from_str::<Vec<GuestServiceCallDto>>(&json)
+            .map_err(|e| format!("Corrupted store_config JSON for key '{key}': {e}"))
     }
 
     fn write_service_calls_on_db(
@@ -1777,7 +1814,7 @@ impl CoreEngine {
         };
 
         self.pool.execute_write_immediate(|db| {
-            let mut map = self.read_table_sessions_map_on_db(db, outlet_id);
+            let mut map = self.read_table_sessions_map_on_db(db, outlet_id)?;
             let revoked_session = map.remove(&clean_table.to_ascii_uppercase()).is_some();
             if revoked_session {
                 self.write_table_sessions_map_on_db(db, outlet_id, &map, actor)?;

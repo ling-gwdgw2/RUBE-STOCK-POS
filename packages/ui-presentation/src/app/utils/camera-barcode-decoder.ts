@@ -50,7 +50,7 @@ async function createNativeBarcodeDetectorIfSupported(): Promise<NativeBarcodeDe
     let formats = TARGET_NATIVE_FORMATS;
     if (typeof Ctor.getSupportedFormats === 'function') {
       const supported = await Ctor.getSupportedFormats().catch((): string[] => []);
-      if (Array.isArray(supported) && supported.length > 0) {
+      if (Array.isArray(supported)) {
         const filtered = TARGET_NATIVE_FORMATS.filter((f) => supported.includes(f));
         if (filtered.length === 0) return null;
         formats = filtered;

@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [4.0.0] - 2026-12-11
+
+### Pure Native Rust + SQLCipher 4.x Single-Binary Architecture & Audit Hardening
+
+#### Added
+- **Pure-Rust Embedded App Server (`packages/app-server`) & Tauri v2 `rubeipc://` Bridge (`src-tauri`)**:
+  - รวม backend ทั้งระบบเป็น Pure Native Rust (`axum` + `tokio` + `rusqlite` static `bundled-sqlcipher`) โดยฝัง `rube-app-server` เข้าไปในไบนารี Desktop ผ่าน custom URI scheme `rubeipc://` (**Zero Node.js runtime**, **Zero localhost `:4173` exposure** ในโหมด Desktop, **Zero DevTools**, `sourcemap: false`)
+  - เพิ่มไบนารี Standalone Linux/Dev Headless Server (`rube-pos-headless`) พร้อมชุดทดสอบ Black-Box HTTP E2E ([rust-headless-blackbox.test.ts](tests/e2e-integration/rust-headless-blackbox.test.ts))
+- **SQLite Migration `0004_ar_active_slip_locks.sql` & Multi-Migration Checksum Locks**:
+  - แยกตาราง `ar_active_slip_locks` พร้อมคง immutable triggers บน `ar_payment_legs` เพื่อให้สลิป AR ที่ถูก Reverse ปลดล็อกและนำกลับมาใช้ใหม่ได้ถูกต้องโดยยังคงป้องกันสลิปซ้ำ (`HTTP 409`)
+  - ขยาย `scripts/verify-schema-checksum.mjs` และ `scripts/verify-pr-gatekeeping.mjs` ให้ล็อก SHA-256 + จำนวนตาราง/trigger ครบทั้ง 4 migrations (`0001..0004`), ตรวจ SQLCipher ข้ามทุก member `Cargo.toml` + `Cargo.lock`, และตรวจ byte-parity ของ embedded assets (`packages/app-server/assets/`)
+- **Cross-Language Golden Contract Parity (`packages/shared-contracts/golden-contracts.json`)**:
+  - เพิ่มชุดทดสอบ Golden JSON parity ข้าม Rust ↔ TypeScript ครบทั้ง 11 โมดูล (`shared-contracts-golden-parity.test.ts` + `packages/shared-contracts/src/lib.rs`)
+- **Live Browser E2E Coverage Report ([docs/LIVE_BROWSER_E2E_REPORT.md](docs/LIVE_BROWSER_E2E_REPORT.md))**:
+  - บันทึกผลทดสอบใช้งานจริงบน Chrome ครบ 2 รอบใหญ่ (5 Browser Sessions) ข้ามทั้ง 4 โปรไฟล์ธุรกิจในโหมด สปป.ลาว (`LA / LAK ₭`) พร้อมสรุปความครอบคลุมทั้ง 86 ฟังก์ชันใน 11 ระบบ
+
+#### Security & Audit Remediation (Sprint 1–3 & Teamwork Audit Sprint A–E — 65/65 Complete)
+- **Auth, RBAC & Override Hardening**: บังคับ `OVERRIDE` token ต้องระบุ `overrideScope` แบบ fail-closed (`CRIT-01`), Real Argon2id/scrypt PIN hashing, persistent PIN lockout exponential backoff, session revocation cutoff, และ RBAC redaction ครบทุก endpoint
+- **LAN Cluster & TLS 1.3**: Persistent sealed Cluster Root CA + dynamic SAN refresh (`CRIT-02`), Heartbeat `peer_role == LEADER` guard + `/api/cluster/recover-quarantine` (`CRIT-03`), 5-minute TTL / 5-failure auto-close บน Pairing PIN, และ TLS 1.3-only + HttpOnly cookie สำหรับ Staff Scanner
+- **HAL, Printer, UPS & Installer**: ปิด SSRF บน Printer TCP `:9100` และ Cloud Sync, ตรวจ `paperWidthPx` ก่อน commit, ล็อก UPS Low-Battery Read-Only Lock ครอบคลุมทุก write route, และเปลี่ยนการสร้างทางลัดใน `scripts/build-desktop-installer.ts` เป็น Win32 COM `IShellLinkW` + `IPersistFile` (Zero `powershell.exe`)
+
+#### Fixed (Live Chrome Deep E2E Pass 1 & Pass 2 — 19 Bugs + UX Fixes)
+- **Onboarding & Cold Unauthenticated Boot**: อนุญาต `GET /api/printer/windows-list` ก่อน onboard, เพิ่ม safe fallback fields ใน unauthenticated `/api/bootstrap` + React guards ป้องกันหน้าขาวเมื่อ reload ตอนล็อก PIN
+- **POS, FX Multi-Currency & Shift Drawer**: แก้สูตรพรีวิวเงินทอน `FX THB → LAK` (`computeFxCashChangeBaseLakMinor`), ใส่ `#[serde(default)]` + active shift auto-resolve ให้ `/api/shift/cash-movement`, และแก้ `list_cash_drawer_movements` ให้คำนวณยอดเข้าลิ้นชักจาก `cash_tendered_satang - COALESCE(change_given_satang, 0)` ให้ตรงยอดจริงหลังปัดเศษ `LAK` (`584,500 ₭`)
+- **KDS, BOM Studio & Guest QR (`:4174`)**: แก้ `HTTP 422` บน `/api/kds/bump` และ `/api/warehouse/bom-preview`, อนุญาต CORS เฉพาะ static `/fonts/*` สำหรับ iframe preview, คืน `tableSessions`/`serviceCalls`/`pendingCount`/`status` ครบใน `/api/qr-ordering/config` และ `/orders`, และกระจายฟิลด์ `heldBillId`/`kdsSequenceIds`/`order` ไว้ระดับ top-level ใน `/api/qr-ordering/orders/accept`
+- **Warehouse & Construction B2B/AR**: ใส่ `#[serde(default)]`/defaults/aliases ให้ `PO Preview`, `Receive PO`, `Stocktake`, `Register Outlet` (`OUTLET-{CODE}`), `Adjust Stock` (`reason` → `notes`), `Transfer Dispatch` (`transfer_number`, `dispatchedByUserId`) และ `Transfer Receive`; ให้ `create_ar_billing_statement` เลือกบิล `OPEN`/`PARTIAL` อัตโนมัติเมื่อ `ar_invoice_ids` ว่าง; รองรับรูปแบบ UI total-settled `3% WHT` + `LAK` step rounding บน `record_ar_payment`; กัน modal scanner listener ไม่ให้กลืนตัวอักษรในฟอร์มปกติ; และยกระดับ Toast container เป็น `z-[120]`
+
+---
+
 ## [3.1.0] - 2026-11-05
 
 ### Architectural Hardening & Production Upgrades (Specification v3.0 -> v3.1)

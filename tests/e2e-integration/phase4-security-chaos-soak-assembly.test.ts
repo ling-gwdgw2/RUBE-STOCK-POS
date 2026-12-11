@@ -55,7 +55,7 @@ describe('Phase 4: Dual-KEK Keystore Recovery, Polymorphic HMAC Guard & Chaos So
       assert.equal(manifest.schemaVersion, 1);
       assert.equal(manifest.keyId, 'KEY-PROD-HQ-01');
       assert.equal(manifest.dpapiSlot.algorithm, 'DPAPI-AES256-GCM');
-      assert.equal(manifest.argon2RecoverySlot.algorithm, 'ARGON2ID-KDF-AES256-GCM');
+      assert.equal(manifest.argon2RecoverySlot.algorithm, 'SCRYPT-KDF-AES256-GCM');
 
       // Step 2: Unattended Morning Boot on Original Machine A succeeds
       const bootA = securityView.bootUnattendedWithDpapi(manifestPath, originalMachineDpapi);

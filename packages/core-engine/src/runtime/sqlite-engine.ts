@@ -11,9 +11,10 @@ import {
   createHash,
   randomBytes,
 } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import {
   type BasisPoints,
   type MicroBaht,
@@ -148,9 +149,10 @@ export class SqliteReadWritePoolEngine {
   private closed = false;
 
   /**
-   * BUG-19 Transparency (Decision #3): Node.js built-in `node:sqlite` does not bundle SQLCipher,
-   * so `PRAGMA key` is ignored on the live `.db` file while automated backups ARE encrypted with
-   * AES-256-GCM (`RUBE-ENC-V1`).
+   * LEGACY NODE/TS TEST & PARITY RUNTIME ONLY (`R1-L01`):
+   * Production RUBE-STOCK-POS v4.0 runs Pure Native Rust (`packages/core-engine`) with static SQLCipher 4.x.
+   * Node.js built-in `node:sqlite` does not bundle SQLCipher, so `PRAGMA key` is ignored on the live `.db`
+   * file while automated backups ARE encrypted with AES-256-GCM (`RUBE-ENC-V1`).
    */
   public readonly liveDatabaseAtRestEncrypted = false;
 
@@ -180,17 +182,54 @@ export class SqliteReadWritePoolEngine {
     // 2. Run 5-Step FK-Safe Initial Migration on Writer before opening Readers
     this.runInitialSchemaMigrationIfNeeded();
 
-    // 2b. Ensure additive Cloud Companion & Construction Materials extension tables exist without mutating locked v3.1 DDL or schema_migrations
+    // 2b. Ensure additive Cloud Companion, Staff Scanner (0003) & Construction Materials extension tables exist without mutating locked v3.1 DDL or schema_migrations
     CloudOutboxStore.ensureTablesOnWriter(this.writerConn);
     ConstructionSchemaExtension.ensureTablesOnWriter(this.writerConn);
+    const migration0003Path = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '../../migrations/0003_cloud_outbox_and_staff_scanner.sql'
+    );
+    if (existsSync(migration0003Path)) {
+      this.writerConn.exec(readFileSync(migration0003Path, 'utf8'));
+    }
+    const hasArSlipLocks = this.writerConn
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name = 'ar_active_slip_locks'`
+      )
+      .get() as { cnt?: number } | undefined;
+    if (!hasArSlipLocks?.cnt) {
+      const migration0004Path = resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../migrations/0004_ar_active_slip_locks.sql'
+      );
+      if (existsSync(migration0004Path)) {
+        this.writerConn.exec('PRAGMA foreign_keys = OFF;');
+        try {
+          this.writerConn.exec('BEGIN IMMEDIATE;');
+          this.writerConn.exec(readFileSync(migration0004Path, 'utf8'));
+          this.writerConn.exec('COMMIT;');
+        } catch (err) {
+          try {
+            this.writerConn.exec('ROLLBACK;');
+          } catch {
+            // ignore
+          }
+          throw err;
+        } finally {
+          this.writerConn.exec('PRAGMA foreign_keys = ON;');
+        }
+      }
+    }
 
     // 3. Open 4–8 Concurrent Reader Connections (`query_only = ON`)
-    const clampedReaders = Math.max(4, Math.min(8, readerPoolSize));
-    for (let i = 0; i < clampedReaders; i++) {
-      // For in-memory `:memory:` testing, share the writer handle or open file-backed readers
-      const reader = dbPath === ':memory:' ? new DatabaseSync(':memory:') : new DatabaseSync(dbPath);
-      this.configureConnectionPragmas(reader, rawHexKey64, true);
-      this.readerConns.push(reader);
+    // For `:memory:`, avoid spinning up empty isolated in-memory databases; route reads through writerConn safely.
+    if (dbPath !== ':memory:') {
+      const clampedReaders = Math.max(4, Math.min(8, readerPoolSize));
+      for (let i = 0; i < clampedReaders; i++) {
+        const reader = new DatabaseSync(dbPath);
+        this.configureConnectionPragmas(reader, rawHexKey64, true);
+        this.readerConns.push(reader);
+      }
     }
   
     // Instantiate cohesive domain repositories (Stage R3)
@@ -318,6 +357,9 @@ export class SqliteReadWritePoolEngine {
   }
 
   public getReaderConnectionForTest(index: number = 0): DatabaseSync {
+    if (this.readerConns.length === 0) {
+      return this.writerConn;
+    }
     return this.readerConns[index % this.readerConns.length]!;
   }
 

@@ -37,20 +37,24 @@ export class CatalogModifiersDomain {
   }
 
   public readDeletedVariantIdSet(db: DatabaseSync): Set<string> {
+    const row = db
+      .prepare(`SELECT value FROM store_config WHERE key = 'deleted_catalog_variant_ids'`)
+      .get() as { value?: string } | undefined;
+    if (!row?.value || !row.value.trim()) return new Set();
+    let parsed: unknown;
     try {
-      const row = db
-        .prepare(`SELECT value FROM store_config WHERE key = 'deleted_catalog_variant_ids'`)
-        .get() as { value?: string } | undefined;
-      if (row?.value) {
-        const parsed = JSON.parse(row.value) as unknown;
-        if (Array.isArray(parsed)) {
-          return new Set(parsed.map((id) => String(id)));
-        }
-      }
-    } catch {
-      // ignore malformed config
+      parsed = JSON.parse(row.value) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Corrupted store_config JSON for key 'deleted_catalog_variant_ids': ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    return new Set();
+    if (!Array.isArray(parsed)) {
+      throw new Error(
+        `Corrupted store_config JSON for key 'deleted_catalog_variant_ids': expected JSON array`
+      );
+    }
+    return new Set(parsed.map((id) => String(id)));
   }
 
   public listInventoryCatalog(outletId: string = 'OUTLET-HQ'): ItemVariantDto[] {
@@ -285,20 +289,24 @@ export class CatalogModifiersDomain {
   }
 
   private readExplicitModifierItemSetOnDb(db: DatabaseSync): Set<string> {
+    const row = db
+      .prepare(`SELECT value FROM store_config WHERE key = 'explicit_modifier_binding_item_ids'`)
+      .get() as { value?: string } | undefined;
+    if (!row?.value || !row.value.trim()) return new Set();
+    let parsed: unknown;
     try {
-      const row = db
-        .prepare(`SELECT value FROM store_config WHERE key = 'explicit_modifier_binding_item_ids'`)
-        .get() as { value?: string } | undefined;
-      if (row?.value) {
-        const parsed = JSON.parse(row.value) as unknown;
-        if (Array.isArray(parsed)) {
-          return new Set(parsed.map((id) => String(id)));
-        }
-      }
-    } catch {
-      // ignore malformed binding metadata
+      parsed = JSON.parse(row.value) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Corrupted store_config JSON for key 'explicit_modifier_binding_item_ids': ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    return new Set();
+    if (!Array.isArray(parsed)) {
+      throw new Error(
+        `Corrupted store_config JSON for key 'explicit_modifier_binding_item_ids': expected JSON array`
+      );
+    }
+    return new Set(parsed.map((id) => String(id)));
   }
 
   private writeExplicitModifierItemSetOnDb(
@@ -368,16 +376,21 @@ export class CatalogModifiersDomain {
     const row = db
       .prepare(`SELECT value FROM store_config WHERE key = 'guest_item_editorial_meta'`)
       .get() as { value?: string } | undefined;
-    if (!row?.value) return {};
+    if (!row?.value || !row.value.trim()) return {};
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(row.value) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, { description?: string; badges?: GuestMenuBadgeId[] }>;
-      }
-    } catch {
-      // ignore corrupted fallback
+      parsed = JSON.parse(row.value) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Corrupted store_config JSON for key 'guest_item_editorial_meta': ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(
+        `Corrupted store_config JSON for key 'guest_item_editorial_meta': expected JSON object`
+      );
+    }
+    return parsed as Record<string, { description?: string; badges?: GuestMenuBadgeId[] }>;
   }
 
   private writeItemEditorialMetaMapOnDb(

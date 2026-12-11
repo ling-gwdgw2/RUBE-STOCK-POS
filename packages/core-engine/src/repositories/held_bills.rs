@@ -162,7 +162,11 @@ impl CoreEngine {
                 ));
             }
         }
-        Ok(serde_json::from_str::<Vec<HeldBillRecordDto>>(&value).unwrap_or_default())
+        serde_json::from_str::<Vec<HeldBillRecordDto>>(&value).map_err(|e| {
+            format!(
+                "Corrupted store_config JSON for key '{cfg_key}': {e} (refusing to overwrite held bills)"
+            )
+        })
     }
 
     pub(crate) fn assert_new_held_bill_capacity(&self, current_count: usize) -> Result<(), String> {

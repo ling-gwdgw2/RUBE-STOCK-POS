@@ -1,7 +1,7 @@
 //! Modular Axum Routes: Thermal Printer Hardware & PIN Session/Override Auth (`printer_auth.rs`).
 
 use crate::auth_rbac::{
-    check_pin_lockout, clear_pin_failures, record_pin_failure, AuthTokenPurpose,
+    check_pin_lockout, normalize_override_scope, AuthTokenPurpose,
 };
 use crate::error_i18n::{ApiError, ApiResult};
 use crate::media_usb_reports::{PrinterHardwareConfig, PrinterHardwareMode};
@@ -16,9 +16,10 @@ use rube_core_engine::repositories::epoch_millis_now;
 use rube_hal_drivers::printer::{
     build_esc_pos_wire_job_from_1bit_bitmap, list_installed_system_printers,
     render_thai_receipt_abb_esc_pos_job, send_raw_bytes_over_tcp_9100,
-    send_raw_bytes_to_usb_spooler, ThaiAbbReceiptLineInput, ThaiAbbReceiptPrintInput,
-    ESC_POS_KICK_DRAWER,
+    send_raw_bytes_to_usb_spooler, SubmitPrintJobStatus, ThaiAbbReceiptLineInput,
+    ThaiAbbReceiptPrintInput, ESC_POS_KICK_DRAWER,
 };
+use rube_shared_contracts::currency::format_vat_rate_percent;
 use rube_shared_contracts::ipc_commands::{CheckoutPaymentMethod, UserRole};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -87,20 +88,23 @@ async fn list_printers_handler(
     headers: HeaderMap,
 ) -> ApiResult<Json<serde_json::Value>> {
     let locale = state.get_safe_request_locale(&headers);
-    let session_user = state
-        .resolve_session_user(&headers)
-        .map_err(|e| ApiError::from_message(e, locale))?;
-    state
-        .require_role(
-            session_user.as_ref(),
-            &[
-                UserRole::Owner,
-                UserRole::Manager,
-                UserRole::Cashier,
-                UserRole::Warehouse,
-            ],
-        )
-        .map_err(|e| ApiError::from_message(e, locale))?;
+    let is_onboarded = state.ipc.is_system_onboarded().unwrap_or(true);
+    if is_onboarded {
+        let session_user = state
+            .resolve_session_user(&headers)
+            .map_err(|e| ApiError::from_message(e, locale))?;
+        state
+            .require_role(
+                session_user.as_ref(),
+                &[
+                    UserRole::Owner,
+                    UserRole::Manager,
+                    UserRole::Cashier,
+                    UserRole::Warehouse,
+                ],
+            )
+            .map_err(|e| ApiError::from_message(e, locale))?;
+    }
     let printers = list_installed_system_printers();
     Ok(Json(serde_json::json!({ "printers": printers })))
 }
@@ -136,8 +140,8 @@ async fn dispatch_bytes_to_configured_printer(
             "dispatched": false,
         })),
         PrinterHardwareMode::LanTcp9100 => {
-            state.validate_printer_tcp_target(&cfg.tcp_host, cfg.tcp_port)?;
-            let host = cfg.tcp_host.clone();
+            let resolved_ip = state.validate_printer_tcp_target(&cfg.tcp_host, cfg.tcp_port)?;
+            let host = resolved_ip.to_string();
             let port = cfg.tcp_port;
             let bytes = raw_bytes.to_vec();
             let res = tokio::task::spawn_blocking(move || {
@@ -147,7 +151,7 @@ async fn dispatch_bytes_to_configured_printer(
             .map_err(|e| format!("Print worker join error: {e}"))??;
             Ok(serde_json::json!({
                 "transport": "LAN_TCP_9100",
-                "target": format!("{}:{}", cfg.tcp_host, cfg.tcp_port),
+                "target": format!("{}:{}", resolved_ip, cfg.tcp_port),
                 "bytesWritten": res.bytes_written,
                 "dispatched": true,
             }))
@@ -192,11 +196,19 @@ async fn print_raw_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
 
+    if body.override_config.is_some() {
+        state
+            .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
+            .map_err(|e| ApiError::from_message(e, locale))?;
+    }
+
     let _guard = state.hardware_print_lock.lock().await;
     let cfg = body
         .override_config
         .unwrap_or_else(|| state.get_printer_config());
 
+    let mut queued_by_spooler = false;
+    let mut pending_requeue_record = None;
     let raw_bytes: Vec<u8> = if let Some(b64) = body.raw_esc_pos_base64.as_deref() {
         STANDARD
             .decode(b64.trim().as_bytes())
@@ -217,11 +229,16 @@ async fn print_raw_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
         let wire = job.wire_payload_bytes.clone();
-        let _ = state.printer_spooler.submit_print_job(
+        let (spool, spooled_record) = state.printer_spooler.submit_print_job_with_record(
             body.sales_order_id.unwrap_or_else(|| "MANUAL-CANVAS".to_string()),
             body.receipt_number.unwrap_or_else(|| "CANVAS".to_string()),
             job,
         );
+        if spool.status == SubmitPrintJobStatus::QueuedPaperOutOrCoverOpen {
+            queued_by_spooler = true;
+        } else {
+            pending_requeue_record = Some(spooled_record);
+        }
         wire
     } else {
         return Err(ApiError::from_message(
@@ -230,9 +247,27 @@ async fn print_raw_handler(
         ));
     };
 
-    let result = dispatch_bytes_to_configured_printer(&state, &cfg, &raw_bytes)
-        .await
-        .map_err(|e| ApiError::from_message(e, locale))?;
+    if queued_by_spooler {
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "queued": true,
+            "result": {
+                "dispatched": false,
+                "queued": true,
+                "bytesWritten": 0,
+            }
+        })));
+    }
+
+    let result = match dispatch_bytes_to_configured_printer(&state, &cfg, &raw_bytes).await {
+        Ok(r) => r,
+        Err(e) => {
+            if let Some(rec) = pending_requeue_record {
+                state.printer_spooler.requeue_failed_jobs(vec![rec]);
+            }
+            return Err(ApiError::from_message(e, locale));
+        }
+    };
     Ok(Json(serde_json::json!({ "ok": true, "result": result })))
 }
 
@@ -285,8 +320,8 @@ async fn print_canvas_raster_handler(
     let max_packet_byte_length = job.packets.iter().map(|p| p.raw_bytes.len()).max().unwrap_or(0);
     let wire_bytes = job.wire_payload_bytes.clone();
     let wire_byte_length = wire_bytes.len();
-    let spool = state.printer_spooler.submit_print_job(
-        body.sales_order_id.unwrap_or_else(|| "CANVAS-ORDER".to_string()),
+    let (mut spool, spooled_record) = state.printer_spooler.submit_print_job_with_record(
+        body.sales_order_id.unwrap_or_else(|| "MANUAL-CANVAS".to_string()),
         body.receipt_number.unwrap_or_else(|| "CANVAS".to_string()),
         job,
     );
@@ -296,18 +331,34 @@ async fn print_canvas_raster_handler(
         PrinterHardwareMode::WindowsRawUsb => "WINDOWS_RAW_USB",
         PrinterHardwareMode::BrowserPrintDialog => "BROWSER_PRINT_DIALOG",
     };
-    let hardware_outcome = match dispatch_bytes_to_configured_printer(&state, &cfg, &wire_bytes).await {
-        Ok(res) => serde_json::json!({
-            "dispatchedToHardware": true,
-            "transportMode": transport_mode,
-            "bytesWritten": res.get("bytesWritten").and_then(|v| v.as_u64()).unwrap_or(wire_byte_length as u64),
-        }),
-        Err(err) => serde_json::json!({
+    let hardware_outcome = if spool.status == SubmitPrintJobStatus::QueuedPaperOutOrCoverOpen {
+        serde_json::json!({
             "dispatchedToHardware": false,
+            "queued": true,
             "transportMode": transport_mode,
             "bytesWritten": 0,
-            "errorMessage": err,
-        }),
+        })
+    } else {
+        match dispatch_bytes_to_configured_printer(&state, &cfg, &wire_bytes).await {
+            Ok(res) => serde_json::json!({
+                "dispatchedToHardware": true,
+                "transportMode": transport_mode,
+                "bytesWritten": res.get("bytesWritten").and_then(|v| v.as_u64()).unwrap_or(wire_byte_length as u64),
+            }),
+            Err(err) => {
+                // R2-H01: Re-queue failed hardware dispatch back into the spooler for auto-flush on recovery
+                state.printer_spooler.requeue_failed_jobs(vec![spooled_record]);
+                spool.status = SubmitPrintJobStatus::QueuedPaperOutOrCoverOpen;
+                spool.pending_queue_length = state.printer_spooler.get_pending_queue_length();
+                serde_json::json!({
+                    "dispatchedToHardware": false,
+                    "queued": true,
+                    "transportMode": transport_mode,
+                    "bytesWritten": 0,
+                    "errorMessage": err,
+                })
+            }
+        }
     };
     Ok(Json(serde_json::json!({
         "packetsCount": packets_count,
@@ -339,10 +390,44 @@ async fn set_printer_state_handler(
             &[UserRole::Owner, UserRole::Manager, UserRole::Cashier],
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
+    let _guard = state.hardware_print_lock.lock().await;
     let res = state.printer_spooler.set_hardware_ready_state(body.ready);
+    let cfg = state.get_printer_config();
+    let mut flushed_succeeded = 0usize;
+    let mut requeued_failed = 0usize;
+    let mut flush_errors: Vec<String> = Vec::new();
+
+    if body.ready && !res.auto_flushed_jobs.is_empty() {
+        let mut iter = res.auto_flushed_jobs.into_iter();
+        while let Some(job) = iter.next() {
+            match dispatch_bytes_to_configured_printer(
+                &state,
+                &cfg,
+                &job.rendered_job.wire_payload_bytes,
+            )
+            .await
+            {
+                Ok(_) => {
+                    flushed_succeeded += 1;
+                }
+                Err(err) => {
+                    flush_errors.push(format!("{}: {err}", job.job_id));
+                    let mut remaining = vec![job];
+                    remaining.extend(iter);
+                    requeued_failed = remaining.len();
+                    state.printer_spooler.requeue_failed_jobs(remaining);
+                    break;
+                }
+            }
+        }
+    }
+
     Ok(Json(serde_json::json!({
-        "ready": res.printer_ready,
-        "autoFlushedCount": res.auto_flushed_jobs.len(),
+        "ready": state.printer_spooler.is_printer_ready(),
+        "autoFlushedCount": flushed_succeeded,
+        "requeuedCount": requeued_failed,
+        "pendingQueueLength": state.printer_spooler.get_pending_queue_length(),
+        "flushErrors": flush_errors,
     })))
 }
 
@@ -368,6 +453,12 @@ async fn test_print_handler(
             &[UserRole::Owner, UserRole::Manager, UserRole::Cashier],
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
+
+    if body.override_config.is_some() {
+        state
+            .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
+            .map_err(|e| ApiError::from_message(e, locale))?;
+    }
 
     let _guard = state.hardware_print_lock.lock().await;
     let outlet_id = body
@@ -397,7 +488,7 @@ async fn test_print_handler(
         abb_tax_invoice_no: "ABB-TEST-001".to_string(),
         country_code: Some(fiscal.country_code),
         receipt_locale: Some(fiscal.receipt_locale),
-        vat_rate_percent_label: Some("7".to_string()),
+        vat_rate_percent_label: Some(format_vat_rate_percent(fiscal.vat_rate_bps)),
         tax_mode: Some(fiscal.default_tax_mode),
         lines: vec![ThaiAbbReceiptLineInput {
             item_name: "ทดสอบเครื่องพิมพ์ความร้อน 203-DPI / ທົດສອບເຄື່ອງພິມ".to_string(),
@@ -424,12 +515,24 @@ async fn test_print_handler(
     .map_err(|e| ApiError::from_message(e, locale))?;
 
     let wire = rendered.wire_payload_bytes.clone();
-    let spool = state
+    let (spool, spooled_record) = state
         .printer_spooler
-        .submit_print_job("MANUAL-TEST", "TEST-PRINT-001", rendered);
-    let dispatch = dispatch_bytes_to_configured_printer(&state, &cfg, &wire)
-        .await
-        .map_err(|e| ApiError::from_message(e, locale))?;
+        .submit_print_job_with_record("MANUAL-TEST", "TEST-PRINT-001", rendered);
+    let dispatch = if spool.status == SubmitPrintJobStatus::QueuedPaperOutOrCoverOpen {
+        serde_json::json!({
+            "dispatched": false,
+            "queued": true,
+            "bytesWritten": 0,
+        })
+    } else {
+        match dispatch_bytes_to_configured_printer(&state, &cfg, &wire).await {
+            Ok(res) => res,
+            Err(e) => {
+                state.printer_spooler.requeue_failed_jobs(vec![spooled_record]);
+                return Err(ApiError::from_message(e, locale));
+            }
+        }
+    };
 
     Ok(Json(serde_json::json!({
         "ok": true,
@@ -504,6 +607,8 @@ struct PinLoginBody {
     user_id: Option<String>,
     purpose: Option<String>,
     stateless_override: Option<bool>,
+    #[serde(alias = "actionScope", alias = "scope")]
+    override_scope: Option<String>,
 }
 
 async fn pin_login_handler(
@@ -536,6 +641,21 @@ async fn pin_login_handler(
         AuthTokenPurpose::Session
     };
 
+    // CRIT-01 (Fail-Closed): OVERRIDE token issuance MUST declare a specific, non-ANY scope.
+    let normalized_scope = if is_override {
+        match normalize_override_scope(body.override_scope.as_deref()) {
+            Some(s) if !s.is_empty() && s != "ANY" => Some(s),
+            _ => {
+                return Err(ApiError::from_message(
+                    "HTTP 400 Bad Request: การขอรหัสอนุมัติผู้จัดการ (OVERRIDE) ต้องระบุ overrideScope ที่ชัดเจนและห้ามใช้ ANY",
+                    locale,
+                ));
+            }
+        }
+    } else {
+        None
+    };
+
     let global_bucket = if is_override {
         "GLOBAL_OVERRIDE_PIN".to_string()
     } else {
@@ -561,14 +681,7 @@ async fn pin_login_handler(
         .ok();
 
     let Some(user) = verified_opt else {
-        if let Ok(mut trackers) = state.pin_fail_trackers.lock() {
-            record_pin_failure(
-                &mut trackers,
-                &lock_keys,
-                now_ms,
-                state.pin_lockout_duration_ms,
-            );
-        }
+        state.record_pin_failure_and_persist(&lock_keys, now_ms);
         return Err(ApiError::from_message(
             if is_override {
                 "HTTP 403 Forbidden: รหัส PIN ผู้อนุมัติไม่ถูกต้อง"
@@ -580,14 +693,7 @@ async fn pin_login_handler(
     };
 
     if is_override && !matches!(user.role, UserRole::Owner | UserRole::Manager) {
-        if let Ok(mut trackers) = state.pin_fail_trackers.lock() {
-            record_pin_failure(
-                &mut trackers,
-                &lock_keys,
-                now_ms,
-                state.pin_lockout_duration_ms,
-            );
-        }
+        state.record_pin_failure_and_persist(&lock_keys, now_ms);
         return Err(ApiError::from_message(
             "HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้น",
             locale,
@@ -599,13 +705,11 @@ async fn pin_login_handler(
     // to reset the counter to 0, and brute-force infinitely). Only clear the authenticated user's
     // own per-user bucket; global buckets expire strictly via the 5-minute sliding window.
     if target_user_id == Some(user.id.as_str()) {
-        if let Ok(mut trackers) = state.pin_fail_trackers.lock() {
-            clear_pin_failures(&mut trackers, &[format!("USER:{}", user.id)]);
-        }
+        state.clear_pin_failures_and_persist(&[format!("USER:{}", user.id)]);
     }
 
     let (token, expires_at_ms) = state
-        .issue_auth_token(&user.id, purpose)
+        .issue_auth_token_with_scope(&user.id, purpose, normalized_scope.as_deref())
         .map_err(|e| ApiError::from_message(e, locale))?;
 
     Ok(Json(serde_json::json!({
@@ -614,6 +718,7 @@ async fn pin_login_handler(
         "token": token,
         "sessionToken": token.clone(),
         "overrideToken": if is_override { serde_json::Value::String(token) } else { serde_json::Value::Null },
+        "overrideScope": normalized_scope,
         "purpose": if is_override { "OVERRIDE" } else { "SESSION" },
         "expiresAtMs": expires_at_ms,
         "expiresAt": format!("unix_ms:{expires_at_ms}"),

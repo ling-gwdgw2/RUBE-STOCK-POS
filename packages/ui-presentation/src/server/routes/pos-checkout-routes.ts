@@ -32,7 +32,10 @@ import type {
 import { localizeServerMessage } from '../server-error-i18n.ts';
 import { resolveProfileFeatureFlags } from '../../profiles/profile-config.ts';
 import { getServerDefaultOrderTypeForProfile } from '../server-profile-guard.ts';
-import { sanitizeRecentOrdersForRole } from '../server-rbac-sanitizers.ts';
+import {
+  sanitizeRecentOrdersForRole,
+  sanitizeSalesOrderForRole,
+} from '../server-rbac-sanitizers.ts';
 import type { HttpRouteRequestContext, ServerRouteContext } from '../server-route-context.ts';
 
 export async function tryHandlePosCheckoutAndHeldRoutes(
@@ -667,7 +670,7 @@ export async function tryHandlePosCheckoutAndHeldRoutes(
     }
 
     ctx.sendJson(res, 200, {
-      order,
+      order: sanitizeSalesOrderForRole(order, sessionUser),
       printJob: {
         formattedTextLines: renderedJob.formattedTextLines,
         packetsCount: renderedJob.packets.length,

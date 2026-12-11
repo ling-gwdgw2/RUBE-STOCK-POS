@@ -9,6 +9,7 @@ use rcgen::{BasicConstraints, Certificate, CertificateParams, DnType, IsCa, KeyP
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 pub const PAIRING_PIN_DIGITS: usize = 6;
 
@@ -38,18 +39,23 @@ pub struct InternalClusterCa {
     ca_fingerprint_sha256_hex: String,
 }
 
+fn build_ca_certificate_params(outlet_id: &str) -> CertificateParams {
+    let mut params = CertificateParams::default();
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params
+        .distinguished_name
+        .push(DnType::OrganizationName, "RUBE-STOCK-POS Local Store CA");
+    params
+        .distinguished_name
+        .push(DnType::CommonName, format!("RUBE-CA-{outlet_id}"));
+    params
+}
+
 impl InternalClusterCa {
     /// Generates a new ECDSA P-256 Internal Root CA for the store's LAN cluster.
     pub fn generate(outlet_id: &str) -> Result<Self, String> {
         let ca_key = KeyPair::generate().map_err(|e| format!("CA keygen failed: {e}"))?;
-        let mut params = CertificateParams::default();
-        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        params
-            .distinguished_name
-            .push(DnType::OrganizationName, "RUBE-STOCK-POS Local Store CA");
-        params
-            .distinguished_name
-            .push(DnType::CommonName, format!("RUBE-CA-{outlet_id}"));
+        let params = build_ca_certificate_params(outlet_id);
         let ca_cert = params
             .self_signed(&ca_key)
             .map_err(|e| format!("CA self-sign failed: {e}"))?;
@@ -63,8 +69,41 @@ impl InternalClusterCa {
         })
     }
 
+    /// Reconstructs a persisted Internal Root CA from its stored PEM cert, sealed private key PEM,
+    /// and pinned SHA-256 DER fingerprint so leaf certificates chain identically across restarts.
+    pub fn from_persisted_pem(
+        outlet_id: &str,
+        ca_cert_pem: &str,
+        ca_key_pem: &str,
+        ca_fingerprint_sha256_hex: &str,
+    ) -> Result<Self, String> {
+        if !ca_cert_pem.contains("BEGIN CERTIFICATE") {
+            return Err("Persisted Cluster Root CA PEM is invalid".to_string());
+        }
+        let clean_fp = ca_fingerprint_sha256_hex.trim().to_ascii_lowercase();
+        if clean_fp.len() != 64 || !clean_fp.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Persisted Cluster Root CA fingerprint is invalid".to_string());
+        }
+        let ca_key = KeyPair::from_pem(ca_key_pem)
+            .map_err(|e| format!("Failed to parse persisted Cluster Root CA key PEM: {e}"))?;
+        let params = build_ca_certificate_params(outlet_id);
+        let ca_cert = params
+            .self_signed(&ca_key)
+            .map_err(|e| format!("Failed to reconstruct Cluster Root CA signer handle: {e}"))?;
+        Ok(Self {
+            ca_cert,
+            ca_key,
+            ca_cert_pem: ca_cert_pem.to_string(),
+            ca_fingerprint_sha256_hex: clean_fp,
+        })
+    }
+
     pub fn ca_cert_pem(&self) -> &str {
         &self.ca_cert_pem
+    }
+
+    pub fn ca_private_key_pem(&self) -> Zeroizing<String> {
+        Zeroizing::new(self.ca_key.serialize_pem())
     }
 
     pub fn ca_fingerprint_sha256_hex(&self) -> &str {
@@ -199,5 +238,23 @@ mod tests {
                 .unwrap();
         assert_eq!(lan_bundle.fingerprint_sha256_hex.len(), 64);
         assert!(lan_bundle.cert_pem.contains("BEGIN CERTIFICATE"));
+
+        // CRIT-02: Verify Root CA persistence round-trip keeps exact fingerprint & PEM and issues leaf certs
+        let ca1 = InternalClusterCa::generate("OUTLET-HQ").unwrap();
+        let fp1 = ca1.ca_fingerprint_sha256_hex().to_string();
+        let pem1 = ca1.ca_cert_pem().to_string();
+        let key1 = ca1.ca_private_key_pem();
+        let ca2 = InternalClusterCa::from_persisted_pem("OUTLET-HQ", &pem1, &key1, &fp1).unwrap();
+        assert_eq!(ca2.ca_fingerprint_sha256_hex(), fp1);
+        assert_eq!(ca2.ca_cert_pem(), pem1);
+        let leaf = ca2
+            .issue_terminal_certificate(
+                "OUTLET-HQ",
+                "POS-TERM-03",
+                vec!["127.0.0.1".to_string(), "192.168.1.99".to_string()],
+            )
+            .unwrap();
+        assert_eq!(leaf.ca_cert_pem, pem1);
+        assert_eq!(leaf.cert_fingerprint_sha256.len(), 64);
     }
 }

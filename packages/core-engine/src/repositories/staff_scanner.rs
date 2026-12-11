@@ -5,6 +5,7 @@
 //! and `<state_dir>/draft-images/` for pending draft product photos.
 
 use super::{new_prefixed_id, sha256_hex_str, utc_now_iso, CoreEngine};
+use crate::repositories::types::{CatalogVariantDetailDto, UpsertCatalogVariantInput};
 use rube_shared_contracts::fixed_point::{MicroBaht, MilliUnit, Satang};
 use rube_shared_contracts::ipc_commands::BusinessProfile;
 use rube_shared_contracts::staff_scanner::{
@@ -383,7 +384,12 @@ fn read_devices_on_db(db: &Connection) -> Result<Vec<PersistedDeviceRecord>, Str
     let Some(raw) = read_kv_on_db(db, KV_DEVICES)? else {
         return Ok(Vec::new());
     };
-    let parsed: Vec<PersistedDeviceRecord> = serde_json::from_str(&raw).unwrap_or_default();
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed: Vec<PersistedDeviceRecord> = serde_json::from_str(&raw).map_err(|e| {
+        format!("Corrupted store_config JSON for key '{KV_DEVICES}': {e}")
+    })?;
     Ok(parsed
         .into_iter()
         .filter(|d| !d.device_id.trim().is_empty() && d.token_hash_hex.len() == 64)
@@ -399,7 +405,11 @@ fn read_drafts_on_db(db: &Connection) -> Result<Vec<PersistedDraftRecord>, Strin
     let Some(raw) = read_kv_on_db(db, KV_DRAFTS)? else {
         return Ok(Vec::new());
     };
-    Ok(serde_json::from_str(&raw).unwrap_or_default())
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(&raw)
+        .map_err(|e| format!("Corrupted store_config JSON for key '{KV_DRAFTS}': {e}"))
 }
 
 fn write_drafts_on_db(db: &Connection, drafts: &[PersistedDraftRecord]) -> Result<(), String> {
@@ -784,7 +794,7 @@ impl CoreEngine {
         };
 
         self.pool.execute_read(|db| {
-            let deleted = self.read_deleted_variant_id_set(db);
+            let deleted = self.read_deleted_variant_id_set(db)?;
 
             // Tier 1a: Local Store direct variant barcode or SKU (case-insensitive)
             let mut stmt = db
@@ -1042,10 +1052,10 @@ impl CoreEngine {
 
         self.pool.execute_write_immediate(|db| {
             let mut drafts = read_drafts_on_db(db)?;
+            // R1-M03: Idempotency check across ALL statuses so retries after approve/reject never duplicate drafts
             if let Some(ref ckey) = client_sub_key {
                 if let Some(existing) = drafts.iter().find(|d| {
-                    d.status == StaffProductDraftStatus::Pending
-                        && d.submitted_by_device_id == device.device_id
+                    d.submitted_by_device_id == device.device_id
                         && d.client_submission_key.as_deref() == Some(ckey.as_str())
                 }) {
                     let counts = compute_pending_barcode_counts(&drafts);
@@ -1098,10 +1108,27 @@ impl CoreEngine {
                 _ => StaffProductDraftMode::Create,
             };
             let existing_variant_id = if mode == StaffProductDraftMode::Update {
-                input
+                let ev = input
                     .existing_variant_id
                     .as_deref()
                     .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                if let Some(ref vid) = ev {
+                    let exists: Option<String> = db
+                        .query_row(
+                            "SELECT id FROM item_variants WHERE id = ?1",
+                            params![vid],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?;
+                    if exists.is_none() {
+                        return Err(format!(
+                            "HTTP 404 Not Found: ไม่พบสินค้าเดิมรหัส '{vid}' ในระบบ"
+                        ));
+                    }
+                }
+                ev
             } else {
                 None
             };
@@ -1286,6 +1313,95 @@ impl CoreEngine {
             img.mime,
             encode_base64_standard(&img.bytes)
         )))
+    }
+
+    /// Atomically verifies `status == Pending`, executes `upsert_catalog_variant_on_db`
+    /// (including MAC stock receipt & ledger), and marks the draft `Approved` inside a
+    /// single SQLite `BEGIN IMMEDIATE` transaction so crashes or double-clicks can never
+    /// double-receive stock.
+    pub fn approve_staff_draft_atomic(
+        &self,
+        draft_id: &str,
+        reviewed_by_user_id: &str,
+        upsert_input: UpsertCatalogVariantInput,
+        resolved_category_name: Option<String>,
+        cost_micro_baht: Option<MicroBaht>,
+        receive_qty_milli: Option<MilliUnit>,
+        notes: Option<String>,
+    ) -> Result<(StaffProductDraftDto, CatalogVariantDetailDto), String> {
+        self.pool.execute_write_immediate(|db| {
+            let mut drafts = read_drafts_on_db(db)?;
+            let Some(idx) = drafts.iter().position(|d| d.draft_id == draft_id.trim()) else {
+                return Err(format!("HTTP 404 Not Found: ไม่พบรายการร่าง {draft_id}"));
+            };
+            if drafts[idx].status != StaffProductDraftStatus::Pending {
+                return Err("HTTP 409 Conflict: รายการร่างนี้ถูกตรวจสอบไปแล้ว".to_string());
+            }
+
+            let target_outlet_id = upsert_input
+                .outlet_id
+                .clone()
+                .unwrap_or_else(|| "OUTLET-HQ".to_string());
+            let upserted = self.upsert_catalog_variant_on_db(db, upsert_input)?;
+
+            drafts[idx].outlet_id = target_outlet_id;
+            drafts[idx].item_name = upserted.base.item_name.clone();
+            drafts[idx].sku = upserted.base.sku.clone();
+            if let Some(ref cid) = upserted.category_id {
+                drafts[idx].category_id = Some(cid.clone());
+            }
+            if let Some(cname) = resolved_category_name {
+                drafts[idx].category_name = cname;
+            }
+            drafts[idx].unit_name = upserted.base.unit_name.clone();
+            drafts[idx].price_satang = upserted.base.price_satang;
+            if let Some(c) = cost_micro_baht {
+                drafts[idx].cost_micro_baht = c;
+            }
+            if let Some(rq) = receive_qty_milli {
+                drafts[idx].receive_qty_milli = rq;
+            }
+            if let Some(n) = notes {
+                drafts[idx].notes = n;
+            }
+
+            let now_iso = utc_now_iso();
+            drafts[idx].status = StaffProductDraftStatus::Approved;
+            drafts[idx].reviewed_by_user_id = Some(reviewed_by_user_id.trim().to_string());
+            drafts[idx].reviewed_at_iso = Some(now_iso.clone());
+            drafts[idx].approved_variant_id = Some(upserted.base.id.clone());
+            drafts[idx].updated_at_iso = now_iso;
+            let pub_dto = {
+                let counts = compute_pending_barcode_counts(&drafts);
+                to_public_draft(&drafts[idx], "/api/staff-scanner/draft-image/", &counts)
+            };
+            write_drafts_on_db(db, &drafts)?;
+            Ok((pub_dto, upserted))
+        })
+    }
+
+    pub fn finalize_staff_draft_approved_image(
+        &self,
+        draft_id: &str,
+        approved_image_url: Option<String>,
+    ) -> Result<Option<StaffProductDraftDto>, String> {
+        self.pool.execute_write_immediate(|db| {
+            let mut drafts = read_drafts_on_db(db)?;
+            let Some(idx) = drafts.iter().position(|d| d.draft_id == draft_id.trim()) else {
+                return Ok(None);
+            };
+            self.cleanup_draft_image_file(&mut drafts[idx]);
+            if let Some(img) = approved_image_url {
+                drafts[idx].approved_image_url = Some(img);
+            }
+            drafts[idx].updated_at_iso = utc_now_iso();
+            let pub_dto = {
+                let counts = compute_pending_barcode_counts(&drafts);
+                to_public_draft(&drafts[idx], "/api/staff-scanner/draft-image/", &counts)
+            };
+            write_drafts_on_db(db, &drafts)?;
+            Ok(Some(pub_dto))
+        })
     }
 
     pub fn mark_staff_draft_approved(

@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/*
+ * RUBE-STOCK-POS v4.0 Design Tokens & POS Desktop Ergonomic Exceptions (R4-L01)
+ * ----------------------------------------------------------------------------
+ * - Neutral surfaces (`--color-app-bg`, `--color-surface-1/2`, `--color-ink`, `--color-hero`)
+ *   use high-contrast matte palettes optimized for glare-prone retail/warehouse POS touchscreens.
+ * - Native `<dialog>` modals (`UiPrimitives.tsx`) intentionally use 14px radius & elevated shadow
+ *   for unambiguous top-layer separation above dense cashier/inventory grids.
+ * - Bundled offline font stack (`Noto Sans Thai`, `Noto Sans Lao`, `Leelawadee UI`, `Phetsarath OT`)
+ *   ensures crisp 100% air-gapped Thai/Lao rendering with zero external CDN requests.
+ */
+
 @theme {
   --color-primary: #1a73e8;
   --color-primary-hover: #1967d2;

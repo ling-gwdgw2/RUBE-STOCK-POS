@@ -38,6 +38,7 @@ pub enum PrinterHardwareMode {
     SimulatedMemory,
     #[serde(alias = "WINDOWS_SPOOLER")]
     WindowsRawUsb,
+    #[serde(rename = "LAN_TCP_9100", alias = "LAN_TCP9100")]
     LanTcp9100,
     BrowserPrintDialog,
 }
@@ -113,16 +114,7 @@ pub struct BackupFileEntryDto {
 
 pub fn read_store_config_json(engine: &CoreEngine, key: &str) -> Option<String> {
     engine
-        .pool()
-        .execute_read(|db| {
-            db.query_row(
-                "SELECT value FROM store_config WHERE key = ?1",
-                params![key],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())
-        })
+        .get_verified_protected_store_config(key)
         .ok()
         .flatten()
 }
@@ -134,45 +126,115 @@ pub fn write_store_config_json(
     is_protected: bool,
     actor_user_id: &str,
 ) -> Result<(), String> {
-    let prot: i64 = if is_protected { 1 } else { 0 };
+    if is_protected {
+        return engine.upsert_protected_store_config(key, value, actor_user_id);
+    }
     engine.pool().execute_write_immediate(|db| {
         db.execute(
             "INSERT INTO store_config (key, value, is_protected, updated_by)
-             VALUES (?1, ?2, ?3, ?4)
+             VALUES (?1, ?2, 0, ?3)
              ON CONFLICT(key) DO UPDATE SET
                value = excluded.value,
                updated_by = excluded.updated_by,
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-            params![key, value, prot, actor_user_id],
+            params![key, value, actor_user_id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
     })
 }
 
+fn extract_rfc1918_printer_ipv4(ip: std::net::IpAddr) -> Option<std::net::Ipv4Addr> {
+    let v4 = match ip {
+        std::net::IpAddr::V4(v4) => v4,
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped()?,
+    };
+    let [a, b, _, _] = v4.octets();
+    let is_rfc1918 = a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168);
+    if is_rfc1918 && !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() && !v4.is_broadcast() && !v4.is_multicast() {
+        Some(v4)
+    } else {
+        None
+    }
+}
+
+/// Strictly validates a LAN thermal/label printer TCP target against SSRF, loopback/IPv6-mapped
+/// bypasses (`[::1]`, `::ffff:127.0.0.1`), WAN probing, and DNS rebinding.
+/// Returns the verified RFC1918 IPv4 address to connect to directly.
 pub fn validate_printer_tcp_target(
     host: &str,
     port: u16,
     reserved_ports: &[u16],
-) -> Result<(), String> {
-    let clean_host = host.trim().to_ascii_lowercase();
-    if clean_host.is_empty()
-        || clean_host == "localhost"
-        || clean_host == "::1"
-        || clean_host == "0.0.0.0"
-        || clean_host.starts_with("127.")
-        || clean_host.starts_with("169.254.")
+) -> Result<std::net::IpAddr, String> {
+    let clean_raw = host.trim();
+    if clean_raw.is_empty()
+        || clean_raw.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return Err(format!(
-            "HTTP 400 Invalid printer TCP target host '{host}': loopback and link-local hosts are not allowed"
+            "HTTP 400 Invalid printer TCP target host '{host}': host must be a private LAN IPv4 address or local printer hostname"
         ));
     }
-    if port == 4173 || port == 4174 || port == 4175 || reserved_ports.contains(&port) {
+    if port == 4173
+        || port == 4174
+        || port == 4175
+        || port == 4443
+        || reserved_ports.contains(&port)
+    {
         return Err(format!(
-            "HTTP 400 Invalid printer TCP target port {port}: reserved internal POS/Guest/Staff port"
+            "HTTP 400 Invalid printer TCP target port {port}: reserved internal POS/Guest/Staff/Cluster port"
         ));
     }
-    Ok(())
+    let is_standard_printer_port = matches!(port, 9100..=9109 | 515 | 631);
+    if !is_standard_printer_port {
+        return Err(format!(
+            "HTTP 400 Invalid printer TCP target port {port}: only standard LAN printer ports (9100-9109, 515, 631) are allowed"
+        ));
+    }
+
+    let bare = clean_raw
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(clean_raw);
+    let lower = bare.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return Err(format!(
+            "HTTP 400 Invalid printer TCP target host '{host}': loopback hosts are not allowed"
+        ));
+    }
+
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return extract_rfc1918_printer_ipv4(ip)
+            .map(std::net::IpAddr::V4)
+            .ok_or_else(|| {
+                format!(
+                    "HTTP 400 Invalid printer TCP target host '{host}': only RFC1918 private LAN IPv4 addresses (10/8, 172.16/12, 192.168/16) are permitted"
+                )
+            });
+    }
+
+    use std::net::ToSocketAddrs;
+    let resolved: Vec<std::net::SocketAddr> = (bare, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("HTTP 400 Printer host '{host}' could not be resolved on LAN: {e}"))?
+        .collect();
+    if resolved.is_empty() {
+        return Err(format!(
+            "HTTP 400 Printer host '{host}' resolved to no addresses"
+        ));
+    }
+    let mut verified_v4: Option<std::net::Ipv4Addr> = None;
+    for addr in &resolved {
+        let Some(v4) = extract_rfc1918_printer_ipv4(addr.ip()) else {
+            return Err(format!(
+                "HTTP 400 Printer host '{host}' resolved to non-private IP {} (SSRF blocked)",
+                addr.ip()
+            ));
+        };
+        if verified_v4.is_none() {
+            verified_v4 = Some(v4);
+        }
+    }
+    Ok(std::net::IpAddr::V4(verified_v4.unwrap()))
 }
 
 pub fn get_printer_config(engine: &CoreEngine) -> PrinterHardwareConfig {
@@ -209,6 +271,10 @@ pub fn save_printer_config(
     if clean.mode == PrinterHardwareMode::LanTcp9100 {
         validate_printer_tcp_target(&clean.tcp_host, clean.tcp_port, reserved_ports)?;
     }
+    #[cfg(not(target_os = "windows"))]
+    if clean.mode == PrinterHardwareMode::WindowsRawUsb && !clean.windows_printer_name.is_empty() {
+        rube_hal_drivers::printer::validate_linux_printer_target(&clean.windows_printer_name)?;
+    }
     let json = serde_json::to_string(&clean).map_err(|e| e.to_string())?;
     write_store_config_json(engine, "printer_hardware_config", &json, false, actor_user_id)?;
     Ok(clean)
@@ -235,6 +301,14 @@ pub fn save_barcode_label_config(
         BarcodeLabelTargetMode::TsplLan9100 | BarcodeLabelTargetMode::ZplLan9100
     ) {
         validate_printer_tcp_target(&clean.tcp_host, clean.tcp_port, reserved_ports)?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    if matches!(
+        clean.mode,
+        BarcodeLabelTargetMode::TsplRawUsb | BarcodeLabelTargetMode::ZplRawUsb
+    ) && !clean.windows_printer_name.is_empty()
+    {
+        rube_hal_drivers::printer::validate_linux_printer_target(&clean.windows_printer_name)?;
     }
     let json = serde_json::to_string(&clean).map_err(|e| e.to_string())?;
     write_store_config_json(engine, "barcode_label_config", &json, false, actor_user_id)?;
@@ -338,7 +412,8 @@ impl MediaStorageHelper {
             _ => "jpg",
         };
         let mut rnd = [0u8; 3];
-        let _ = getrandom::getrandom(&mut rnd);
+        getrandom::getrandom(&mut rnd)
+            .map_err(|e| format!("CSPRNG error generating image filename: {e}"))?;
         let filename = format!("{safe_prefix}-{}-{}.{ext}", epoch_millis_now(), hex::encode(rnd));
         fs::create_dir_all(&self.product_images_dir).map_err(|e| e.to_string())?;
         fs::write(self.product_images_dir.join(&filename), &buf).map_err(|e| e.to_string())?;
@@ -651,14 +726,41 @@ impl UsbBackupHelper {
                         .to_string(),
                 );
             }
-            let lower = trimmed.to_ascii_lowercase().replace('/', "\\");
-            if lower.contains("\\windows\\")
-                || lower.ends_with("\\windows")
-                || lower.contains("\\system32")
-                || lower.contains("\\program files")
+            // R3-M05: Canonical cross-platform system directory & live DB state_dir guard
+            let resolved_path = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let lower_win = resolved_path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .replace('/', "\\");
+            let lower_unix = resolved_path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .replace('\\', "/");
+            let is_win_sys = lower_win.contains("\\windows\\")
+                || lower_win.ends_with("\\windows")
+                || lower_win.contains("\\system32")
+                || lower_win.contains("\\program files")
+                || lower_win.contains("\\programdata");
+            let is_unix_sys = [
+                "/etc", "/bin", "/sbin", "/usr", "/boot", "/dev", "/proc", "/sys", "/lib",
+                "/lib64", "/var/lib",
+            ]
+            .iter()
+            .any(|prefix| lower_unix == *prefix || lower_unix.starts_with(&format!("{prefix}/")));
+            if is_win_sys || is_unix_sys {
+                return Err(
+                    "ไม่อนุญาตให้เลือกโฟลเดอร์ระบบปฏิบัติการเป็นปลายทางสำรองข้อมูล".to_string(),
+                );
+            }
+            let state_dir_canon = fs::canonicalize(self.engine.state_dir())
+                .unwrap_or_else(|_| self.engine.state_dir().to_path_buf());
+            let default_backup_canon = fs::canonicalize(&self.default_usb_backup_dir)
+                .unwrap_or_else(|_| self.default_usb_backup_dir.clone());
+            if (resolved_path == state_dir_canon || resolved_path.starts_with(&state_dir_canon))
+                && !resolved_path.starts_with(&default_backup_canon)
             {
                 return Err(
-                    "ไม่อนุญาตให้เลือกโฟลเดอร์ระบบ Windows เป็นปลายทางสำรองข้อมูล".to_string(),
+                    "ไม่อนุญาตให้เลือกโฟลเดอร์ฐานข้อมูลหลักของระบบเป็นปลายทางสำรองข้อมูล".to_string(),
                 );
             }
             if let Err(err) = Self::probe_directory_writable(p) {
@@ -778,35 +880,44 @@ impl UsbBackupHelper {
             vec![default_str.as_str()]
         };
 
+        // R3-M05: Merge backup files across all candidate directories (newest first, deduped by filename)
+        let mut by_name: HashMap<String, BackupFileEntryDto> = HashMap::new();
         for dir in dirs {
             let Ok(entries) = fs::read_dir(dir) else {
                 continue;
             };
-            let mut files: Vec<BackupFileEntryDto> = entries
-                .flatten()
-                .filter_map(|entry| {
-                    let fname = entry.file_name().to_string_lossy().to_string();
-                    if !fname.starts_with("rube_backup_") {
-                        return None;
-                    }
-                    let meta = entry.metadata().ok()?;
-                    let mtime_ms = meta
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or(0);
-                    Some(BackupFileEntryDto {
-                        filename: fname,
-                        size_bytes: meta.len(),
-                        modified_at: epoch_millis_to_iso(mtime_ms),
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if !fname.starts_with("rube_backup_") {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                let mtime_ms = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let item = BackupFileEntryDto {
+                    filename: fname.clone(),
+                    size_bytes: meta.len(),
+                    modified_at: epoch_millis_to_iso(mtime_ms),
+                };
+                by_name
+                    .entry(fname)
+                    .and_modify(|existing| {
+                        if item.modified_at > existing.modified_at {
+                            *existing = item.clone();
+                        }
                     })
-                })
-                .collect();
-            files.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
-            return files;
+                    .or_insert(item);
+            }
         }
-        Vec::new()
+        let mut files: Vec<BackupFileEntryDto> = by_name.into_values().collect();
+        files.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+        files
     }
 }
 

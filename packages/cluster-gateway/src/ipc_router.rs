@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub enum NetworkOperatingMode {
     /// 100% IPC-Only Isolation (Default for single-terminal stores; zero open TCP ports)
     StandaloneIpcOnly,
-    /// Opt-In Multi-Terminal LAN Cluster (mTLS + mDNS on port 3001)
+    /// Opt-In Multi-Terminal LAN Cluster (mTLS + mDNS on port 4443)
     MultiTerminalLanCluster,
 }
 

@@ -601,14 +601,27 @@ describe('Phase 13: Whole-System Cross-Profile Isolation E2E Regression Suite', 
       );
       assert.equal(repBody.valuationReport.totalWarehouseValuationSatang, recomputedTotal);
 
-      // 3. Staff Mobile Scanner (:4175) in CONSTRUCTION
-      const staffPort = await getFreePort();
-      const cfgRes = await fetch(`${url}/api/staff-scanner/config`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: true, port: staffPort, useHttps: true }),
-      });
-      const pairingCode = ((await cfgRes.json()) as { status: { pairingCode: string } }).status.pairingCode;
+      // 3. Staff Mobile Scanner (:4175) in CONSTRUCTION (retry ephemeral port on parallel EADDRINUSE)
+      let staffPort = 0;
+      let pairingCode = '';
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const candidatePort = await getFreePort();
+        const cfgRes = await fetch(`${url}/api/staff-scanner/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: true, port: candidatePort, useHttps: true }),
+        });
+        if (!cfgRes.ok) continue;
+        const cfgJson = (await cfgRes.json()) as {
+          status: { running?: boolean; port?: number; pairingCode: string };
+        };
+        if (cfgJson.status.running && cfgJson.status.pairingCode) {
+          staffPort = cfgJson.status.port ?? candidatePort;
+          pairingCode = cfgJson.status.pairingCode;
+          break;
+        }
+      }
+      assert.ok(staffPort > 0 && pairingCode.length > 0, 'Staff scanner server must start on a free port');
       const staffBase = `https://127.0.0.1:${staffPort}`;
 
       const pairRes = await httpsRequestInsecure(`${staffBase}/staff-api/pair`, {

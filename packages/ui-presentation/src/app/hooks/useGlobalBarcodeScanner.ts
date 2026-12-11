@@ -32,7 +32,9 @@ export function useGlobalBarcodeScanner({
 }: UseGlobalBarcodeScannerOptions): void {
   const scannerRef = useRef<PhysicalScannerStreamBuffer | null>(null);
   if (!scannerRef.current) {
-    scannerRef.current = new PhysicalScannerStreamBuffer(50, 6);
+    // Require 3 consecutive <50ms keys before rolling back pre-first-key snapshot so
+    // fast 2-key human Thai touch-typing rollover never loses typed characters.
+    scannerRef.current = new PhysicalScannerStreamBuffer(50, 6, 3);
   }
 
   const callbacksRef = useRef({
@@ -58,6 +60,9 @@ export function useGlobalBarcodeScanner({
     if (!enabled) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
       const mode = callbacksRef.current.scannerMode;
       if (mode === 'BLOCKED') {
         return;
@@ -66,7 +71,7 @@ export function useGlobalBarcodeScanner({
       const target = e.target as HTMLElement | null;
       const hasOpenDialog =
         typeof document !== 'undefined' &&
-        document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
+        document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]') !== null;
 
       if (mode === 'SLIP_QR') {
         // Inside Thai QR / Split QR checkout modal: allow unfocused scans OR scans inside `[data-scanner-slip-allow="true"]`
@@ -87,6 +92,7 @@ export function useGlobalBarcodeScanner({
           {
             code: e.code,
             shiftKey: e.shiftKey,
+            capsLock: e.getModifierState?.('CapsLock') ?? false,
             timestampMs: e.timeStamp || performance.now(),
           },
           () => {
@@ -134,6 +140,7 @@ export function useGlobalBarcodeScanner({
         {
           code: e.code,
           shiftKey: e.shiftKey,
+          capsLock: e.getModifierState?.('CapsLock') ?? false,
           timestampMs: e.timeStamp || performance.now(),
         },
         () => {

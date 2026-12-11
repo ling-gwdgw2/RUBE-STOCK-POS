@@ -62,11 +62,15 @@ pub struct PoLandedCostInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePurchaseOrderInput {
+    #[serde(default)]
     pub po_number: String,
+    #[serde(default)]
     pub outlet_id: String,
     pub supplier_id: String,
+    #[serde(default)]
     pub created_by_user_id: String,
     pub items: Vec<PoItemInput>,
+    #[serde(default)]
     pub landed_costs: Vec<PoLandedCostInput>,
 }
 
@@ -150,14 +154,16 @@ impl CashDrawerMovementType {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordCashDrawerMovementInput {
+    #[serde(default)]
     pub shift_id: String,
     pub movement_type: CashDrawerMovementType,
     pub amount_satang: Satang,
     pub reason: String,
+    #[serde(default)]
     pub performed_by_user_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "outletId", skip_serializing_if = "Option::is_none")]
     pub expected_outlet_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "terminalId", skip_serializing_if = "Option::is_none")]
     pub expected_terminal_id: Option<String>,
 }
 
@@ -179,6 +185,12 @@ pub struct ClosePosShiftBlindDropInput {
     pub shift_id: String,
     pub closed_by_user_id: String,
     pub counted_cash_satang: Satang,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_foreign_thb_satang: Option<Satang>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_foreign_usd_satang: Option<Satang>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_cash_is_native_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -283,6 +295,8 @@ pub struct CheckoutOrderResult {
     pub tax_satang: Satang,
     pub total_satang: Satang,
     pub total_cogs_micro_baht: MicroBaht,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_cogs_micro_baht_string: Option<String>,
     pub payment_method: CheckoutPaymentMethod,
     pub payment_summary_label: String,
     pub payments: Vec<CheckoutOrderPaymentSummary>,
@@ -333,6 +347,8 @@ pub struct VoidSalesOrderResult {
     pub refunded_total_satang: Satang,
     pub payment_method: String,
     pub reversed_ledger_entries: Vec<ReversedLedgerEntryDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub released_slip_hashes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,9 +361,11 @@ pub struct TransferItemInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchTransferOrderInput {
+    #[serde(default)]
     pub transfer_number: String,
     pub source_outlet_id: String,
     pub destination_outlet_id: String,
+    #[serde(default, alias = "dispatchedByUserId")]
     pub performed_by_user_id: String,
     pub items: Vec<TransferItemInput>,
 }
@@ -376,6 +394,7 @@ pub struct TransferOrderDispatchResult {
 #[serde(rename_all = "camelCase")]
 pub struct ReceiveTransferOrderInput {
     pub transfer_order_id: String,
+    #[serde(default)]
     pub received_by_user_id: String,
 }
 
@@ -409,8 +428,11 @@ pub struct InventoryCountItemInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteInventoryCountInput {
+    #[serde(default)]
     pub count_number: String,
+    #[serde(default)]
     pub outlet_id: String,
+    #[serde(default)]
     pub created_by_user_id: String,
     pub items: Vec<InventoryCountItemInput>,
 }
@@ -557,7 +579,11 @@ pub struct InventoryValuationLineDto {
     pub unit_name: String,
     pub in_stock_milli: MilliUnit,
     pub average_cost_micro_baht: MicroBaht,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub average_cost_micro_baht_string: Option<String>,
     pub total_valuation_satang: Satang,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_valuation_satang_string: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -565,6 +591,10 @@ pub struct InventoryValuationLineDto {
 pub struct InventoryValuationReportDto {
     pub outlet_id: String,
     pub total_warehouse_valuation_satang: Satang,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_warehouse_valuation_satang_string: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_warehouse_valuation_exceeds_js_safe_int: Option<bool>,
     pub lines: Vec<InventoryValuationLineDto>,
 }
 
@@ -577,6 +607,8 @@ pub struct MenuGrossMarginLineDto {
     pub sold_qty_milli: MilliUnit,
     pub gross_revenue_satang: Satang,
     pub total_cogs_micro_baht: MicroBaht,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_cogs_micro_baht_string: Option<String>,
     pub total_cogs_satang: Satang,
     pub gross_profit_satang: Satang,
     pub gross_margin_basis_points: BasisPoints,
@@ -749,6 +781,8 @@ pub struct UpsertCatalogVariantInput {
     pub use_production: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_weighted_scale: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_stock: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -838,6 +872,8 @@ pub struct SalesOrderHistoryDto {
     pub tax_satang: Satang,
     pub total_satang: Satang,
     pub total_cogs_micro_baht: MicroBaht,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_cogs_micro_baht_string: Option<String>,
     pub payment_method: CheckoutPaymentMethod,
     pub payment_summary_label: String,
     pub payments: Vec<CheckoutOrderPaymentSummary>,

@@ -366,14 +366,36 @@ export class ServerUsbBackupHelper {
           'พาธโฟลเดอร์สำรองข้อมูลต้องเป็นพาธเต็ม (Absolute Path เช่น E:\\RubePOS_Backups)'
         );
       }
-      const lower = path.resolve(trimmedDir).toLowerCase();
-      if (
-        lower.includes('\\windows\\') ||
-        lower.endsWith('\\windows') ||
-        lower.includes('\\system32') ||
-        lower.includes('\\program files')
-      ) {
-        throw new Error('ไม่อนุญาตให้เลือกโฟลเดอร์ระบบ Windows เป็นปลายทางสำรองข้อมูล');
+      const resolvedDir = (() => {
+        try {
+          return fs.realpathSync(trimmedDir);
+        } catch {
+          return path.resolve(trimmedDir);
+        }
+      })();
+      const lowerWin = resolvedDir.toLowerCase().replace(/\//g, '\\');
+      const lowerUnix = resolvedDir.toLowerCase().replace(/\\/g, '/');
+      const isWinSys =
+        lowerWin.includes('\\windows\\') ||
+        lowerWin.endsWith('\\windows') ||
+        lowerWin.includes('\\system32') ||
+        lowerWin.includes('\\program files') ||
+        lowerWin.includes('\\programdata');
+      const isUnixSys = [
+        '/etc',
+        '/bin',
+        '/sbin',
+        '/usr',
+        '/boot',
+        '/dev',
+        '/proc',
+        '/sys',
+        '/lib',
+        '/lib64',
+        '/var/lib',
+      ].some((prefix) => lowerUnix === prefix || lowerUnix.startsWith(`${prefix}/`));
+      if (isWinSys || isUnixSys) {
+        throw new Error('ไม่อนุญาตให้เลือกโฟลเดอร์ระบบปฏิบัติการเป็นปลายทางสำรองข้อมูล');
       }
       const probe = this.probeDirectoryWritable(trimmedDir);
       if (!probe.ok) {
@@ -527,27 +549,30 @@ export class ServerUsbBackupHelper {
         ? [status.activeEffectiveDir, this.defaultUsbBackupDir]
         : [this.defaultUsbBackupDir];
 
+    // R3-M05: Merge backup files across all candidate directories (newest first, deduped by filename)
+    const byName = new Map<string, { filename: string; sizeBytes: number; modifiedAt: string }>();
     for (const dir of dirsToTry) {
       try {
         if (!fs.existsSync(dir)) continue;
-        return fs
-          .readdirSync(dir)
-          .filter((f) => f.startsWith('rube_backup_'))
-          .map((filename) => {
-            const full = path.join(dir, filename);
-            const st = fs.statSync(full);
-            return {
-              filename,
-              sizeBytes: st.size,
-              modifiedAt: st.mtime.toISOString(),
-            };
-          })
-          .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+        for (const filename of fs.readdirSync(dir)) {
+          if (!filename.startsWith('rube_backup_')) continue;
+          const full = path.join(dir, filename);
+          const st = fs.statSync(full);
+          const item = {
+            filename,
+            sizeBytes: st.size,
+            modifiedAt: st.mtime.toISOString(),
+          };
+          const prev = byName.get(filename);
+          if (!prev || item.modifiedAt > prev.modifiedAt) {
+            byName.set(filename, item);
+          }
+        }
       } catch {
         // try next directory
       }
     }
-    return [];
+    return Array.from(byName.values()).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
   }
 }
 

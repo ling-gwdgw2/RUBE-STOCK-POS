@@ -21,8 +21,13 @@ const outFile = path.join(
   repoRoot,
   'packages/ui-presentation/src/server/staff-scanner/staff-scanner-client.bundle.js'
 );
+const rustAssetFile = path.join(
+  repoRoot,
+  'packages/app-server/assets/staff-scanner-client.bundle.js'
+);
 
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
+fs.mkdirSync(path.dirname(rustAssetFile), { recursive: true });
 
 await esbuild.build({
   entryPoints: [entryFile],
@@ -41,6 +46,9 @@ if (sizeBytes <= 0) {
   throw new Error('Staff scanner bundle build produced empty JS output');
 }
 
+// R5-03: Automatically sync compiled Staff Scanner SPA asset into Rust embedded assets
+fs.copyFileSync(outFile, rustAssetFile);
+
 console.log(
-  `✅ Built offline Staff Scanner SPA asset -> ${path.relative(repoRoot, outFile)} (${sizeBytes} bytes)`
+  `✅ Built & synced offline Staff Scanner SPA asset -> ${path.relative(repoRoot, outFile)} & ${path.relative(repoRoot, rustAssetFile)} (${sizeBytes} bytes)`
 );

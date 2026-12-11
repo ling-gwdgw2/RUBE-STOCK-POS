@@ -44,7 +44,10 @@ import {
   getReceiptReferenceLabel,
   isVariantInProfileDomain,
 } from '../utils/profile-domain.ts';
-import { renderThaiReceiptTo203DpiCanvasRaster } from '../utils/thai-canvas-rasterizer.ts';
+import {
+  ensureThermalFontsReady,
+  renderThaiReceiptTo203DpiCanvasRaster,
+} from '../utils/thai-canvas-rasterizer.ts';
 import type {
   ActiveHeldBillMeta,
   BootstrapPayload,
@@ -293,6 +296,10 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   const prevPendingServiceCallsRef = useRef<number>(
     (bootstrap.qrServiceCalls ?? []).filter((c) => c.status === 'PENDING').length
   );
+  const qrPollInFlightRef = useRef<boolean>(false);
+  const qrPollSeqRef = useRef<number>(0);
+  const heldBillsPollInFlightRef = useRef<boolean>(false);
+  const heldBillsSeqRef = useRef<number>(0);
 
   useEffect(() => {
     if (bootstrap.qrGuestOrders) {
@@ -316,18 +323,30 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
 
   const refreshQrGuestOrders = useCallback(
     async (silent = false) => {
+      if (silent && qrPollInFlightRef.current) return;
+      qrPollInFlightRef.current = true;
+      const seq = ++qrPollSeqRef.current;
       if (!silent) setSyncingQrOrders(true);
       try {
         const res = await posTransport.listQrGuestOrders(outletId);
-        const nextCalls = res.serviceCalls ?? [];
+        if (seq !== qrPollSeqRef.current) return;
+        const nextOrders = Array.isArray(res.orders) ? res.orders : [];
+        const nextCalls = Array.isArray(res.serviceCalls) ? res.serviceCalls : [];
+        const nextSessions = Array.isArray(res.tableSessions) ? res.tableSessions : [];
+        const nextPendingCount =
+          typeof res.pendingCount === 'number'
+            ? res.pendingCount
+            : nextOrders.filter((o) => o.status === 'PENDING_CONFIRM').length;
         const nextPendingCalls = nextCalls.filter((c) => c.status === 'PENDING');
-        setQrGuestOrders(res.orders);
-        setQrTableSessions(res.tableSessions);
+        setQrGuestOrders(nextOrders);
+        setQrTableSessions(nextSessions);
         setQrServiceCalls(nextCalls);
-        setQrStatus(res.status);
-        if (res.pendingCount > prevPendingQrCountRef.current) {
+        if (res.status) {
+          setQrStatus(res.status);
+        }
+        if (nextPendingCount > prevPendingQrCountRef.current) {
           playNewQrOrderChime();
-          const newest = res.orders.find((o) => o.status === 'PENDING_CONFIRM');
+          const newest = nextOrders.find((o) => o.status === 'PENDING_CONFIRM');
           if (newest) {
             onToast(
               pick(
@@ -358,11 +377,12 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             );
           }
         }
-        prevPendingQrCountRef.current = res.pendingCount;
+        prevPendingQrCountRef.current = nextPendingCount;
         prevPendingServiceCallsRef.current = nextPendingCalls.length;
       } catch {
         // ignore transient polling error
       } finally {
+        qrPollInFlightRef.current = false;
         if (!silent) setSyncingQrOrders(false);
       }
     },
@@ -378,6 +398,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   useEffect(() => {
     if (!bootstrap.featureFlags.enableGuestQrOrdering || !bootstrap.qrOrderingConfig?.enabled) return;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       void refreshQrGuestOrders(true);
     }, 5_000);
     return () => window.clearInterval(timer);
@@ -429,13 +450,18 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   }, [currentUser.id, outletId]);
 
   const refreshServerHeldBills = useCallback(async () => {
+    const seq = ++heldBillsSeqRef.current;
+    heldBillsPollInFlightRef.current = true;
     setSyncingHeldBills(true);
     try {
       const res = await posTransport.listHeldBills(outletId);
-      setHeldBills(res.heldBills);
+      if (seq === heldBillsSeqRef.current) {
+        setHeldBills(res.heldBills);
+      }
     } catch {
       // ignore transient network errors
     } finally {
+      heldBillsPollInFlightRef.current = false;
       setSyncingHeldBills(false);
     }
   }, [outletId]);
@@ -449,15 +475,21 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   useEffect(() => {
     let cancelled = false;
     const timer = window.setInterval(() => {
+      if (document.hidden || heldBillsPollInFlightRef.current) return;
+      heldBillsPollInFlightRef.current = true;
+      const seq = ++heldBillsSeqRef.current;
       void posTransport
         .listHeldBills(outletId)
         .then((res) => {
-          if (!cancelled) {
+          if (!cancelled && seq === heldBillsSeqRef.current) {
             setHeldBills(res.heldBills);
           }
         })
         .catch(() => {
           // ignore transient network errors
+        })
+        .finally(() => {
+          heldBillsPollInFlightRef.current = false;
         });
     }, 5_000);
     return () => {
@@ -1527,7 +1559,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
               );
             } else {
               const { reconciledCart } = reconcileCartFromHeldBill(res.heldBill);
-              setCart(mergeReconciledCartWithLocalAdditions(reconciledCart, cart));
+              setCart((prevCart) => mergeReconciledCartWithLocalAdditions(reconciledCart, prevCart));
               setActiveHeldBillMeta({
                 ...activeHeldBillMeta,
                 version: Number(res.heldBill.version ?? activeHeldBillMeta.version + 1),
@@ -2061,6 +2093,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       kickCashDrawer: boolean;
     }) => {
       const widthMm = input.paperWidthMm ?? printPaperWidthMm;
+      await ensureThermalFontsReady();
       const raster = renderThaiReceiptTo203DpiCanvasRaster({
         paperWidthMm: widthMm,
         countryCode,
@@ -2239,7 +2272,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   useEffect(() => {
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (
-        document.querySelector('[role="dialog"], [role="alertdialog"]') !== null ||
+        document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]') !== null ||
         checkoutModalOpen ||
         Boolean(customizingVariant) ||
         receiptModalOpen ||
@@ -2663,7 +2696,8 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
         constructionDraft.managerOverridePin.trim()
       ) {
         const verified = await posTransport.verifyManagerOverridePin(
-          constructionDraft.managerOverridePin.trim()
+          constructionDraft.managerOverridePin.trim(),
+          'POS_CHECKOUT'
         );
         constructionOverrideToken = verified.overrideToken;
       }

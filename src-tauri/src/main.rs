@@ -147,19 +147,67 @@ mod win32 {
     #[link(name = "user32")]
     extern "system" {
         pub fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
+        pub fn EnumWindows(
+            lp_enum_func: extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        pub fn GetWindowTextW(h_wnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
+        pub fn IsWindowVisible(h_wnd: isize) -> i32;
         pub fn ShowWindow(h_wnd: isize, n_cmd_show: i32) -> i32;
         pub fn SetForegroundWindow(h_wnd: isize) -> i32;
+        pub fn MessageBoxW(
+            h_wnd: isize,
+            lp_text: *const u16,
+            lp_caption: *const u16,
+            u_type: u32,
+        ) -> i32;
     }
 
-    /// Zero-TCP-port single-instance window focus helper via Win32 FindWindowW.
+    extern "system" fn enum_find_rube_window(hwnd: isize, l_param: isize) -> i32 {
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut buf = [0u16; 256];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let text = String::from_utf16_lossy(&buf[..len as usize]);
+                if text.contains("RUBE-STOCK-POS") {
+                    let out_ptr = l_param as *mut isize;
+                    if !out_ptr.is_null() {
+                        *out_ptr = hwnd;
+                    }
+                    return 0; // stop enumeration
+                }
+            }
+            1
+        }
+    }
+
+    /// Zero-TCP-port single-instance window focus helper via Win32 FindWindowW + EnumWindows fallback
+    /// (handles dynamic window title changes from Dynamic Title Sync).
     pub fn focus_existing_window(title: &str) {
         let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         unsafe {
-            let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+            let mut hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+            if hwnd == 0 {
+                let mut found: isize = 0;
+                let _ = EnumWindows(enum_find_rube_window, &mut found as *mut isize as isize);
+                hwnd = found;
+            }
             if hwnd != 0 {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
                 let _ = SetForegroundWindow(hwnd);
             }
+        }
+    }
+
+    pub fn show_fatal_error_dialog(title: &str, message: &str) {
+        let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let msg_w: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        const MB_OK_ICONERROR: u32 = 0x0000_0010;
+        unsafe {
+            let _ = MessageBoxW(0, msg_w.as_ptr(), title_w.as_ptr(), MB_OK_ICONERROR);
         }
     }
 
@@ -210,11 +258,35 @@ fn try_acquire_single_instance_mutex() -> (Option<SingleInstanceMutexGuard>, boo
 
 #[cfg(not(target_os = "windows"))]
 #[allow(dead_code)]
-struct SingleInstanceMutexGuard;
+struct SingleInstanceMutexGuard(Option<fs::File>);
 
 #[cfg(not(target_os = "windows"))]
 fn try_acquire_single_instance_mutex() -> (Option<SingleInstanceMutexGuard>, bool) {
-    (Some(SingleInstanceMutexGuard), false)
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        const LOCK_EX: i32 = 2;
+        const LOCK_NB: i32 = 4;
+        extern "C" {
+            fn flock(fd: i32, operation: i32) -> i32;
+        }
+        let lock_dir = resolve_data_base_dir();
+        let _ = fs::create_dir_all(&lock_dir);
+        let lock_path = lock_dir.join("rube_pos_v4_instance.lock");
+        if let Ok(file) = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+        {
+            let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) };
+            if rc != 0 {
+                return (None, true);
+            }
+            return (Some(SingleInstanceMutexGuard(Some(file))), false);
+        }
+    }
+    (Some(SingleInstanceMutexGuard(None)), false)
 }
 
 fn build_axum_request_from_tauri(
@@ -318,12 +390,18 @@ fn shutdown_desktop_runtime(app_handle: &tauri::AppHandle) {
 
 #[cfg(all(target_os = "windows", not(debug_assertions)))]
 fn harden_release_webview2(win: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows_core::Interface;
     let _ = win.with_webview(|webview| unsafe {
         if let Ok(core) = webview.controller().CoreWebView2() {
             if let Ok(settings) = core.Settings() {
                 let _ = settings.SetAreDevToolsEnabled(false);
                 let _ = settings.SetAreDefaultContextMenusEnabled(false);
                 let _ = settings.SetIsStatusBarEnabled(false);
+                // R3-M07: Disable browser accelerator keys (F5, Ctrl+R, Ctrl+P, Ctrl+Shift+I) via ICoreWebView2Settings3
+                if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+                    let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
+                }
             }
         }
     });
@@ -509,7 +587,14 @@ fn main() {
             return;
         }
         Err(err) => {
-            panic!("Failed to bootstrap SQLCipher 4.x CoreEngine & Dual-KEK Keystore: {err}");
+            // R3-M07: Display native OS error dialog instead of silent panic/abort
+            let msg = format!(
+                "RUBE-STOCK-POS v4.0 cannot open the encrypted SQLCipher database or keystore.\n\nDetails: {err}\n\nPlease verify disk space, file permissions, or recover from a backup."
+            );
+            eprintln!("[RUBE-POS] FATAL STARTUP ERROR: {msg}");
+            #[cfg(target_os = "windows")]
+            win32::show_fatal_error_dialog("RUBE-STOCK-POS — Startup Error", &msg);
+            std::process::exit(1);
         }
     };
 
@@ -552,7 +637,7 @@ fn main() {
         })
         .setup(move |app| {
             #[cfg(not(debug_assertions))]
-            let release_lockdown_js = "window.addEventListener('contextmenu',function(e){e.preventDefault();},true);window.addEventListener('keydown',function(e){var k=(e.key||'').toUpperCase();if(k==='F12'||(e.ctrlKey&&e.shiftKey&&(k==='I'||k==='J'||k==='C'))||(e.ctrlKey&&k==='U')){e.preventDefault();e.stopPropagation();}},true);";
+            let release_lockdown_js = "window.addEventListener('contextmenu',function(e){e.preventDefault();},true);window.addEventListener('keydown',function(e){var k=(e.key||'').toUpperCase();if(k==='F5'||k==='F12'||(e.ctrlKey&&(k==='R'||k==='P'||k==='U'))||(e.ctrlKey&&e.shiftKey&&(k==='I'||k==='J'||k==='C'||k==='R'))){e.preventDefault();e.stopPropagation();}},true);";
             #[cfg(debug_assertions)]
             let release_lockdown_js = "";
 

@@ -2,7 +2,7 @@ const env = import.meta.env;
 
 export const CONTACT_EMAIL =
   (typeof env.VITE_CONTACT_EMAIL === 'string' && env.VITE_CONTACT_EMAIL.trim()) ||
-  'support@rubepos.com';
+  'rubepos.support@gmail.com';
 
 export function isIosSafariBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;

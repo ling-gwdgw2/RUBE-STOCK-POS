@@ -21,7 +21,10 @@ import {
   DEV_SQLCIPHER_RAW_HEX_KEY_64,
   SqliteReadWritePoolEngine,
 } from '../../packages/core-engine/src/runtime/sqlite-engine.ts';
-import { buildSampleStaticLaoQrTemplate } from '../../packages/hal-drivers/src/payment/mod.ts';
+import {
+  buildSampleStaticLaoQrTemplate,
+  computeCrc16CcittHex,
+} from '../../packages/hal-drivers/src/payment/mod.ts';
 import {
   calculateOrderLineDeductions,
   type BomEdgeDto,
@@ -33,7 +36,8 @@ import { RubePosInteractiveAppServer } from '../../packages/ui-presentation/src/
 function makeBotMiniQr(bankCode: string, transRef: string): string {
   const outerLen = String(21 + transRef.length).padStart(2, '0');
   const refLen = String(transRef.length).padStart(2, '0');
-  return `00${outerLen}00060000010103${bankCode}02${refLen}${transRef}9104ABCD`;
+  const body = `00${outerLen}00060000010103${bankCode}02${refLen}${transRef}9104`;
+  return `${body}${computeCrc16CcittHex(body)}`;
 }
 
 async function loginPin(

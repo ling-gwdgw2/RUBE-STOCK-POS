@@ -22,10 +22,7 @@ import {
   formatForeignMoney,
   getCashDenominationsForCountry,
 } from '../../../../shared-contracts/src/currency.ts';
-import {
-  parseDecimalStringToScaledInt,
-  roundDivBigInt,
-} from '../../../../shared-contracts/src/fixed-point.ts';
+import { parseDecimalStringToScaledInt } from '../../../../shared-contracts/src/fixed-point.ts';
 import { posTransport, type ReportsBundleDto } from '../api/pos-transport.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type { BootstrapPayload, StaffUserDto } from '../types.ts';
@@ -35,7 +32,10 @@ import {
   isVariantInProfileDomain,
 } from '../utils/profile-domain.ts';
 import { canViewCostAndMarginReports, canViewExpectedDrawerCash } from '../utils/rbac.ts';
-import { renderThaiZReportTo203DpiCanvasRaster } from '../utils/thai-canvas-rasterizer.ts';
+import {
+  ensureThermalFontsReady,
+  renderThaiZReportTo203DpiCanvasRaster,
+} from '../utils/thai-canvas-rasterizer.ts';
 import { ConfirmDialog, handleTabListKeyDown, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
 interface ShiftAndReportsWorkspaceProps {
@@ -144,7 +144,10 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
   }, [isLaos]);
 
   useEffect(() => {
-    if (!showCostReports && (reportTab === 'VALUATION' || reportTab === 'MARGIN')) {
+    if (
+      !showCostReports &&
+      (reportTab === 'ABB_TAX' || reportTab === 'VALUATION' || reportTab === 'MARGIN')
+    ) {
       setReportTab('SHIFT_DRAWER');
     }
   }, [reportTab, showCostReports]);
@@ -156,6 +159,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     nextThbRaw: string,
     nextUsdRaw: string
   ) => {
+    let nativeSatang = 0;
     let totalSatang = 0;
     let hasAnyEntry = false;
     const parts: string[] = [];
@@ -165,25 +169,16 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       const qty = Math.max(0, Math.floor(Number(raw) || 0));
       if (qty > 0) {
         hasAnyEntry = true;
+        nativeSatang += qty * d.satang;
         totalSatang += qty * d.satang;
         parts.push(`${money(d.satang)}×${qty}`);
       }
     }
-    // BUG-13: Anchor FX denomination count to the shift's actual recorded FX rate if FX bills exist in this open shift
-    const openFx =
-      reports?.zReport?.status === 'OPEN' ? reports.zReport.fxCashSummaryFormatted : undefined;
-    const effectiveThbToLakRate =
-      openFx && openFx.thbCollectedSatang > 0
-        ? Number(
-            roundDivBigInt(BigInt(openFx.thbEquivalentBaseSatang), BigInt(openFx.thbCollectedSatang))
-          )
-        : fiscal.fxRates.thbToLakRate;
-    const effectiveUsdToLakRate =
-      openFx && openFx.usdCollectedSatang > 0
-        ? Number(
-            roundDivBigInt(BigInt(openFx.usdEquivalentBaseSatang), BigInt(openFx.usdCollectedSatang))
-          )
-        : fiscal.fxRates.usdToLakRate;
+    // Never read open-shift Z-Report FX totals here (True Blind Drop rule): use configured
+    // fiscal rate for live UI preview only, and send native LAK + foreign THB/USD counts
+    // separately so the backend computes authoritative variance against actual shift FX logs.
+    const effectiveThbToLakRate = fiscal.fxRates.thbToLakRate;
+    const effectiveUsdToLakRate = fiscal.fxRates.usdToLakRate;
 
     let thbSatang = 0;
     let thbEquivSatang = 0;
@@ -216,6 +211,9 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       }
     }
     return {
+      nativeSatang,
+      thbSatang,
+      usdSatang,
       totalSatang,
       summaryText: parts.join(', '),
       hasAnyEntry,
@@ -364,8 +362,21 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         );
         return;
       }
+      const activeShift = bootstrap.activeShift;
+      if (!activeShift) {
+        onToast(
+          pick(
+            'ไม่มีกะที่เปิดอยู่ กรุณาเปิดกะก่อนทำรายการลิ้นชักเงินสด',
+            'ບໍ່ມີກະທີ່ເປີດຢູ່ ກະລຸນາເປີດກະກ່ອນເຮັດລາຍການລິ້ນຊັກເງິນສົດ',
+            'No open shift found. Please open a shift first.'
+          ),
+          'warn'
+        );
+        return;
+      }
       await posTransport.recordCashMovement({
         outletId,
+        shiftId: activeShift.id,
         movementType: mvType,
         amountSatang,
         reason: mvReason,
@@ -431,10 +442,22 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       const composedNotes = denomBreakdownSummary.hasAnyEntry
         ? `${closeNotes.trim()} [${pick('นับจริง:', 'ນັບຈິງ:', 'Counted:')} ${denomBreakdownSummary.summaryText}]`
         : closeNotes.trim();
+      const hasSeparateFxCounts =
+        fxDrawerEnabled &&
+        (denomBreakdownSummary.thbSatang > 0 || denomBreakdownSummary.usdSatang > 0);
       const res = await posTransport.closeShiftAndBackup({
         outletId,
         shiftId: bootstrap.activeShift?.id,
-        countedCashSatang: parsedCountedSatang,
+        countedCashSatang: hasSeparateFxCounts
+          ? denomBreakdownSummary.nativeSatang
+          : parsedCountedSatang,
+        ...(hasSeparateFxCounts
+          ? {
+              countedForeignThbSatang: denomBreakdownSummary.thbSatang,
+              countedForeignUsdSatang: denomBreakdownSummary.usdSatang,
+              countedCashIsNativeOnly: true,
+            }
+          : {}),
         closedByUserId: currentUser.id,
         reopenNextShift: true,
         notes: composedNotes,
@@ -480,7 +503,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       id: 'ABB_TAX' as const,
       label: isLaos ? t('rep.tab.tax.LA') : t('rep.tab.tax.TH'),
       icon: Receipt,
-      visible: true,
+      visible: showCostReports,
     },
     {
       id: 'VALUATION' as const,
@@ -510,6 +533,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
     const widthMm = overrideWidthMm ?? zPrintPaperMm;
     setPrintingZ(true);
     try {
+      await ensureThermalFontsReady();
       const raster = renderThaiZReportTo203DpiCanvasRaster({
         paperWidthMm: widthMm,
         countryCode,
@@ -656,7 +680,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
   };
 
   const handleExportAbbTaxCsv = () => {
-    if (!reports) return;
+    if (!reports?.abbReport) return;
     const rangeTag =
       reportStartDate || reportEndDate
         ? `${reportStartDate || 'start'}_to_${reportEndDate || 'now'}`
@@ -1613,7 +1637,7 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
         ))}
 
       {/* TAB 3: ABB SALES TAX REGISTER */}
-      {reportTab === 'ABB_TAX' && reports && (
+      {reportTab === 'ABB_TAX' && reports?.abbReport && (
         <div className="rounded-[4px] border border-hairline bg-canvas overflow-hidden">
           <div className="p-5 border-b border-hairline bg-surface-1 flex flex-wrap items-center justify-between gap-4">
             <h3 className="font-google-display text-[20px] font-normal text-ink">

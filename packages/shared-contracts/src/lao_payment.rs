@@ -127,8 +127,29 @@ pub fn compute_crc16_ccitt_hex(payload: &str) -> String {
     format!("{crc:04X}")
 }
 
+/// Formats an EMVCo TLV node enforcing the 2-digit length specification (`<= 99` bytes).
+/// If `value` exceeds 99 bytes, safely truncates at a valid UTF-8 boundary to avoid malformed 3-digit lengths.
 pub fn format_emv_tlv(tag: &str, value: &str) -> String {
-    format!("{tag}{:02}{value}", value.len())
+    let mut end = value.len().min(99);
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    let bounded = &value[..end];
+    format!("{tag}{:02}{bounded}", bounded.len())
+}
+
+/// Strictly validates EMVCo TLV value length (`<= 99` bytes) before formatting.
+pub fn try_format_emv_tlv(tag: &str, value: &str) -> Result<String, String> {
+    if tag.len() != 2 || !tag.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("Invalid EMVCo TLV tag '{tag}': expected 2 ASCII digits"));
+    }
+    if value.len() > 99 {
+        return Err(format!(
+            "EMVCo TLV tag '{tag}' value length {} exceeds maximum 99 bytes",
+            value.len()
+        ));
+    }
+    Ok(format!("{tag}{:02}{value}", value.len()))
 }
 
 pub fn parse_emvco_tlv(raw_payload: &str) -> Option<Vec<EmvCoTlvNode>> {
@@ -166,6 +187,22 @@ pub fn parse_emvco_tlv(raw_payload: &str) -> Option<Vec<EmvCoTlvNode>> {
     Some(nodes)
 }
 
+pub fn try_serialize_emvco_tlv_with_crc(
+    nodes: &[EmvCoTlvNode],
+) -> Result<(String, String), String> {
+    let mut body = String::new();
+    for node in nodes {
+        if node.tag == "63" {
+            continue;
+        }
+        body.push_str(&try_format_emv_tlv(&node.tag, &node.value)?);
+    }
+    body.push_str("6304");
+    let crc_hex = compute_crc16_ccitt_hex(&body);
+    let payload = format!("{body}{crc_hex}");
+    Ok((payload, crc_hex))
+}
+
 pub fn serialize_emvco_tlv_with_crc(nodes: &[EmvCoTlvNode]) -> (String, String) {
     let mut body = String::new();
     for node in nodes {
@@ -178,6 +215,62 @@ pub fn serialize_emvco_tlv_with_crc(nodes: &[EmvCoTlvNode]) -> (String, String) 
     let crc_hex = compute_crc16_ccitt_hex(&body);
     let payload = format!("{body}{crc_hex}");
     (payload, crc_hex)
+}
+
+/// Validates optional trailing EMVCo/BOT TLV tags after Tag `00` on a BOT Slip Mini-QR
+/// (for example `5102TH`, `9104XXXX`, or `5102TH9104XXXX`).
+/// - Empty remainder is allowed (minimal BOT Mini-QR without trailing tags).
+/// - Non-empty remainder MUST parse strictly as 2-digit Tag + 2-digit Length + Value TLVs.
+/// - When Tag `91` (CRC16-CCITT) appears, it MUST be the final 4-hex-char tag and match
+///   `compute_crc16_ccitt_hex(&full_trimmed_payload[..full_trimmed_payload.len() - 4])`.
+pub fn validate_bot_mini_qr_trailing_tlvs(
+    full_trimmed_payload: &str,
+    remainder_after_tag00: &str,
+) -> Result<(), String> {
+    if remainder_after_tag00.is_empty() {
+        return Ok(());
+    }
+    let bytes = remainder_after_tag00.as_bytes();
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if idx + 4 > bytes.len() {
+            return Err("โครงสร้าง TLV ต่อท้ายของสลิป BOT Mini-QR ไม่สมบูรณ์".to_string());
+        }
+        let tag_bytes = &bytes[idx..idx + 2];
+        let len_bytes = &bytes[idx + 2..idx + 4];
+        if !tag_bytes.iter().all(u8::is_ascii_digit) || !len_bytes.iter().all(u8::is_ascii_digit) {
+            return Err("โครงสร้าง TLV ต่อท้ายของสลิป BOT Mini-QR ไม่สมบูรณ์".to_string());
+        }
+        let len: usize = std::str::from_utf8(len_bytes)
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| "โครงสร้าง TLV ต่อท้ายของสลิป BOT Mini-QR ไม่สมบูรณ์".to_string())?;
+        let val_start = idx + 4;
+        let val_end = val_start + len;
+        if val_end > bytes.len()
+            || !remainder_after_tag00.is_char_boundary(val_start)
+            || !remainder_after_tag00.is_char_boundary(val_end)
+        {
+            return Err("โครงสร้าง TLV ต่อท้ายของสลิป BOT Mini-QR ไม่สมบูรณ์".to_string());
+        }
+        if tag_bytes == b"91" {
+            let crc_hex = &remainder_after_tag00[val_start..val_end];
+            let valid_crc = val_end == bytes.len()
+                && crc_hex.len() == 4
+                && crc_hex.bytes().all(|c| c.is_ascii_hexdigit())
+                && full_trimmed_payload.len() >= 4
+                && compute_crc16_ccitt_hex(&full_trimmed_payload[..full_trimmed_payload.len() - 4])
+                    .eq_ignore_ascii_case(crc_hex);
+            if !valid_crc {
+                return Err(
+                    "รหัสตรวจสอบความถูกต้อง CRC16 (Tag 91) ของสลิป BOT Mini-QR ไม่ถูกต้อง"
+                        .to_string(),
+                );
+            }
+        }
+        idx = val_end;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,12 +523,13 @@ pub fn generate_offline_lao_qr_dynamic_qr(
         if !clean_ref.is_empty() && !filtered.iter().any(|n| n.tag == "62") {
             filtered.push(EmvCoTlvNode {
                 tag: "62".into(),
-                value: format_emv_tlv("01", &clean_ref),
+                value: try_format_emv_tlv("01", &clean_ref).map_err(LaoQrError::InvalidTemplate)?,
             });
         }
     }
 
-    let (payload, crc_hex) = serialize_emvco_tlv_with_crc(&filtered);
+    let (payload, crc_hex) =
+        try_serialize_emvco_tlv_with_crc(&filtered).map_err(LaoQrError::InvalidTemplate)?;
     Ok(GeneratedLaoQrPayload {
         payload,
         crc_hex,

@@ -17,6 +17,7 @@ import {
   getStoreTimeZone,
   roundMinorToCurrencyUnit,
 } from '../../../../shared-contracts/src/currency.ts';
+import { validateBotMiniQrTrailingTlvs } from '../../../../shared-contracts/src/lao-payment.ts';
 import {
   type ArBillingStatementDto,
   type ArInvoiceDto,
@@ -95,6 +96,11 @@ export function computeCanonicalTransferSlipHash(
       outerTlvLen !== 21 + declaredLen
     ) {
       throw new Error('HTTP 422 Invalid BOT Slip Mini-QR TLV length');
+    }
+    const remainderAfterTag00 = tailPayload.slice(declaredLen);
+    const trailingCheck = validateBotMiniQrTrailingTlvs(trimmed, remainderAfterTag00);
+    if (!trailingCheck.valid) {
+      throw new Error(`HTTP 422 ${trailingCheck.errorReason ?? 'Invalid BOT Slip Mini-QR trailing TLV/CRC16'}`);
     }
     const transRef = tailPayload.slice(0, declaredLen);
     const last4 = transRef.slice(-4);
@@ -1880,10 +1886,15 @@ export class ConstructionDocsArDomain {
           }
           seenLegHashes.add(slipHash);
           const dupPayment = db
-            .prepare(`SELECT id FROM payment_transactions WHERE slip_trans_ref_hash = ? LIMIT 1`)
+            .prepare(
+              `SELECT pt.id FROM payment_transactions pt
+               JOIN sales_orders so ON so.id = pt.sales_order_id
+               WHERE pt.slip_trans_ref_hash = ? AND so.status = 'COMPLETED'
+               LIMIT 1`
+            )
             .get(slipHash) as { id?: string } | undefined;
           const dupAr = db
-            .prepare(`SELECT id FROM ar_payment_legs WHERE slip_trans_ref_hash = ? LIMIT 1`)
+            .prepare(`SELECT ar_payment_id AS id FROM ar_active_slip_locks WHERE slip_trans_ref_hash = ? LIMIT 1`)
             .get(slipHash) as { id?: string } | undefined;
           if (dupPayment?.id || dupAr?.id) {
             throw new Error(`HTTP 409 Duplicate transfer slip reference on AR payment`);
@@ -1956,6 +1967,12 @@ export class ConstructionDocsArDomain {
           slipHash,
           cashMvId
         );
+        if (slipHash) {
+          db.prepare(
+            `INSERT INTO ar_active_slip_locks (slip_trans_ref_hash, ar_payment_id, ar_receipt_number)
+             VALUES (?, ?, ?)`
+          ).run(slipHash, paymentId, arReceiptNumber);
+        }
       });
 
       const insertAlloc = db.prepare(
@@ -2118,6 +2135,9 @@ export class ConstructionDocsArDomain {
            ) VALUES (?, ?, ?, ?, NULL, ?)`
         ).run(`ARPL-${randomUUID()}`, revId, leg.paymentMethod, leg.amountSatang, revCashMvId);
       }
+
+      // R2-M05: Release active slip locks for the reversed AR payment
+      db.prepare(`DELETE FROM ar_active_slip_locks WHERE ar_payment_id = ?`).run(orig.id);
 
       for (const al of orig.allocations) {
         db.prepare(

@@ -28,6 +28,7 @@ struct CliArgs {
     low_spec: bool,
     recovery_passphrase: Option<String>,
     recover_from_stdin: bool,
+    allowed_lan_hosts: Vec<String>,
 }
 
 fn parse_cli_args() -> CliArgs {
@@ -55,6 +56,15 @@ fn parse_cli_args() -> CliArgs {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let mut recover_from_stdin = false;
+    let mut allowed_lan_hosts: Vec<String> = std::env::var("RUBE_ALLOWED_HOSTS")
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -97,6 +107,14 @@ fn parse_cli_args() -> CliArgs {
                 }
             }
             "--recover-stdin" => recover_from_stdin = true,
+            "--allow-host" => {
+                if let Some(v) = args.next() {
+                    let trimmed = v.trim().to_string();
+                    if !trimmed.is_empty() {
+                        allowed_lan_hosts.push(trimmed);
+                    }
+                }
+            }
             "--require-wizard" => require_wizard = true,
             "--disable-auth" => disable_auth = true,
             "--low-spec" => low_spec = true,
@@ -135,7 +153,18 @@ fn parse_cli_args() -> CliArgs {
         low_spec,
         recovery_passphrase,
         recover_from_stdin,
+        allowed_lan_hosts,
     }
+}
+
+fn is_loopback_listen_addr(listen: &str) -> bool {
+    let bare = listen
+        .trim()
+        .strip_prefix('[')
+        .and_then(|s| s.split(']').next())
+        .unwrap_or_else(|| listen.trim().split(':').next().unwrap_or(""))
+        .to_ascii_lowercase();
+    matches!(bare.as_str(), "127.0.0.1" | "localhost" | "::1")
 }
 
 fn main() {
@@ -247,6 +276,8 @@ fn main() {
         opts.outlet_id = cli.outlet_id;
         opts.require_first_run_wizard = cli.require_wizard;
         opts.enforce_api_session_auth = !cli.disable_auth;
+        opts.allow_private_lan_hosts = !is_loopback_listen_addr(&cli.listen);
+        opts.allowed_lan_hosts = cli.allowed_lan_hosts;
 
         let state = AppState::new(Arc::clone(&engine), opts);
         if !cli.require_wizard {

@@ -4,7 +4,7 @@
       "emailPassword": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "RUBE-STOCK-POS",
-        "supportEmail": "djalingaling@gmail.com",
+        "supportEmail": "rubepos.support@gmail.com",
         "authorizedRedirectUris": [
           "https://rube-pos-app.firebaseapp.com/__/auth/handler",
           "https://rube-pos-app.web.app/__/auth/handler",

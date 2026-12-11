@@ -53,6 +53,7 @@ import {
   renderBarcodeLabelTo203DpiCanvasRaster,
   renderBarcodeSvgMarkup,
 } from '../utils/barcode-label-renderer.ts';
+import { ensureThermalFontsReady } from '../utils/thai-canvas-rasterizer.ts';
 import { isVariantInProfileDomain } from '../utils/profile-domain.ts';
 import { ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 
@@ -422,6 +423,8 @@ async function executeBarcodePrintJob(params: {
     };
   }
 
+  await ensureThermalFontsReady();
+
   const frames = items
     .filter((it) => it.copies > 0)
     .map((it) => {
@@ -453,20 +456,29 @@ async function executeBarcodePrintJob(params: {
     frames,
   });
 
+  const totalLabelsCount =
+    typeof res.totalLabelsCount === 'number'
+      ? res.totalLabelsCount
+      : frames.reduce((acc, f) => acc + f.copies, 0);
+  const bytesWritten = typeof res.bytesWritten === 'number' ? res.bytesWritten : 0;
+  const wireByteLength = typeof res.wireByteLength === 'number' ? res.wireByteLength : bytesWritten;
+  const protocolLabel = res.protocol ?? config.mode;
+  const transportLabel = res.transportMode ?? config.mode;
+
   return {
     kind: 'HARDWARE',
     message: res.dispatchedToHardware
       ? pickLocaleText(
           locale,
-          `ส่งคำสั่งพิมพ์บาร์โค้ด ${res.protocol} จำนวน ${res.totalLabelsCount} ดวง (${res.bytesWritten.toLocaleString()} bytes) ออกเครื่องพิมพ์สำเร็จ`,
-          `ສົ່ງຄຳສັ່ງພິມບາໂຄດ ${res.protocol} ຈຳນວນ ${res.totalLabelsCount} ດວງ (${res.bytesWritten.toLocaleString()} bytes) ອອກເຄື່ອງພິມສຳເລັດ`,
-          `Dispatched ${res.protocol} job for ${res.totalLabelsCount} label(s) (${res.bytesWritten.toLocaleString()} bytes) to printer`
+          `ส่งคำสั่งพิมพ์บาร์โค้ด ${protocolLabel} จำนวน ${totalLabelsCount} ดวง (${bytesWritten.toLocaleString()} bytes) ออกเครื่องพิมพ์สำเร็จ`,
+          `ສົ່ງຄຳສັ່ງພິມບາໂຄດ ${protocolLabel} ຈຳນວນ ${totalLabelsCount} ດວງ (${bytesWritten.toLocaleString()} bytes) ອອກເຄື່ອງພິມສຳເລັດ`,
+          `Dispatched ${protocolLabel} job for ${totalLabelsCount} label(s) (${bytesWritten.toLocaleString()} bytes) to printer`
         )
       : pickLocaleText(
           locale,
-          `สร้างชุดคำสั่งพิมพ์ ${res.protocol} จำนวน ${res.totalLabelsCount} ดวง (${res.wireByteLength.toLocaleString()} bytes · โหมด ${res.transportMode}) สำเร็จ`,
-          `ສ້າງຊຸດຄຳສັ່ງພິມ ${res.protocol} ຈຳນວນ ${res.totalLabelsCount} ດວງ (${res.wireByteLength.toLocaleString()} bytes · ໂໝດ ${res.transportMode}) ສຳເລັດ`,
-          `Built ${res.protocol} print payload for ${res.totalLabelsCount} label(s) (${res.wireByteLength.toLocaleString()} bytes · ${res.transportMode})`
+          `สร้างชุดคำสั่งพิมพ์ ${protocolLabel} จำนวน ${totalLabelsCount} ดวง (${wireByteLength.toLocaleString()} bytes · โหมด ${transportLabel}) สำเร็จ`,
+          `ສ້າງຊຸດຄຳສັ່ງພິມ ${protocolLabel} ຈຳນວນ ${totalLabelsCount} ດວງ (${wireByteLength.toLocaleString()} bytes · ໂໝດ ${transportLabel}) ສຳເລັດ`,
+          `Built ${protocolLabel} print payload for ${totalLabelsCount} label(s) (${wireByteLength.toLocaleString()} bytes · ${transportLabel})`
         ),
   };
 }
@@ -494,7 +506,22 @@ const LiveLabelPreviewCard: React.FC<{
     }
   }, [item.barcodeValue, item.sku, preset.heightMm, template.showBarcodeText, template.symbology]);
 
+  const [fontsReadyTick, setFontsReadyTick] = useState(0);
+  useEffect(() => {
+    if (previewMode !== 'RASTER_203DPI') return;
+    let cancelled = false;
+    void ensureThermalFontsReady().then(() => {
+      if (!cancelled) {
+        setFontsReadyTick((n) => n + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewMode]);
+
   const rasterRes = useMemo(() => {
+    void fontsReadyTick;
     if (previewMode !== 'RASTER_203DPI' || typeof document === 'undefined') return null;
     try {
       return renderBarcodeLabelTo203DpiCanvasRaster({
@@ -506,7 +533,7 @@ const LiveLabelPreviewCard: React.FC<{
     } catch {
       return null;
     }
-  }, [item, presetId, previewMode, storeName, template]);
+  }, [fontsReadyTick, item, presetId, previewMode, storeName, template]);
 
   const displayName =
     template.showVariantName && item.variantName && !isDefaultVariantLabel(item.variantName)
@@ -674,10 +701,16 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
   }, [bootstrap.barcodeLabelConfig]);
 
   useEffect(() => {
+    let cancelled = false;
     void posTransport
       .listWindowsPrinters()
-      .then((r) => setWinPrinters(r.printers))
+      .then((r) => {
+        if (!cancelled) setWinPrinters(r.printers);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const variantById = useMemo(() => {
@@ -1116,8 +1149,9 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                   key={v.id}
                   className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-surface-1 transition-colors duration-150"
                 >
-                  <div
-                    className="min-w-0 flex-1 cursor-pointer"
+                  <button
+                    type="button"
+                    className={`min-w-0 flex-1 text-left cursor-pointer rounded-[4px] ${UI_INTERACTION.focusButton}`}
                     onClick={() =>
                       setSelectedPreviewEntryKey(getBarcodeQueueEntryKey({ variantId: v.id }))
                     }
@@ -1150,7 +1184,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                         </>
                       )}
                     </div>
-                  </div>
+                  </button>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {!v.barcode && !v.isWeightedScale && (
@@ -1294,8 +1328,9 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                   key={queueKey}
                   className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-surface-1"
                 >
-                  <div
-                    className="min-w-0 flex-1 cursor-pointer"
+                  <button
+                    type="button"
+                    className={`min-w-0 flex-1 text-left cursor-pointer rounded-[4px] ${UI_INTERACTION.focusButton}`}
                     onClick={() => setSelectedPreviewEntryKey(queueKey)}
                   >
                     <div className="font-medium text-ink truncate">{it.itemName}</div>
@@ -1304,7 +1339,7 @@ export const BarcodeLabelPrintWorkspace: React.FC<BarcodeLabelPrintWorkspaceProp
                       {it.customSubLabel ? ` · ${it.customSubLabel}` : ''}
                       {it.priceFormatted ? ` · ${it.priceFormatted}` : ''}
                     </div>
-                  </div>
+                  </button>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-[11px] text-ink-muted">
                       {pick('จำนวนดวง:', 'ຈຳນວນດວງ:', 'Qty:')}

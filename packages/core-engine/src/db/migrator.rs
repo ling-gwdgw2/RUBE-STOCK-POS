@@ -157,6 +157,24 @@ pub fn run_all_core_migrations(writer_conn: &Connection) -> Result<(), String> {
         )?;
     }
 
+    let has_v4: i64 = writer_conn
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 4;",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    if has_v4 == 0 {
+        let schema_0004 = include_str!("../../migrations/0004_ar_active_slip_locks.sql");
+        execute_fk_safe_migration(
+            writer_conn,
+            4,
+            "0004_ar_active_slip_locks.sql",
+            schema_0004,
+        )?;
+    }
+
     Ok(())
 }
 

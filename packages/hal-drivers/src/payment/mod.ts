@@ -24,6 +24,7 @@ import {
   getLaoBankDisplayName,
   parseEmvCoTlv,
   serializeEmvCoTlvWithCrc,
+  validateBotMiniQrTrailingTlvs,
   validateLaoQrStaticTemplate,
 } from '../../../shared-contracts/src/lao-payment.ts';
 import type { BotSlipVerificationResult } from '../../../shared-contracts/src/hal-events.ts';
@@ -286,6 +287,26 @@ export function verifyOfflineBotSlipMiniQr(
       expectedAmountSatang,
       requiresVisualAmountConfirmation: true,
       errorReason: 'ความยาว TLV หรือรหัสอ้างอิงธุรกรรม (TransRef) ใน Mini-QR ไม่สมบูรณ์',
+    };
+  }
+
+  const trimmed = miniQrRaw.trim();
+  const remainderAfterTag00 = tailPayload.slice(declaredLen);
+  const trailingCheck = validateBotMiniQrTrailingTlvs(trimmed, remainderAfterTag00);
+  if (!trailingCheck.valid) {
+    return {
+      validFormat: false,
+      isDuplicate: false,
+      senderBankCode,
+      senderBankNameThai: THAI_BANK_NAMES[senderBankCode] ?? `รหัสธนาคาร ${senderBankCode}`,
+      transRef: tailPayload.slice(0, declaredLen),
+      transRefLast4: '',
+      transRefSha256Hex: '',
+      expectedAmountSatang,
+      requiresVisualAmountConfirmation: true,
+      errorReason:
+        trailingCheck.errorReason ??
+        'รหัสตรวจสอบความถูกต้อง CRC16 (Tag 91) ของสลิป BOT Mini-QR ไม่ถูกต้อง',
     };
   }
 

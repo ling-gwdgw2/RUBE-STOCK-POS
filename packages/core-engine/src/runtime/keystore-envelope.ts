@@ -33,7 +33,7 @@ import {
 import { dirname } from 'node:path';
 
 export interface WrappedKekSlotDto {
-  readonly algorithm: 'DPAPI-AES256-GCM' | 'ARGON2ID-KDF-AES256-GCM';
+  readonly algorithm: 'DPAPI-AES256-GCM' | 'SCRYPT-KDF-AES256-GCM' | 'ARGON2ID-KDF-AES256-GCM';
   readonly kdfSaltHex?: string;
   readonly nonceHex: string;
   readonly authTagHex: string;
@@ -175,7 +175,7 @@ export class KeystoreEnvelopeManager {
     const argon2RecoverySlot = sealDekWithKek32(
       normalizedDek,
       recoveryKek,
-      'ARGON2ID-KDF-AES256-GCM',
+      'SCRYPT-KDF-AES256-GCM',
       saltHex
     );
 

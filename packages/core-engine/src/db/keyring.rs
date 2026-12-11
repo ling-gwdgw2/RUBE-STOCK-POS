@@ -88,7 +88,8 @@ pub fn copy_keystore_manifest_atomic(
     Ok(Some(dst_path))
 }
 
-/// Computes an HMAC-SHA256 signature over `"{config_key}:{config_value}"` using the store's secret key.
+/// Computes an HMAC-SHA256 signature over `"RUBE-PROTECTED-CONFIG-V1:{config_key}:{config_value}"`
+/// using the store's secret key (`R1-M01` unified domain separator).
 pub fn compute_protected_config_hmac_hex(
     secret_key: &[u8],
     config_key: &str,
@@ -96,6 +97,8 @@ pub fn compute_protected_config_hmac_hex(
 ) -> String {
     let mut mac = <HmacSha256 as Mac>::new_from_slice(secret_key)
         .expect("HMAC-SHA256 accepts keys of any size");
+    mac.update(obfstr::obfstr!("RUBE-PROTECTED-CONFIG-V1").as_bytes());
+    mac.update(b":");
     mac.update(config_key.as_bytes());
     mac.update(b":");
     mac.update(config_value.as_bytes());
@@ -111,6 +114,8 @@ pub fn verify_protected_config_hmac(
 ) -> bool {
     let mut mac = <HmacSha256 as Mac>::new_from_slice(secret_key)
         .expect("HMAC-SHA256 accepts keys of any size");
+    mac.update(obfstr::obfstr!("RUBE-PROTECTED-CONFIG-V1").as_bytes());
+    mac.update(b":");
     mac.update(config_key.as_bytes());
     mac.update(b":");
     mac.update(config_value.as_bytes());

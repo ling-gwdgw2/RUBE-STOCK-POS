@@ -6,8 +6,8 @@ use base64::Engine;
 use hmac::{Hmac, Mac};
 use rube_core_engine::repositories::epoch_millis_now;
 use rube_core_engine::repositories::types::{
-    CatalogVariantDetailDto, CategoryDto, KitchenOrderTicketDto, SalesOrderHistoryDto,
-    ShiftZReportDto, StaffUserDto,
+    CashDrawerMovementRecord, CatalogVariantDetailDto, CategoryDto, CheckoutOrderResult,
+    KitchenOrderTicketDto, SalesOrderHistoryDto, ShiftZReportDto, StaffUserDto,
 };
 use rube_shared_contracts::construction::SalesReturnDto;
 use rube_shared_contracts::ipc_commands::{BusinessProfile, PosOrderType, PosShiftDto, UserRole};
@@ -22,6 +22,7 @@ pub const SESSION_TOKEN_TTL_MS: i64 = 16 * 60 * 60 * 1_000;
 pub const OVERRIDE_TOKEN_TTL_MS: i64 = 3 * 60 * 1_000;
 pub const PIN_MAX_FAILURES_BEFORE_LOCKOUT: usize = 5;
 pub const PIN_FAILURE_WINDOW_MS: i64 = 5 * 60 * 1_000;
+pub const PIN_MAX_EXPONENTIAL_LOCKOUT_MS: i64 = 15 * 60 * 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -34,8 +35,27 @@ pub enum AuthTokenPurpose {
 pub struct AuthTokenPayload {
     pub uid: String,
     pub purpose: AuthTokenPurpose,
+    #[serde(default)]
+    pub iat: i64,
     pub exp: i64,
     pub nonce: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+pub fn normalize_override_scope(raw: Option<&str>) -> Option<String> {
+    let clean: String = raw?
+        .trim()
+        .to_ascii_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(48)
+        .collect();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
 }
 
 pub fn issue_signed_auth_token(
@@ -43,18 +63,35 @@ pub fn issue_signed_auth_token(
     user_id: &str,
     purpose: AuthTokenPurpose,
 ) -> Result<(String, i64), String> {
+    issue_signed_auth_token_with_scope(secret, user_id, purpose, None)
+}
+
+pub fn issue_signed_auth_token_with_scope(
+    secret: &str,
+    user_id: &str,
+    purpose: AuthTokenPurpose,
+    override_scope: Option<&str>,
+) -> Result<(String, i64), String> {
     let ttl = match purpose {
         AuthTokenPurpose::Override => OVERRIDE_TOKEN_TTL_MS,
         AuthTokenPurpose::Session => SESSION_TOKEN_TTL_MS,
     };
-    let expires_at_ms = epoch_millis_now() + ttl;
+    let now_ms = epoch_millis_now();
+    let expires_at_ms = now_ms + ttl;
     let mut nonce_bytes = [0u8; 8];
     getrandom::getrandom(&mut nonce_bytes).map_err(|e| format!("CSPRNG error: {e}"))?;
+    let scope = if purpose == AuthTokenPurpose::Override {
+        normalize_override_scope(override_scope)
+    } else {
+        None
+    };
     let payload = AuthTokenPayload {
         uid: user_id.to_string(),
         purpose,
+        iat: now_ms,
         exp: expires_at_ms,
         nonce: hex::encode(nonce_bytes),
+        scope,
     };
     let payload_json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
@@ -159,10 +196,16 @@ pub fn verify_staff_draft_image_token(secret: &str, draft_id: &str, sig: &str) -
     bool::from(clean.as_bytes().ct_eq(expected.as_bytes()))
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct PinFailTracker {
+    #[serde(default)]
     pub fail_timestamps: Vec<i64>,
+    #[serde(default)]
     pub locked_until_ms: i64,
+    #[serde(default)]
+    pub consecutive_lockouts: u32,
+    #[serde(default)]
+    pub last_lockout_end_ms: i64,
 }
 
 pub fn check_pin_lockout(
@@ -181,6 +224,11 @@ pub fn check_pin_lockout(
             tracker
                 .fail_timestamps
                 .retain(|ts| now_ms.saturating_sub(*ts) < PIN_FAILURE_WINDOW_MS);
+            if tracker.last_lockout_end_ms > 0
+                && now_ms.saturating_sub(tracker.last_lockout_end_ms) > PIN_FAILURE_WINDOW_MS
+            {
+                tracker.consecutive_lockouts = 0;
+            }
         }
     }
     Ok(())
@@ -192,14 +240,27 @@ pub fn record_pin_failure(
     now_ms: i64,
     lockout_duration_ms: i64,
 ) {
+    let base_ms = lockout_duration_ms.max(1_000);
     for key in keys {
         let entry = trackers.entry(key.clone()).or_default();
+        if entry.last_lockout_end_ms > 0
+            && now_ms.saturating_sub(entry.last_lockout_end_ms) > PIN_FAILURE_WINDOW_MS
+        {
+            entry.consecutive_lockouts = 0;
+        }
         entry
             .fail_timestamps
             .retain(|ts| now_ms.saturating_sub(*ts) < PIN_FAILURE_WINDOW_MS);
         entry.fail_timestamps.push(now_ms);
         if entry.fail_timestamps.len() >= PIN_MAX_FAILURES_BEFORE_LOCKOUT {
-            entry.locked_until_ms = now_ms + lockout_duration_ms.max(1_000);
+            entry.consecutive_lockouts = entry.consecutive_lockouts.saturating_add(1);
+            let exp_shift = entry.consecutive_lockouts.saturating_sub(1).min(5);
+            let multiplier = 1i64 << exp_shift;
+            let effective_lockout_ms = base_ms
+                .saturating_mul(multiplier)
+                .min(PIN_MAX_EXPONENTIAL_LOCKOUT_MS);
+            entry.locked_until_ms = now_ms + effective_lockout_ms;
+            entry.last_lockout_end_ms = entry.locked_until_ms;
             entry.fail_timestamps.clear();
         }
     }
@@ -299,6 +360,71 @@ pub fn sanitize_recent_orders_for_role(
         for ord in arr {
             if let Some(obj) = ord.as_object_mut() {
                 obj.insert("totalCogsMicroBaht".to_string(), serde_json::Value::Null);
+                obj.insert("totalCogsMicroBahtString".to_string(), serde_json::Value::Null);
+            }
+        }
+    }
+    val
+}
+
+pub fn sanitize_drawer_movement_for_role(
+    mov: &CashDrawerMovementRecord,
+    session_user: Option<&StaffUserDto>,
+    enforce_auth: bool,
+) -> serde_json::Value {
+    let mut val = serde_json::to_value(mov).unwrap_or(serde_json::Value::Null);
+    if (!enforce_auth && session_user.is_none())
+        || is_privileged_role(session_user.map(|u| u.role))
+    {
+        return val;
+    }
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("expectedCashAfterSatang".to_string(), serde_json::Value::Null);
+        // R3-H08: Also redact individual cash movement amounts for non-privileged roles
+        // so an open-shift blind drop cannot be reconstructed by summing drawer movements.
+        obj.insert("amountSatang".to_string(), serde_json::Value::Null);
+        obj.insert("expectedCashRedacted".to_string(), serde_json::Value::Bool(true));
+    }
+    val
+}
+
+pub fn sanitize_drawer_movements_for_role(
+    movs: &[CashDrawerMovementRecord],
+    session_user: Option<&StaffUserDto>,
+    enforce_auth: bool,
+) -> Vec<serde_json::Value> {
+    movs.iter()
+        .map(|m| sanitize_drawer_movement_for_role(m, session_user, enforce_auth))
+        .collect()
+}
+
+pub fn sanitize_checkout_order_for_role(
+    order: &CheckoutOrderResult,
+    session_user: Option<&StaffUserDto>,
+    enforce_auth: bool,
+) -> serde_json::Value {
+    let mut val = serde_json::to_value(order).unwrap_or(serde_json::Value::Null);
+    if (!enforce_auth && session_user.is_none())
+        || is_privileged_role(session_user.map(|u| u.role))
+    {
+        return val;
+    }
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("totalCogsMicroBaht".to_string(), serde_json::Value::Null);
+        obj.insert("totalCogsMicroBahtString".to_string(), serde_json::Value::Null);
+        if let Some(lines) = obj.get_mut("lines").and_then(|v| v.as_array_mut()) {
+            for line in lines {
+                if let Some(lobj) = line.as_object_mut() {
+                    lobj.insert("lineCogsMicroBaht".to_string(), serde_json::Value::Null);
+                }
+            }
+        }
+        if let Some(deds) = obj.get_mut("stockDeductions").and_then(|v| v.as_array_mut()) {
+            for ded in deds {
+                if let Some(dobj) = ded.as_object_mut() {
+                    dobj.insert("unitCostMicroBaht".to_string(), serde_json::Value::Null);
+                    dobj.insert("lineCogsMicroBaht".to_string(), serde_json::Value::Null);
+                }
             }
         }
     }
@@ -318,11 +444,46 @@ pub fn sanitize_z_report_for_role(
     }
     if z.status == rube_shared_contracts::ipc_commands::ShiftStatus::Open {
         if let Some(obj) = z_val.as_object_mut() {
-            obj.insert("expectedCashSatang".to_string(), serde_json::Value::Null);
-            obj.insert(
-                "expectedDrawerCashFormatted".to_string(),
-                serde_json::Value::Null,
-            );
+            for key in [
+                "expectedCashSatang",
+                "expectedDrawerCashFormatted",
+                "openingCashSatang",
+                "openingCashFormatted",
+                "grossSalesSatang",
+                "grossSalesFormatted",
+                "discountTotalSatang",
+                "discountsFormatted",
+                "netBeforeTaxSatang",
+                "netBeforeTaxFormatted",
+                "vatTotalSatang",
+                "vat7PercentFormatted",
+                "netSalesTotalSatang",
+                "netSalesTotalFormatted",
+                "cashSalesSatang",
+                "cashSalesFormatted",
+                "promptPayQrSalesSatang",
+                "promptPaySalesFormatted",
+                "cardSalesSatang",
+                "cardSalesFormatted",
+                "voucherSalesSatang",
+                "voucherSalesFormatted",
+                "paidInSatang",
+                "paidInFormatted",
+                "paidOutSatang",
+                "paidOutFormatted",
+                "cashDropSatang",
+                "cashDropFormatted",
+                "voidedTotalSatang",
+                "voidedTotalFormatted",
+                "arCollectedCashSatang",
+                "arCollectedNonCashSatang",
+                "creditNoteCashRefundSatang",
+                "creditNoteNonCashRefundSatang",
+                "fxCashSummary",
+                "fxCashSummaryFormatted",
+            ] {
+                obj.insert(key.to_string(), serde_json::Value::Null);
+            }
             obj.insert("expectedCashRedacted".to_string(), serde_json::Value::Bool(true));
         }
     }
@@ -514,7 +675,13 @@ pub fn is_server_variant_in_profile(
             true
         }
         BusinessProfile::Construction => {
-            if cat_id == "CAT-CAFE" || cat_id == "CAT-RAW" || station == "PREP" {
+            if cat_id == "CAT-CAFE"
+                || cat_id == "CAT-RAW"
+                || station == "PREP"
+                || v.base.id.starts_with("VAR-RET-")
+                || v.base.id.starts_with("VAR-CAFE-")
+                || v.base.id.starts_with("VAR-RAW-")
+            {
                 return false;
             }
             true

@@ -152,7 +152,7 @@ pub fn build_esc_pos_label_batch_wire_payload(
             &frame.packed_monochrome_bitmap,
             frame.width_px as u16,
             frame.height_px,
-            96,
+            48,
         )?;
         let mut single_body = Vec::new();
         for p in &packets {

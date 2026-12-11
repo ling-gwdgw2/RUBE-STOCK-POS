@@ -6,19 +6,27 @@
 import { convertSoldPackToBaseMilli } from '../../../../../shared-contracts/src/construction.ts';
 import { SCALE_MILLI } from '../../../../../shared-contracts/src/fixed-point.ts';
 import type { HeldBillCartLineDto } from '../../../../../shared-contracts/src/ipc-commands.ts';
+import { computeCrc16CcittHex } from '../../../../../shared-contracts/src/lao-payment.ts';
 import type { CartItem } from '../../types.ts';
 
 export const HELD_BILLS_LEGACY_STORAGE_KEY = 'rube_pos_v3_held_bills';
 export const MULTIPLIER_PRESETS = [1, 2, 6, 12] as const;
 
+function buildSampleBotMiniQr(bankCode: string, transRef: string): string {
+  const outerLen = String(21 + transRef.length).padStart(2, '0');
+  const refLen = String(transRef.length).padStart(2, '0');
+  const body = `00${outerLen}00060000010103${bankCode}02${refLen}${transRef}5102TH9104`;
+  return `${body}${computeCrc16CcittHex(body)}`;
+}
+
 export const SLIP_PRESETS_RAW: ReadonlyArray<{ id: string; raw: string }> = [
   {
     id: 'KBANK',
-    raw: '0041000600000101030040220KBANK2026112590015102TH9104ABCD',
+    raw: buildSampleBotMiniQr('004', 'KBANK202611259001001'),
   },
   {
     id: 'SCB',
-    raw: '0041000600000101030140220SCB202611259988775102TH9104EF01',
+    raw: buildSampleBotMiniQr('014', 'SCB20261125998877001'),
   },
   {
     id: 'FAKE',

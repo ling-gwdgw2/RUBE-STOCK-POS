@@ -118,8 +118,16 @@ export const PosSupermarketScanLedger: React.FC<PosSupermarketScanLedgerProps> =
                       return (
                         <tr
                           key={item.id}
+                          tabIndex={0}
+                          role="button"
                           onClick={() => handleProductSelect(item)}
-                          className="hover:bg-surface-1 transition-colors duration-150 cursor-pointer"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleProductSelect(item);
+                            }
+                          }}
+                          className="hover:bg-surface-1 focus-visible:outline-2 focus-visible:outline-primary transition-colors duration-150 cursor-pointer"
                         >
                           <td className="py-3.5 px-5 tabular-nums-google">
                             <div className="text-sm text-ink">{item.barcode ?? '—'}</div>

@@ -27,11 +27,13 @@ use std::time::Duration;
 use subtle::ConstantTimeEq;
 
 const MAX_INSTALLER_SIZE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_MANIFEST_SIZE_BYTES: usize = 256 * 1024; // 256 KiB safety cap (R3-H07)
 
 pub fn embedded_release_public_key_pem() -> String {
+    // R3-H06: Synchronized with `auto-update-service.ts::DEFAULT_EMBEDDED_RELEASE_PUBLIC_KEY_PEM`
     obfstr!(
         "-----BEGIN PUBLIC KEY-----\n\
-MCowBQYDK2VwAyEAYn2x7s9K3q8M5pV1wR4tH6cL0zF9eD2jB8nG4vX1uA0=\n\
+MCowBQYDK2VwAyEAkc17N1iMwVTaBW/9HyS7g6+/ymTknGkhC3rmFc4nAUg=\n\
 -----END PUBLIC KEY-----"
     )
     .to_string()
@@ -66,6 +68,9 @@ pub fn validate_release_url(
 ) -> Result<reqwest::Url, String> {
     let parsed = reqwest::Url::parse(raw_url.trim())
         .map_err(|_| format!("Invalid release URL: {raw_url}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Release URL must not contain embedded credentials".to_string());
+    }
     let host = parsed
         .host_str()
         .unwrap_or("")
@@ -151,7 +156,7 @@ impl AutoUpdateService {
             });
         }
 
-        let resp = match self.http_client.get(feed_url).send().await {
+        let mut resp = match self.http_client.get(feed_url).send().await {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 return Ok(AutoUpdateCheckResultDto {
@@ -178,7 +183,51 @@ impl AutoUpdateService {
             }
         };
 
-        let manifest: SignedReleaseManifestDto = match resp.json().await {
+        // R3-H07: Enforce strict 256 KiB bounded streaming read for release manifest JSON
+        if let Some(cl) = resp.content_length() {
+            if cl > MAX_MANIFEST_SIZE_BYTES as u64 {
+                return Ok(AutoUpdateCheckResultDto {
+                    current_version: self.current_version.clone(),
+                    update_available: false,
+                    verified_signature: false,
+                    manifest: None,
+                    checked_at_iso,
+                    rejected_reason: Some(format!(
+                        "Release manifest exceeds maximum allowed size ({MAX_MANIFEST_SIZE_BYTES} bytes)"
+                    )),
+                });
+            }
+        }
+        let mut manifest_bytes: Vec<u8> = Vec::with_capacity(8192);
+        while let Some(chunk) = match resp.chunk().await {
+            Ok(c) => c,
+            Err(e) => {
+                return Ok(AutoUpdateCheckResultDto {
+                    current_version: self.current_version.clone(),
+                    update_available: false,
+                    verified_signature: false,
+                    manifest: None,
+                    checked_at_iso,
+                    rejected_reason: Some(format!("Failed to read release manifest stream: {e}")),
+                });
+            }
+        } {
+            if manifest_bytes.len().saturating_add(chunk.len()) > MAX_MANIFEST_SIZE_BYTES {
+                return Ok(AutoUpdateCheckResultDto {
+                    current_version: self.current_version.clone(),
+                    update_available: false,
+                    verified_signature: false,
+                    manifest: None,
+                    checked_at_iso,
+                    rejected_reason: Some(format!(
+                        "Release manifest exceeds maximum allowed size ({MAX_MANIFEST_SIZE_BYTES} bytes)"
+                    )),
+                });
+            }
+            manifest_bytes.extend_from_slice(&chunk);
+        }
+
+        let manifest: SignedReleaseManifestDto = match serde_json::from_slice(&manifest_bytes) {
             Ok(m) => m,
             Err(e) => {
                 return Ok(AutoUpdateCheckResultDto {
@@ -325,43 +374,8 @@ impl AutoUpdateService {
         let backup_label = format!("PREUPDATE-v{}", manifest.version);
         let pre_update_backup_path = (self.create_pre_update_backup)(&backup_label)?;
 
-        // 2. Download installer with strict no-redirect & size check
-        let resp = self
-            .http_client
-            .get(&manifest.download_url)
-            .send()
-            .await
-            .map_err(|e| format!("HTTP 502 Bad Gateway: Failed to download update ({e})"))?;
-        if !resp.status().is_success() {
-            return Err(format!(
-                "HTTP 502 Bad Gateway: Installer download returned HTTP {}",
-                resp.status().as_u16()
-            ));
-        }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("HTTP 502 Bad Gateway: Installer stream error ({e})"))?;
-        if bytes.len() as u64 != manifest.size_bytes {
-            return Err(format!(
-                "HTTP 422 Unprocessable Entity: Installer size mismatch (expected {}, got {})",
-                manifest.size_bytes,
-                bytes.len()
-            ));
-        }
-
-        // 3. Constant-time SHA-256 verification
-        let actual_sha = hex::encode(Sha256::digest(&bytes));
-        let expected_sha = manifest.sha256_hex.to_ascii_lowercase();
-        if actual_sha.len() != expected_sha.len()
-            || !bool::from(actual_sha.as_bytes().ct_eq(expected_sha.as_bytes()))
-        {
-            return Err(
-                "HTTP 422 Unprocessable Entity: Installer SHA-256 verification failed".to_string(),
-            );
-        }
-
-        // 4. Atomic staging to `<staging_dir>/RubeStockPOS-v<ver>.exe`
+        // 2. Stream installer directly to `.part` on disk with incremental size & SHA-256 verification
+        //    (prevents 512MB RAM OOM on 2GB Celeron kiosks).
         fs::create_dir_all(&self.staging_dir).map_err(|e| e.to_string())?;
         let ext = Path::new(&manifest.download_url)
             .extension()
@@ -374,8 +388,85 @@ impl AutoUpdateService {
         let part_path = self
             .staging_dir
             .join(format!("RubeStockPOS-v{}.{ext}.part", manifest.version));
-        fs::write(&part_path, &bytes).map_err(|e| e.to_string())?;
-        fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&part_path);
+
+        let mut resp = self
+            .http_client
+            .get(&manifest.download_url)
+            .send()
+            .await
+            .map_err(|e| format!("HTTP 502 Bad Gateway: Failed to download update ({e})"))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "HTTP 502 Bad Gateway: Installer download returned HTTP {}",
+                resp.status().as_u16()
+            ));
+        }
+
+        let mut hasher = Sha256::new();
+        let mut downloaded_bytes: u64 = 0;
+        {
+            use std::io::Write;
+            let mut part_file = fs::File::create(&part_path).map_err(|e| e.to_string())?;
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|e| {
+                    let _ = fs::remove_file(&part_path);
+                    format!("HTTP 502 Bad Gateway: Installer stream error ({e})")
+                })?
+            {
+                downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
+                if downloaded_bytes > MAX_INSTALLER_SIZE_BYTES || downloaded_bytes > manifest.size_bytes {
+                    drop(part_file);
+                    let _ = fs::remove_file(&part_path);
+                    return Err(format!(
+                        "HTTP 422 Unprocessable Entity: Installer size exceeded manifest limit (expected {}, received >={downloaded_bytes})",
+                        manifest.size_bytes
+                    ));
+                }
+                hasher.update(&chunk);
+                if let Err(e) = part_file.write_all(&chunk) {
+                    drop(part_file);
+                    let _ = fs::remove_file(&part_path);
+                    return Err(format!("Failed writing staged installer: {e}"));
+                }
+            }
+            if let Err(e) = part_file.sync_all() {
+                drop(part_file);
+                let _ = fs::remove_file(&part_path);
+                return Err(format!("Failed syncing staged installer to disk: {e}"));
+            }
+        }
+
+        if downloaded_bytes != manifest.size_bytes {
+            let _ = fs::remove_file(&part_path);
+            return Err(format!(
+                "HTTP 422 Unprocessable Entity: Installer size mismatch (expected {}, got {downloaded_bytes})",
+                manifest.size_bytes
+            ));
+        }
+
+        // 3. Constant-time SHA-256 verification
+        let actual_sha = hex::encode(hasher.finalize());
+        let expected_sha = manifest.sha256_hex.to_ascii_lowercase();
+        if actual_sha.len() != expected_sha.len()
+            || !bool::from(actual_sha.as_bytes().ct_eq(expected_sha.as_bytes()))
+        {
+            let _ = fs::remove_file(&part_path);
+            return Err(
+                "HTTP 422 Unprocessable Entity: Installer SHA-256 verification failed".to_string(),
+            );
+        }
+
+        // 4. Atomic staging to `<staging_dir>/RubeStockPOS-v<ver>.<ext>` (safe overwrite on Windows)
+        if final_path.exists() {
+            let _ = fs::remove_file(&final_path);
+        }
+        fs::rename(&part_path, &final_path).map_err(|e| {
+            let _ = fs::remove_file(&part_path);
+            e.to_string()
+        })?;
 
         // 5. Audit log in encrypted SQLCipher
         let summary = format!(
@@ -395,7 +486,49 @@ impl AutoUpdateService {
         if !dry_run {
             #[cfg(target_os = "windows")]
             {
-                if std::process::Command::new(&final_path).spawn().is_ok() {
+                let spawn_res = if ext.eq_ignore_ascii_case("msi") {
+                    std::process::Command::new("msiexec.exe")
+                        .arg("/i")
+                        .arg(&final_path)
+                        .spawn()
+                } else {
+                    std::process::Command::new(&final_path).spawn()
+                };
+                spawn_res.map_err(|e| {
+                    format!(
+                        "Failed to launch verified update installer '{}': {e}",
+                        final_path.display()
+                    )
+                })?;
+                installer_launched = true;
+            }
+            #[cfg(target_os = "linux")]
+            {
+                if ext.eq_ignore_ascii_case("appimage") {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&final_path, fs::Permissions::from_mode(0o755));
+                    std::process::Command::new(&final_path)
+                        .spawn()
+                        .map_err(|e| {
+                            format!(
+                                "Failed to launch verified AppImage '{}': {e}",
+                                final_path.display()
+                            )
+                        })?;
+                    installer_launched = true;
+                } else if ext.eq_ignore_ascii_case("deb") {
+                    let spawn_res = std::process::Command::new("pkexec")
+                        .arg("dpkg")
+                        .arg("-i")
+                        .arg(&final_path)
+                        .spawn()
+                        .or_else(|_| std::process::Command::new("xdg-open").arg(&final_path).spawn());
+                    spawn_res.map_err(|e| {
+                        format!(
+                            "Failed to launch verified .deb package '{}': {e}",
+                            final_path.display()
+                        )
+                    })?;
                     installer_launched = true;
                 }
             }

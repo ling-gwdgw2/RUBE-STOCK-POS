@@ -370,7 +370,8 @@ pub fn generate_valid_internal_ean13(
     for attempt in 0u64..50 {
         let seq = INTERNAL_EAN13_SEQ.fetch_add(1, Ordering::Relaxed) % 1_000_000;
         let mut rnd = [0u8; 4];
-        let _ = getrandom::getrandom(&mut rnd);
+        getrandom::getrandom(&mut rnd)
+            .expect("OS CSPRNG failure while generating internal EAN-13 barcode");
         let rand_val = u32::from_le_bytes(rnd) as u64;
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)

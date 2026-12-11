@@ -5,7 +5,7 @@
 
 import { ModalDialog, UI_INTERACTION } from '../ui/UiPrimitives.tsx';
 import { Banknote, QrCode, CreditCard, Layers, X, Delete, ShieldAlert, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { formatForeignMoney, formatForeignAmountForInput, baseLakMinorToRequiredForeignMinor, getForeignQuickCashButtons, getQuickCashTenderButtonsForCountry, getSplitCashQuickPresetsForCountry, type CashTenderCurrencyCode, type CountryCode, type CurrencyCode, type FiscalConfigDto } from '../../../../../shared-contracts/src/currency.ts';
+import { computeFxCashChangeBaseLakMinor, formatForeignMoney, formatForeignAmountForInput, baseLakMinorToRequiredForeignMinor, getForeignQuickCashButtons, getQuickCashTenderButtonsForCountry, getSplitCashQuickPresetsForCountry, type CashTenderCurrencyCode, type CountryCode, type CurrencyCode, type FiscalConfigDto } from '../../../../../shared-contracts/src/currency.ts';
 import { LAO_BANKS } from '../../../../../shared-contracts/src/lao-payment.ts';
 import { type SlipConfirmationModalDto } from '../../api/pos-transport.ts';
 import { type TaxMode } from '../../types.ts';
@@ -299,7 +299,13 @@ export const PosCheckoutModal: React.FC<PosCheckoutModalProps> = ({
                 </div>
                 <div className="mt-1 font-google-display text-[36px] font-normal leading-[44px] tracking-[-0.25px] text-primary tabular-nums-google">
                   {money(
-                    Math.max(0, cashTenderedSatangPreview - effectiveCashDueNowSatang)
+                    activeForeignCurrency
+                      ? computeFxCashChangeBaseLakMinor(
+                          cashTenderedSatangPreview,
+                          effectiveCashDueNowSatang,
+                          fiscal.cashRoundingStepMajor
+                        )
+                      : Math.max(0, cashTenderedSatangPreview - effectiveCashDueNowSatang)
                   )}
                 </div>
               </div>

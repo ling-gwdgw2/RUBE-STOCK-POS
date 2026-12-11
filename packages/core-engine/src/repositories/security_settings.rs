@@ -16,7 +16,6 @@ use crate::repositories::types::{
 };
 use argon2::password_hash::SaltString;
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
-use obfstr::obfstr;
 use rube_shared_contracts::currency::{
     default_la_fiscal_config, default_th_fiscal_config, get_currency_decimals,
     get_currency_symbol, normalize_cash_rounding_step_major, normalize_country_code,
@@ -291,7 +290,11 @@ impl CoreEngine {
             clean_label
         };
 
-        let date_str = store_local_yyyymmdd(CountryCode::Th);
+        let country_code = self
+            .get_fiscal_config()
+            .map(|f| f.country_code)
+            .unwrap_or(CountryCode::Th);
+        let date_str = store_local_yyyymmdd(country_code);
         let final_filename = format!("rube_backup_{date_str}_{shift_token}.rube.db");
         let final_path = dir.join(&final_filename);
         let part_path = dir.join(format!("{final_filename}.part"));
@@ -384,13 +387,20 @@ impl CoreEngine {
     }
 
     pub fn compute_protected_config_hmac_hex(&self, key: &str, value: &str) -> String {
-        let payload = format!("{}:{key}:{value}", obfstr!("RUBE-PROTECTED-CONFIG-V1"));
-        super::hmac_sha256_hex(self.raw_hex_key_64.as_bytes(), &payload)
+        crate::db::keyring::compute_protected_config_hmac_hex(
+            self.raw_hex_key_64.as_bytes(),
+            key,
+            value,
+        )
     }
 
     pub fn verify_protected_config_hmac_hex(&self, key: &str, value: &str, sig_hex: &str) -> bool {
-        let payload = format!("{}:{key}:{value}", obfstr!("RUBE-PROTECTED-CONFIG-V1"));
-        super::verify_hmac_sha256_hex(self.raw_hex_key_64.as_bytes(), &payload, sig_hex)
+        crate::db::keyring::verify_protected_config_hmac(
+            self.raw_hex_key_64.as_bytes(),
+            key,
+            value,
+            sig_hex,
+        )
     }
 
     pub(crate) fn upsert_protected_store_config_on_db(
@@ -414,6 +424,17 @@ impl CoreEngine {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn upsert_protected_store_config(
+        &self,
+        key: &str,
+        value: &str,
+        updated_by_user_id: &str,
+    ) -> Result<(), String> {
+        self.pool.execute_write_immediate(|db| {
+            self.upsert_protected_store_config_on_db(db, key, value, updated_by_user_id)
+        })
     }
 
     pub fn set_protected_store_config(
@@ -552,16 +573,6 @@ impl CoreEngine {
                 .verify_password(trimmed.as_bytes(), &parsed)
                 .is_ok();
         }
-        // Compatibility with legacy seeded placeholder PIN hashes on initial demo DBs
-        let legacy_expected = match stored_hash {
-            "sha256:owner_pin" => Some("999999"),
-            "sha256:cashier_pin" => Some("111111"),
-            "sha256:wh_pin" => Some("222222"),
-            _ => None,
-        };
-        if let Some(exp) = legacy_expected {
-            return bool::from(trimmed.as_bytes().ct_eq(exp.as_bytes()));
-        }
         if let Some(hex_digest) = stored_hash.strip_prefix("sha256:") {
             let mut h = Sha256::new();
             h.update(trimmed.as_bytes());
@@ -569,6 +580,40 @@ impl CoreEngine {
             return bool::from(actual.as_bytes().ct_eq(hex_digest.to_ascii_lowercase().as_bytes()));
         }
         false
+    }
+
+    fn demo_seed_pin_hashes(&self) -> Result<&'static (String, String, String), String> {
+        static DEMO_HASHES: std::sync::OnceLock<(String, String, String)> =
+            std::sync::OnceLock::new();
+        if let Some(existing) = DEMO_HASHES.get() {
+            return Ok(existing);
+        }
+        let owner = self.hash_staff_pin("999999")?;
+        let cashier = self.hash_staff_pin("111111")?;
+        let wh = self.hash_staff_pin("222222")?;
+        let _ = DEMO_HASHES.set((owner, cashier, wh));
+        Ok(DEMO_HASHES.get().expect("demo hashes initialized"))
+    }
+
+    /// R3-H05: Updates a variant's barcode atomically on the serialized SQLCipher writer pool.
+    pub fn update_variant_barcode(&self, variant_id: &str, barcode: &str) -> Result<(), String> {
+        let clean_vid = variant_id.trim();
+        let clean_bc = barcode.trim();
+        if clean_vid.is_empty() || clean_bc.is_empty() {
+            return Err("HTTP 400 Bad Request: variantId and barcode are required".to_string());
+        }
+        self.pool.execute_write_immediate(|db| {
+            let changed = db
+                .execute(
+                    "UPDATE item_variants SET barcode = ?1 WHERE id = ?2",
+                    params![clean_bc, clean_vid],
+                )
+                .map_err(|e| format!("HTTP 409 Conflict: ไม่สามารถบันทึกบาร์โค้ดได้ ({e})"))?;
+            if changed == 0 {
+                return Err(format!("HTTP 404 Not Found: ไม่พบรหัสสินค้า {clean_vid}"));
+            }
+            Ok(())
+        })
     }
 
     pub fn list_staff_users(&self) -> Result<Vec<StaffUserDto>, String> {
@@ -785,55 +830,75 @@ impl CoreEngine {
             .ok_or_else(|| format!("Failed to reload staff user {user_id}"))
     }
 
-    pub(crate) fn read_raw_store_config_on_db(
+    pub(crate) fn read_verified_store_config_on_db(
+        &self,
         db: &Connection,
         key: &str,
     ) -> Result<Option<String>, String> {
-        db.query_row(
-            "SELECT value FROM store_config WHERE key = ?1",
-            params![key],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())
+        let row: Option<(String, i64, Option<String>)> = db
+            .query_row(
+                "SELECT value, is_protected, hmac_signature_hex FROM store_config WHERE key = ?1",
+                params![key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((value, is_protected, sig_opt)) = row else {
+            return Ok(None);
+        };
+        if is_protected == 1 {
+            let Some(sig_hex) = sig_opt.as_deref() else {
+                return Err(format!(
+                    "CRITICAL SECURITY ERROR: Protected store_config key '{key}' is missing HMAC signature"
+                ));
+            };
+            if !self.verify_protected_config_hmac_hex(key, &value, sig_hex) {
+                return Err(format!(
+                    "CRITICAL SECURITY ERROR: Protected store_config key '{key}' failed HMAC integrity verification"
+                ));
+            }
+        }
+        Ok(Some(value))
     }
 
     pub(crate) fn get_fiscal_config_on_db(&self, db: &Connection) -> Result<FiscalConfigDto, String> {
-        let country_raw = Self::read_raw_store_config_on_db(db, "country_code")?;
+        let country_raw = self.read_verified_store_config_on_db(db, "country_code")?;
         let country_code = normalize_country_code(country_raw.as_deref().unwrap_or("TH"));
         let defaults = match country_code {
             CountryCode::La => default_la_fiscal_config(),
             CountryCode::Th => default_th_fiscal_config(),
         };
 
-        let currency_raw = Self::read_raw_store_config_on_db(db, "currency_code")?;
+        let currency_raw = self.read_verified_store_config_on_db(db, "currency_code")?;
         let currency_code = normalize_currency_code(
             currency_raw.as_deref().unwrap_or(""),
             country_code,
         );
 
-        let ui_locale_raw = Self::read_raw_store_config_on_db(db, "ui_locale")?;
+        let ui_locale_raw = self.read_verified_store_config_on_db(db, "ui_locale")?;
         let ui_locale = normalize_locale_code(
             ui_locale_raw.as_deref().unwrap_or(""),
             defaults.ui_locale,
         );
-        let receipt_locale_raw = Self::read_raw_store_config_on_db(db, "receipt_locale")?;
+        let receipt_locale_raw = self.read_verified_store_config_on_db(db, "receipt_locale")?;
         let receipt_locale = normalize_locale_code(
             receipt_locale_raw.as_deref().unwrap_or(""),
             defaults.receipt_locale,
         );
 
-        let vat_rate_bps = Self::read_raw_store_config_on_db(db, "vat_rate_bps")?
+        let vat_rate_bps = self
+            .read_verified_store_config_on_db(db, "vat_rate_bps")?
             .and_then(|s| s.trim().parse::<i64>().ok())
             .map(|n| n.clamp(0, 5_000))
             .unwrap_or(defaults.vat_rate_bps);
 
-        let default_tax_mode = Self::read_raw_store_config_on_db(db, "default_tax_mode")?
+        let default_tax_mode = self
+            .read_verified_store_config_on_db(db, "default_tax_mode")?
             .and_then(|s| parse_enum_str::<TaxMode>(&s))
             .unwrap_or(defaults.default_tax_mode);
 
         let cash_rounding_step_major = if currency_code == rube_shared_contracts::currency::CurrencyCode::Lak {
-            Self::read_raw_store_config_on_db(db, "cash_rounding_step_major")?
+            self.read_verified_store_config_on_db(db, "cash_rounding_step_major")?
                 .and_then(|s| s.trim().parse::<i64>().ok())
                 .map(normalize_cash_rounding_step_major)
                 .unwrap_or(defaults.cash_rounding_step_major)
@@ -841,22 +906,25 @@ impl CoreEngine {
             0
         };
 
-        let scale_price_embedded_multiplier =
-            Self::read_raw_store_config_on_db(db, "scale_price_embedded_multiplier")?
-                .and_then(|s| s.trim().parse::<i64>().ok())
-                .map(|v| normalize_scale_price_embedded_multiplier(v, country_code))
-                .unwrap_or(defaults.scale_price_embedded_multiplier);
+        let scale_price_embedded_multiplier = self
+            .read_verified_store_config_on_db(db, "scale_price_embedded_multiplier")?
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .map(|v| normalize_scale_price_embedded_multiplier(v, country_code))
+            .unwrap_or(defaults.scale_price_embedded_multiplier);
 
-        let store_address = Self::read_raw_store_config_on_db(db, "store_address")?
+        let store_address = self
+            .read_verified_store_config_on_db(db, "store_address")?
             .unwrap_or_default();
-        let lao_qr_static_template = Self::read_raw_store_config_on_db(db, "lao_qr_static_template")?
+        let lao_qr_static_template = self
+            .read_verified_store_config_on_db(db, "lao_qr_static_template")?
             .unwrap_or_default();
-        let lao_qr_verification_policy =
-            Self::read_raw_store_config_on_db(db, "lao_qr_verification_policy")?
-                .map(|s| normalize_lao_qr_verification_policy(&s))
-                .unwrap_or(defaults.lao_qr_verification_policy);
+        let lao_qr_verification_policy = self
+            .read_verified_store_config_on_db(db, "lao_qr_verification_policy")?
+            .map(|s| normalize_lao_qr_verification_policy(&s))
+            .unwrap_or(defaults.lao_qr_verification_policy);
 
-        let parsed_fx = Self::read_raw_store_config_on_db(db, "fx_rates_json")?
+        let parsed_fx = self
+            .read_verified_store_config_on_db(db, "fx_rates_json")?
             .and_then(|raw| serde_json::from_str::<FxRatesConfigDto>(&raw).ok());
         let fx_rates = normalize_fx_rates_config(parsed_fx.as_ref(), country_code);
 
@@ -1316,7 +1384,7 @@ impl CoreEngine {
 
     pub fn is_system_onboarded(&self) -> Result<bool, String> {
         self.pool.execute_read(|db| {
-            let cfg = Self::read_raw_store_config_on_db(db, "first_run_onboarded")?;
+            let cfg = self.read_verified_store_config_on_db(db, "first_run_onboarded")?;
             Ok(cfg.as_deref() == Some("1"))
         })
     }
@@ -1586,13 +1654,14 @@ impl CoreEngine {
             params![outlet_id],
         )
         .map_err(|e| e.to_string())?;
+        let (owner_demo_hash, cashier_demo_hash, wh_demo_hash) = self.demo_seed_pin_hashes()?;
         db.execute(
             "INSERT OR IGNORE INTO users (id, username, display_name, role, pin_hash)
              VALUES
-               ('USR-OWNER-01', 'owner', 'เจ้าของร้าน (Owner)', 'OWNER', 'sha256:owner_pin'),
-               ('USR-CASHIER-01', 'cashier1', 'แคชเชียร์กะเช้า', 'CASHIER', 'sha256:cashier_pin'),
-               ('USR-WH-01', 'warehouse1', 'หัวหน้าคลังสินค้า', 'WAREHOUSE', 'sha256:wh_pin')",
-            [],
+               ('USR-OWNER-01', 'owner', 'เจ้าของร้าน (Owner)', 'OWNER', ?1),
+               ('USR-CASHIER-01', 'cashier1', 'แคชเชียร์กะเช้า', 'CASHIER', ?2),
+               ('USR-WH-01', 'warehouse1', 'หัวหน้าคลังสินค้า', 'WAREHOUSE', ?3)",
+            params![owner_demo_hash, cashier_demo_hash, wh_demo_hash],
         )
         .map_err(|e| e.to_string())?;
 
@@ -1906,6 +1975,13 @@ impl CoreEngine {
                     &outlet_id,
                     input.business_profile,
                 )?;
+                // R1-H04: Deactivate demo staff accounts with well-known demo PINs (111111/222222)
+                // after real production first-run onboarding so only the owner's custom PIN is active.
+                db.execute(
+                    "UPDATE users SET active = 0 WHERE id IN ('USR-CASHIER-01', 'USR-WH-01')",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
             }
 
             db.execute(
@@ -1970,9 +2046,6 @@ impl CoreEngine {
                 )
                 .map_err(|e| e.to_string())?;
             plain
-                .execute(params!["first_run_onboarded", "1"])
-                .map_err(|e| e.to_string())?;
-            plain
                 .execute(params!["ui_locale", enum_to_string(&ui_locale)])
                 .map_err(|e| e.to_string())?;
             plain
@@ -1983,6 +2056,7 @@ impl CoreEngine {
                 .map_err(|e| e.to_string())?;
 
             let mut signed = vec![
+                ("first_run_onboarded", "1".to_string()),
                 ("business_profile", enum_to_string(&input.business_profile)),
                 ("country_code", enum_to_string(&country_code)),
                 ("currency_code", enum_to_string(&currency_code)),
@@ -2133,6 +2207,28 @@ impl CoreEngine {
         })
     }
 
+    pub fn lookup_paired_cluster_terminal_by_fingerprint(
+        &self,
+        outlet_id: &str,
+        client_cert_fingerprint: &str,
+    ) -> Result<Option<(String, String)>, String> {
+        let fp = client_cert_fingerprint.trim();
+        if fp.is_empty() {
+            return Ok(None);
+        }
+        self.pool.execute_read(|db| {
+            db.query_row(
+                "SELECT id, role FROM pos_terminals
+                 WHERE outlet_id = ?1 AND client_cert_fingerprint = ?2 AND active = 1
+                 LIMIT 1",
+                params![outlet_id, fp],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+        })
+    }
+
     pub fn record_follower_replicated_tx_seq(
         &self,
         follower_ids: &[String],
@@ -2201,6 +2297,30 @@ impl CoreEngine {
                     terminal_id,
                     format!("ACTIVE_LEADER:epoch={previous_epoch}"),
                     format!("READ_ONLY_QUARANTINE:peer={peer_leader_id}:epoch={peer_epoch}"),
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn record_split_brain_quarantine_recovery_audit(
+        &self,
+        actor_user_id: &str,
+        terminal_id: &str,
+        previous_epoch: u64,
+        new_epoch: u64,
+    ) -> Result<(), String> {
+        self.pool.execute_write_immediate(|db| {
+            db.execute(
+                "INSERT INTO security_audit_logs (
+                   event_type, actor_user_id, terminal_id, target_key, old_value_redacted, new_value_redacted
+                 ) VALUES ('SPLIT_BRAIN_QUARANTINE_RECOVERED', ?1, ?2, 'CLUSTER_EPOCH', ?3, ?4)",
+                params![
+                    actor_user_id,
+                    terminal_id,
+                    format!("READ_ONLY_QUARANTINE:epoch={previous_epoch}"),
+                    format!("ACTIVE_LEADER:epoch={new_epoch}"),
                 ],
             )
             .map_err(|e| e.to_string())?;

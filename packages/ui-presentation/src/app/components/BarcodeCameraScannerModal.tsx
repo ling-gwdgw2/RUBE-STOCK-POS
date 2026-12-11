@@ -102,6 +102,9 @@ export const BarcodeCameraScannerModal: React.FC<BarcodeCameraScannerModalProps>
       }
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setCameraReady(false);
   }, []);
 
@@ -146,9 +149,14 @@ export const BarcodeCameraScannerModal: React.FC<BarcodeCameraScannerModalProps>
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          void videoRef.current.play().then(() => {
-            if (!cancelled) setCameraReady(true);
-          });
+          void videoRef.current
+            .play()
+            .then(() => {
+              if (!cancelled) setCameraReady(true);
+            })
+            .catch(() => {
+              // Autoplay/abort interruption when modal closes or switches camera
+            });
         }
         if (navigator.mediaDevices.enumerateDevices) {
           void navigator.mediaDevices

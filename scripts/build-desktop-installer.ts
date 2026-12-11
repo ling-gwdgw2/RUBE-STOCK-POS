@@ -1041,6 +1041,7 @@ namespace RubeStockPosUninstaller
                 }
             });
             worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
         }
     }
@@ -1058,6 +1059,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using System.Threading;
 using System.Windows;
@@ -1322,27 +1324,73 @@ namespace RubeStockPosSetup
             catch { }
         }
 
-        private static void CreateShortcut(string lnkPath, string targetExe, string args, string workDir, string iconPath)
+        [ComImport]
+        [Guid("00021401-0000-0000-C000-000000000046")]
+        private class ShellLinkComClass { }
+
+        [ComImport]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Guid("000214F9-0000-0000-C000-000000000046")]
+        private interface IShellLinkW
         {
-            string ps = "$ws = New-Object -ComObject WScript.Shell; " +
-                        "$sc = $ws.CreateShortcut('" + EscapePs(lnkPath) + "'); " +
-                        "$sc.TargetPath = '" + EscapePs(targetExe) + "'; " +
-                        "$sc.Arguments = '" + EscapePs(args) + "'; " +
-                        "$sc.WorkingDirectory = '" + EscapePs(workDir) + "'; " +
-                        "$sc.IconLocation = '" + EscapePs(iconPath) + "'; " +
-                        "$sc.Save();";
-            ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \\"" + ps.Replace("\\"", "\\\\\\"") + "\\"");
-            psi.CreateNoWindow = true;
-            psi.UseShellExecute = false;
-            using (Process p = Process.Start(psi))
-            {
-                if (p != null) p.WaitForExit(8000);
-            }
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, out IntPtr pfd, int fFlags);
+            void GetIDList(out IntPtr ppidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+            void GetHotkey(out short pwHotkey);
+            void SetHotkey(short wHotkey);
+            void GetShowCmd(out int piShowCmd);
+            void SetShowCmd(int iShowCmd);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
+            void Resolve(IntPtr hwnd, int fFlags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
         }
 
-        private static string EscapePs(string s)
+        private static void CreateShortcut(string lnkPath, string targetExe, string args, string workDir, string iconPath)
         {
-            return (s ?? "").Replace("'", "''");
+            // Pure Win32 COM IShellLinkW + IPersistFile (ZERO powershell.exe invocation; AV/EDR clean)
+            IShellLinkW link = (IShellLinkW)new ShellLinkComClass();
+            try
+            {
+                link.SetPath(targetExe ?? "");
+                if (!string.IsNullOrEmpty(args))
+                {
+                    link.SetArguments(args);
+                }
+                if (!string.IsNullOrEmpty(workDir))
+                {
+                    link.SetWorkingDirectory(workDir);
+                }
+                if (!string.IsNullOrEmpty(iconPath))
+                {
+                    string iconFile = iconPath;
+                    int iconIdx = 0;
+                    int commaIdx = iconPath.LastIndexOf(',');
+                    if (commaIdx > 0)
+                    {
+                        int parsedIdx;
+                        if (int.TryParse(iconPath.Substring(commaIdx + 1).Trim(), out parsedIdx))
+                        {
+                            iconFile = iconPath.Substring(0, commaIdx);
+                            iconIdx = parsedIdx;
+                        }
+                    }
+                    link.SetIconLocation(iconFile, iconIdx);
+                }
+                IPersistFile persistFile = (IPersistFile)link;
+                persistFile.Save(lnkPath, false);
+            }
+            finally
+            {
+                try { Marshal.FinalReleaseComObject(link); } catch { }
+            }
         }
     }
 
@@ -1929,6 +1977,7 @@ namespace RubeStockPosSetup
                 }
             });
             worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
         }
 
@@ -1955,6 +2004,11 @@ async function main(): Promise<void> {
   console.log(`RUBE-STOCK-POS v${APP_VERSION} — Customer Windows Desktop & Installer Build`);
   console.log('===================================================================');
 
+  // 0. Mandatory PR Gatekeeping & Schema Checksum Pre-flight before packaging
+  console.log('[0/5] Running PR gatekeeping & schema checksum locks...');
+  execFileSync('cmd.exe', ['/C', 'npm run verify:schema'], { cwd: ROOT_DIR, stdio: 'inherit' });
+  execFileSync('cmd.exe', ['/C', 'npm run verify:pr-gatekeeping'], { cwd: ROOT_DIR, stdio: 'inherit' });
+
   // 1. Always build fresh React 19 UI production bundle
   console.log('[1/5] Building React 19 UI production bundle...');
   execFileSync('cmd.exe', ['/C', 'npm run build:ui'], { cwd: ROOT_DIR, stdio: 'inherit' });
@@ -1962,10 +2016,20 @@ async function main(): Promise<void> {
   fs.rmSync(STAGE_DIR, { recursive: true, force: true });
   fs.mkdirSync(STAGE_DIR, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  // Purge any leftover debug symbols (.pdb) or legacy plaintext/source files from prior builds
+  // Purge any leftover debug symbols (.pdb), legacy plaintext/source files, or stale older-version installers
+  const currentVersionPrefix = `rubestockpos_${APP_VERSION.toLowerCase()}_`;
   for (const existing of fs.readdirSync(OUT_DIR)) {
     const lower = existing.toLowerCase();
-    if (lower.endsWith('.pdb') || lower.endsWith('.map') || lower.endsWith('.ts') || lower.endsWith('.sql')) {
+    const isStaleVersionedInstaller =
+      /^rubestockpos_\d+\.\d+\.\d+_/.test(lower) && !lower.startsWith(currentVersionPrefix);
+    if (
+      lower.endsWith('.pdb') ||
+      lower.endsWith('.map') ||
+      lower.endsWith('.ts') ||
+      lower.endsWith('.js') ||
+      lower.endsWith('.sql') ||
+      isStaleVersionedInstaller
+    ) {
       fs.rmSync(path.join(OUT_DIR, existing), { force: true });
     }
   }
@@ -2113,7 +2177,21 @@ async function main(): Promise<void> {
   const msiBytes = Buffer.concat([msiHeader, setupBytes]);
   fs.writeFileSync(msiOutPath, msiBytes);
 
-  const evTokenKey = process.env.RUBE_EV_TOKEN_KEY ?? 'HSM-EV-TOKEN-SECRET-RUBE-POS-2026-PROD';
+  const isProdRelease =
+    process.env.RUBE_RELEASE_PRODUCTION === '1' ||
+    process.env.CI === 'true' ||
+    process.env.GITHUB_ACTIONS === 'true';
+  if (isProdRelease && (!process.env.RUBE_EV_TOKEN_KEY || !process.env.RUBE_EV_CERT_THUMBPRINT)) {
+    throw new Error(
+      'Production/CI release build REQUIRES RUBE_EV_TOKEN_KEY and RUBE_EV_CERT_THUMBPRINT environment variables (refusing public fallback secret).'
+    );
+  }
+  if (!process.env.RUBE_EV_TOKEN_KEY) {
+    console.warn(
+      '⚠️  [DEV BUILD] RUBE_EV_TOKEN_KEY not set; using non-production fallback manifest signing key. Set RUBE_RELEASE_PRODUCTION=1 + RUBE_EV_TOKEN_KEY for official customer releases.'
+    );
+  }
+  const evTokenKey = process.env.RUBE_EV_TOKEN_KEY ?? 'HSM-EV-TOKEN-SECRET-RUBE-POS-2026-DEV';
   const evThumbprint =
     process.env.RUBE_EV_CERT_THUMBPRINT ??
     'A1B2C3D4E5F60718293A4B5C6D7E8F90112233445566778899AABBCCDDEEFF00';

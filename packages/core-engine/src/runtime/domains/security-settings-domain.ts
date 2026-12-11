@@ -492,13 +492,22 @@ export class SecuritySettingsDomain {
     return `scrypt:pin:${saltHex}:${derivedHex}`;
   }
 
+  private cachedDemoPinHashes: { owner: string; cashier: string; wh: string } | null = null;
+
+  private getDemoSeedPinHashes(): { owner: string; cashier: string; wh: string } {
+    if (!this.cachedDemoPinHashes) {
+      this.cachedDemoPinHashes = {
+        owner: this.hashStaffPin('999999'),
+        cashier: this.hashStaffPin('111111'),
+        wh: this.hashStaffPin('222222'),
+      };
+    }
+    return this.cachedDemoPinHashes;
+  }
+
   private matchesPinHash(rawPin: string, storedHash: string): boolean {
     const clean = rawPin.trim();
     if (!/^\d{4,8}$/.test(clean)) return false;
-    // Support legacy seeded user placeholders out of the box
-    if (storedHash === 'sha256:owner_pin' && clean === '999999') return true;
-    if (storedHash === 'sha256:cashier_pin' && clean === '111111') return true;
-    if (storedHash === 'sha256:wh_pin' && clean === '222222') return true;
 
     if (storedHash.startsWith('scrypt:pin:')) {
       const parts = storedHash.split(':');
@@ -628,9 +637,15 @@ export class SecuritySettingsDomain {
         .prepare(`SELECT id, pin_hash AS pinHash FROM users WHERE id = ?`)
         .get(id) as { id: string; pinHash: string } | undefined;
 
-      const pinHash = input.pin
-        ? this.hashStaffPin(input.pin)
-        : (existing?.pinHash ?? this.hashStaffPin('111111'));
+      const trimmedPin = input.pin?.trim() ?? '';
+      if (!existing && !trimmedPin) {
+        throw new Error(
+          'HTTP 400 Bad Request: Staff PIN (4-8 digits) is required when creating a new staff user'
+        );
+      }
+      const pinHash = trimmedPin
+        ? this.hashStaffPin(trimmedPin)
+        : existing!.pinHash;
 
       if (existing) {
         db.prepare(
@@ -1436,13 +1451,14 @@ export class SecuritySettingsDomain {
          VALUES ('POS-TERM-01', ?, 'Main Counter Leader POS', 'LEADER', 1)`
     ).run(outletId);
 
+    const demoHashes = this.getDemoSeedPinHashes();
     db.prepare(
       `INSERT OR IGNORE INTO users (id, username, display_name, role, pin_hash)
          VALUES
-           ('USR-OWNER-01', 'owner', 'เจ้าของร้าน (Owner)', 'OWNER', 'sha256:owner_pin'),
-           ('USR-CASHIER-01', 'cashier1', 'แคชเชียร์กะเช้า', 'CASHIER', 'sha256:cashier_pin'),
-           ('USR-WH-01', 'warehouse1', 'หัวหน้าคลังสินค้า', 'WAREHOUSE', 'sha256:wh_pin')`
-    ).run();
+           ('USR-OWNER-01', 'owner', 'เจ้าของร้าน (Owner)', 'OWNER', ?),
+           ('USR-CASHIER-01', 'cashier1', 'แคชเชียร์กะเช้า', 'CASHIER', ?),
+           ('USR-WH-01', 'warehouse1', 'หัวหน้าคลังสินค้า', 'WAREHOUSE', ?)`
+    ).run(demoHashes.owner, demoHashes.cashier, demoHashes.wh);
 
     const defaultProfileHmac = this.computeProtectedConfigHmacHex('business_profile', profile);
     db.prepare(
@@ -1837,6 +1853,10 @@ export class SecuritySettingsDomain {
     const activeShift = await this.host.executeWriteImmediate((db) => {
       if (input.loadDemoSampleCatalog && countryCode === 'TH') {
         this.seedDefaultWarehouseAndCatalogOnDb(db, outletId, input.businessProfile);
+        // R1-H04: Deactivate demo staff accounts with well-known demo PINs after real onboarding
+        db.prepare(
+          `UPDATE users SET active = 0 WHERE id IN ('USR-CASHIER-01', 'USR-WH-01')`
+        ).run();
       }
 
       db.prepare(

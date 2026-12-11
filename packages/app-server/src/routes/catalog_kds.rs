@@ -735,6 +735,7 @@ struct BomPreviewBody {
     outlet_id: Option<String>,
     composite_variant_id: String,
     quantity_milli: Option<i64>,
+    qty_milli: Option<i64>,
     selected_modifier_ids: Option<Vec<String>>,
 }
 
@@ -754,12 +755,7 @@ async fn preview_bom_handler(
     state
         .require_role(
             session_user.as_ref(),
-            &[
-                UserRole::Owner,
-                UserRole::Manager,
-                UserRole::Warehouse,
-                UserRole::Cashier,
-            ],
+            &[UserRole::Owner, UserRole::Manager, UserRole::Warehouse],
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let outlet_id = body
@@ -771,7 +767,7 @@ async fn preview_bom_handler(
         .compute_live_recipe_preview(
             outlet_id,
             &body.composite_variant_id,
-            body.quantity_milli.unwrap_or(1_000),
+            body.quantity_milli.or(body.qty_milli).unwrap_or(1_000),
             body.selected_modifier_ids.as_deref().unwrap_or(&[]),
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
@@ -875,9 +871,13 @@ async fn list_kds_orders_handler(
         .get("outletId")
         .map(String::as_str)
         .unwrap_or(&state.default_outlet_id);
+    let include_served = q
+        .get("includeServed")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
     let raw = state
         .ipc
-        .list_kitchen_orders_all_stations(outlet_id, false)
+        .list_kitchen_orders_all_stations(outlet_id, include_served)
         .map_err(|e| ApiError::from_message(e, locale))?;
     let tickets = filter_server_kds_tickets_for_profile(raw, profile);
     Ok(Json(serde_json::json!({ "tickets": tickets })))
@@ -886,7 +886,7 @@ async fn list_kds_orders_handler(
 async fn ack_kds_order_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(body): Json<AcknowledgeKdsOrderInput>,
+    Json(mut body): Json<AcknowledgeKdsOrderInput>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let locale = state.get_safe_request_locale(&headers);
     state
@@ -917,6 +917,9 @@ async fn ack_kds_order_handler(
             "HTTP 403 Forbidden: ระบบจอครัว/จอลานจัดวัสดุไม่ได้เปิดใช้งานในโหมดร้านค้าปัจจุบัน",
             locale,
         ));
+    }
+    if body.terminal_id.trim().is_empty() {
+        body.terminal_id = state.resolve_terminal_id(&headers, None);
     }
     let res = state
         .ipc

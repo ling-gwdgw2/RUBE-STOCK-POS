@@ -298,7 +298,13 @@ export const VoidOrderAuthModal: React.FC<VoidOrderAuthModalProps> = ({
       let approver = currentUser;
       let overrideToken: string | undefined;
       if (requiresManagerPin) {
-        const authRes = await posTransport.verifyManagerOverridePin(managerPin);
+        const overrideScope =
+          mode === 'HELD_BILL_VOID'
+            ? 'VOID_HELD_BILL'
+            : mode === 'HELD_BILL_ITEM_VOID'
+              ? 'VOID_HELD_BILL_ITEM'
+              : 'VOID_ORDER';
+        const authRes = await posTransport.verifyManagerOverridePin(managerPin, overrideScope);
         if (!canApproveVoidWithoutOverride(authRes.user.role)) {
           setManagerPin('');
           setErrorMsg(
@@ -345,6 +351,7 @@ export const VoidOrderAuthModal: React.FC<VoidOrderAuthModalProps> = ({
     buildReasonText,
     currentUser,
     managerPin,
+    mode,
     onClose,
     onVoidAuthorized,
     order,

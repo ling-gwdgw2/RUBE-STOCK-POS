@@ -18,7 +18,7 @@ use rube_shared_contracts::currency::{
     ShiftFxCashSummaryDto,
 };
 use rube_shared_contracts::fixed_point::{Satang, SCALE_BASIS_POINTS};
-use rube_shared_contracts::ipc_commands::ShiftStatus;
+use rube_shared_contracts::ipc_commands::{BusinessProfile, ShiftStatus};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 
@@ -310,6 +310,57 @@ impl CoreEngine {
             )
             .map_err(|e| e.to_string())?;
 
+        let fx_summary = self.compute_shift_fx_cash_summary_on_db(
+            db,
+            shift_id,
+            closed_at.as_deref(),
+            expected_cash_satang,
+        )?;
+
+        Ok(ShiftZReportDto {
+            shift_id: id,
+            shift_number,
+            outlet_id,
+            terminal_id,
+            status,
+            opened_at,
+            closed_at,
+            opening_cash_satang,
+            cash_sales_satang,
+            prompt_pay_qr_sales_satang,
+            card_sales_satang,
+            voucher_sales_satang,
+            paid_in_satang,
+            paid_out_satang,
+            cash_drop_satang,
+            voided_orders_count,
+            voided_total_satang,
+            completed_orders_count,
+            gross_sales_satang,
+            discount_total_satang,
+            net_before_tax_satang: net_sales_total_satang - vat_total_satang,
+            vat_total_satang,
+            net_sales_total_satang,
+            expected_cash_satang,
+            counted_cash_satang,
+            cash_variance_satang,
+            ar_billed_in_shift_satang: Some(ar_billed_in_shift_satang),
+            ar_collected_cash_satang: Some(ar_collected_cash_satang),
+            ar_collected_non_cash_satang: Some(ar_collected_non_cash_satang),
+            ar_wht_deducted_satang: Some(ar_wht_deducted_satang),
+            credit_note_cash_refund_satang: Some(credit_note_cash_refund_satang),
+            credit_note_non_cash_refund_satang: Some(credit_note_non_cash_refund_satang),
+            fx_cash_summary: Some(fx_summary),
+        })
+    }
+
+    pub(crate) fn compute_shift_fx_cash_summary_on_db(
+        &self,
+        db: &Connection,
+        shift_id: &str,
+        closed_at: Option<&str>,
+        expected_cash_satang: Satang,
+    ) -> Result<ShiftFxCashSummaryDto, String> {
         let mut fx_transactions_count = 0i64;
         let mut thb_collected_satang = 0i64;
         let mut thb_equivalent_base_satang = 0i64;
@@ -350,50 +401,15 @@ impl CoreEngine {
         }
         let total_foreign_equivalent_base_satang =
             thb_equivalent_base_satang + usd_equivalent_base_satang;
-
-        Ok(ShiftZReportDto {
-            shift_id: id,
-            shift_number,
-            outlet_id,
-            terminal_id,
-            status,
-            opened_at,
-            closed_at,
-            opening_cash_satang,
-            cash_sales_satang,
-            prompt_pay_qr_sales_satang,
-            card_sales_satang,
-            voucher_sales_satang,
-            paid_in_satang,
-            paid_out_satang,
-            cash_drop_satang,
-            voided_orders_count,
-            voided_total_satang,
-            completed_orders_count,
-            gross_sales_satang,
-            discount_total_satang,
-            net_before_tax_satang: net_sales_total_satang - vat_total_satang,
-            vat_total_satang,
-            net_sales_total_satang,
-            expected_cash_satang,
-            counted_cash_satang,
-            cash_variance_satang,
-            ar_billed_in_shift_satang: Some(ar_billed_in_shift_satang),
-            ar_collected_cash_satang: Some(ar_collected_cash_satang),
-            ar_collected_non_cash_satang: Some(ar_collected_non_cash_satang),
-            ar_wht_deducted_satang: Some(ar_wht_deducted_satang),
-            credit_note_cash_refund_satang: Some(credit_note_cash_refund_satang),
-            credit_note_non_cash_refund_satang: Some(credit_note_non_cash_refund_satang),
-            fx_cash_summary: Some(ShiftFxCashSummaryDto {
-                fx_transactions_count,
-                thb_collected_satang,
-                thb_equivalent_base_satang,
-                usd_collected_satang,
-                usd_equivalent_base_satang,
-                total_foreign_equivalent_base_satang,
-                expected_native_base_cash_in_drawer_satang: expected_cash_satang
-                    - total_foreign_equivalent_base_satang,
-            }),
+        Ok(ShiftFxCashSummaryDto {
+            fx_transactions_count,
+            thb_collected_satang,
+            thb_equivalent_base_satang,
+            usd_collected_satang,
+            usd_equivalent_base_satang,
+            total_foreign_equivalent_base_satang,
+            expected_native_base_cash_in_drawer_satang: expected_cash_satang
+                - total_foreign_equivalent_base_satang,
         })
     }
 
@@ -798,33 +814,71 @@ impl CoreEngine {
         &self,
         outlet_id: &str,
     ) -> Result<InventoryValuationReportDto, String> {
-        let catalog = self.list_inventory_catalog(outlet_id)?;
-        let mut total_warehouse_valuation_satang = 0i64;
-        let mut lines = Vec::with_capacity(catalog.len());
+        self.pool.execute_read(|db| {
+            let active_profile = self.get_verified_business_profile_on_db(db)?;
+            let detailed = self.list_catalog_variants_detailed_on_db(db, outlet_id)?;
+            let mut total_warehouse_valuation_satang = 0i64;
+            let mut lines = Vec::with_capacity(detailed.len());
 
-        for v in catalog {
-            let val_satang = round_div_to_i64(
-                (v.in_stock_milli as i128) * (v.average_cost_micro_baht as i128),
-                10_000_000,
-            )
-            .map_err(|e| e.to_string())?;
-            total_warehouse_valuation_satang += val_satang;
-            lines.push(InventoryValuationLineDto {
-                variant_id: v.id,
-                sku: v.sku,
-                item_name: v.item_name,
-                variant_name: v.variant_name,
-                unit_name: v.unit_name,
-                in_stock_milli: v.in_stock_milli,
-                average_cost_micro_baht: v.average_cost_micro_baht,
-                total_valuation_satang: val_satang,
-            });
-        }
+            for v in detailed {
+                let cat_id = v.category_id.as_deref().unwrap_or("");
+                let station = v.kitchen_station.to_ascii_uppercase();
+                let in_profile = match active_profile {
+                    BusinessProfile::Retail => {
+                        !(cat_id == "CAT-CAFE"
+                            || cat_id == "CAT-RAW"
+                            || cat_id.starts_with("CAT-CONST-")
+                            || station == "PREP")
+                    }
+                    BusinessProfile::Hospitality => {
+                        !(cat_id == "CAT-RETAIL" || cat_id.starts_with("CAT-CONST-"))
+                    }
+                    BusinessProfile::Construction => {
+                        !(cat_id == "CAT-CAFE"
+                            || cat_id == "CAT-RAW"
+                            || station == "PREP"
+                            || v.base.id.starts_with("VAR-RET-")
+                            || v.base.id.starts_with("VAR-CAFE-")
+                            || v.base.id.starts_with("VAR-RAW-"))
+                    }
+                    BusinessProfile::Hybrid => !cat_id.starts_with("CAT-CONST-"),
+                };
+                if !in_profile {
+                    continue;
+                }
+                let val_satang = round_div_to_i64(
+                    (v.base.in_stock_milli as i128) * (v.base.average_cost_micro_baht as i128),
+                    10_000_000,
+                )
+                .map_err(|e| e.to_string())?;
+                total_warehouse_valuation_satang = total_warehouse_valuation_satang
+                    .checked_add(val_satang)
+                    .ok_or_else(|| "HTTP 400 Inventory valuation overflow".to_string())?;
+                lines.push(InventoryValuationLineDto {
+                    variant_id: v.base.id,
+                    sku: v.base.sku,
+                    item_name: v.base.item_name,
+                    variant_name: v.base.variant_name,
+                    unit_name: v.base.unit_name,
+                    in_stock_milli: v.base.in_stock_milli,
+                    average_cost_micro_baht: v.base.average_cost_micro_baht,
+                    average_cost_micro_baht_string: Some(v.base.average_cost_micro_baht.to_string()),
+                    total_valuation_satang: val_satang,
+                    total_valuation_satang_string: Some(val_satang.to_string()),
+                });
+            }
 
-        Ok(InventoryValuationReportDto {
-            outlet_id: outlet_id.to_string(),
-            total_warehouse_valuation_satang,
-            lines,
+            let exceeds_js_safe =
+                !crate::domains::math_i128::is_js_safe_i64(total_warehouse_valuation_satang);
+            Ok(InventoryValuationReportDto {
+                outlet_id: outlet_id.to_string(),
+                total_warehouse_valuation_satang,
+                total_warehouse_valuation_satang_string: Some(
+                    total_warehouse_valuation_satang.to_string(),
+                ),
+                total_warehouse_valuation_exceeds_js_safe_int: Some(exceeds_js_safe),
+                lines,
+            })
         })
     }
 
@@ -946,9 +1000,9 @@ impl CoreEngine {
                 variant_id: String,
                 item_name: String,
                 variant_name: String,
-                sold_qty_milli: i64,
-                gross_revenue_satang: Satang,
-                total_cogs_micro_baht: i64,
+                sold_qty_milli: i128,
+                gross_revenue_satang: i128,
+                total_cogs_micro_baht: i128,
             }
             let mut agg_by_variant: HashMap<String, Agg> = HashMap::new();
 
@@ -971,17 +1025,17 @@ impl CoreEngine {
                         agg_by_variant
                             .entry(it.variant_id.clone())
                             .and_modify(|e| {
-                                e.sold_qty_milli += it.quantity_milli;
-                                e.gross_revenue_satang += net_line;
-                                e.total_cogs_micro_baht += it.line_cogs_micro_baht;
+                                e.sold_qty_milli += it.quantity_milli as i128;
+                                e.gross_revenue_satang += net_line as i128;
+                                e.total_cogs_micro_baht += it.line_cogs_micro_baht as i128;
                             })
                             .or_insert_with(|| Agg {
                                 variant_id: it.variant_id.clone(),
                                 item_name: it.item_name.clone(),
                                 variant_name: it.variant_name.clone(),
-                                sold_qty_milli: it.quantity_milli,
-                                gross_revenue_satang: net_line,
-                                total_cogs_micro_baht: it.line_cogs_micro_baht,
+                                sold_qty_milli: it.quantity_milli as i128,
+                                gross_revenue_satang: net_line as i128,
+                                total_cogs_micro_baht: it.line_cogs_micro_baht as i128,
                             });
                     }
                 }
@@ -1026,10 +1080,10 @@ impl CoreEngine {
             for row in ret_rows {
                 let (entry_kind, var_id, item_name, var_name, cond, ret_qty, net_ref, rest_cogs) =
                     row.map_err(|e| e.to_string())?;
-                let sign = if entry_kind == "REVERSAL" { 1i64 } else { -1i64 };
-                let qty_delta = sign * ret_qty;
-                let rev_delta = sign * net_ref;
-                let cogs_delta = if cond == "RESELLABLE" { sign * rest_cogs } else { 0 };
+                let sign = if entry_kind == "REVERSAL" { 1i128 } else { -1i128 };
+                let qty_delta = sign * (ret_qty as i128);
+                let rev_delta = sign * (net_ref as i128);
+                let cogs_delta = if cond == "RESELLABLE" { sign * (rest_cogs as i128) } else { 0 };
                 agg_by_variant
                     .entry(var_id.clone())
                     .and_modify(|e| {
@@ -1054,41 +1108,60 @@ impl CoreEngine {
                     .then_with(|| a.variant_id.cmp(&b.variant_id))
             });
 
-            let mut total_revenue_satang = 0i64;
-            let mut total_cogs_satang = 0i64;
-            let mut total_gross_profit_satang = 0i64;
+            let mut total_revenue_satang: i128 = 0;
+            let mut total_cogs_satang: i128 = 0;
+            let mut total_gross_profit_satang: i128 = 0;
             let mut lines = Vec::with_capacity(sorted.len());
 
             for r in sorted {
-                let cogs_satang =
-                    round_div_to_i64(r.total_cogs_micro_baht as i128, 10_000)
+                let cogs_satang_i128 =
+                    crate::domains::math_i128::round_div_i128(r.total_cogs_micro_baht, 10_000)
                         .map_err(|e| e.to_string())?;
-                let profit = r.gross_revenue_satang - cogs_satang;
+                let profit_i128 = r.gross_revenue_satang - cogs_satang_i128;
                 let margin_bps = if r.gross_revenue_satang > 0 {
                     round_div_to_i64(
-                        (profit as i128) * SCALE_BASIS_POINTS,
-                        r.gross_revenue_satang as i128,
+                        profit_i128 * SCALE_BASIS_POINTS,
+                        r.gross_revenue_satang,
                     )
                     .map_err(|e| e.to_string())?
                 } else {
                     0
                 };
                 total_revenue_satang += r.gross_revenue_satang;
-                total_cogs_satang += cogs_satang;
-                total_gross_profit_satang += profit;
+                total_cogs_satang += cogs_satang_i128;
+                total_gross_profit_satang += profit_i128;
+
+                let sold_qty_i64 = i64::try_from(r.sold_qty_milli)
+                    .map_err(|_| "HTTP 500 Margin report soldQtyMilli overflow".to_string())?;
+                let gross_rev_i64 = i64::try_from(r.gross_revenue_satang)
+                    .map_err(|_| "HTTP 500 Margin report grossRevenueSatang overflow".to_string())?;
+                let cogs_micro_i64 = i64::try_from(r.total_cogs_micro_baht)
+                    .map_err(|_| "HTTP 500 Margin report totalCogsMicroBaht overflow".to_string())?;
+                let cogs_satang_i64 = i64::try_from(cogs_satang_i128)
+                    .map_err(|_| "HTTP 500 Margin report totalCogsSatang overflow".to_string())?;
+                let profit_i64 = i64::try_from(profit_i128)
+                    .map_err(|_| "HTTP 500 Margin report grossProfitSatang overflow".to_string())?;
 
                 lines.push(MenuGrossMarginLineDto {
                     variant_id: r.variant_id,
                     item_name: r.item_name,
                     variant_name: r.variant_name,
-                    sold_qty_milli: r.sold_qty_milli,
-                    gross_revenue_satang: r.gross_revenue_satang,
-                    total_cogs_micro_baht: r.total_cogs_micro_baht,
-                    total_cogs_satang: cogs_satang,
-                    gross_profit_satang: profit,
+                    sold_qty_milli: sold_qty_i64,
+                    gross_revenue_satang: gross_rev_i64,
+                    total_cogs_micro_baht: cogs_micro_i64,
+                    total_cogs_micro_baht_string: Some(r.total_cogs_micro_baht.to_string()),
+                    total_cogs_satang: cogs_satang_i64,
+                    gross_profit_satang: profit_i64,
                     gross_margin_basis_points: margin_bps,
                 });
             }
+
+            let total_revenue_satang = i64::try_from(total_revenue_satang)
+                .map_err(|_| "HTTP 500 Margin report totalRevenueSatang overflow".to_string())?;
+            let total_cogs_satang = i64::try_from(total_cogs_satang)
+                .map_err(|_| "HTTP 500 Margin report totalCogsSatang overflow".to_string())?;
+            let total_gross_profit_satang = i64::try_from(total_gross_profit_satang)
+                .map_err(|_| "HTTP 500 Margin report totalGrossProfitSatang overflow".to_string())?;
 
             Ok(MenuGrossMarginReportDto {
                 outlet_id: outlet_id.to_string(),

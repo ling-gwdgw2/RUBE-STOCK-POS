@@ -367,6 +367,11 @@ impl GuestQrInnerState {
             visible_categories.iter().map(|c| c.id.as_str()).collect();
         let avail_map = self.ipc.compute_guest_menu_availability_map(outlet_id)?;
 
+        let outlet_suffix = if outlet_id != self.default_outlet_id {
+            format!("?o={}", percent_encode_uri_component(outlet_id))
+        } else {
+            String::new()
+        };
         let visible_items: Vec<GuestMenuItemDto> = if guest_allowed {
             variants_raw
                 .iter()
@@ -387,7 +392,7 @@ impl GuestQrInnerState {
                 .map(|v| {
                     let image_url = img_map.get(&v.base.id).map(|fname| {
                         format!(
-                            "{image_route_prefix}/{}",
+                            "{image_route_prefix}/{}{outlet_suffix}",
                             percent_encode_uri_component(fname)
                         )
                     });
@@ -488,13 +493,13 @@ impl GuestQrInnerState {
         let palette = resolve_guest_theme_palette(Some(&effective_theme));
         let logo_url = effective_theme.logo_image_file.as_deref().map(|f| {
             format!(
-                "{image_route_prefix}/{}",
+                "{image_route_prefix}/{}{outlet_suffix}",
                 percent_encode_uri_component(f)
             )
         });
         let hero_image_url = effective_theme.hero_image_file.as_deref().map(|f| {
             format!(
-                "{image_route_prefix}/{}",
+                "{image_route_prefix}/{}{outlet_suffix}",
                 percent_encode_uri_component(f)
             )
         });
@@ -631,6 +636,11 @@ async fn guest_html_handler(
             ("content-type", "text/html; charset=utf-8"),
             ("cache-control", "no-cache"),
             ("x-content-type-options", "nosniff"),
+            ("x-frame-options", "DENY"),
+            (
+                "content-security-policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+            ),
         ],
         html,
     )
@@ -701,10 +711,12 @@ async fn guest_menu_handler(
 async fn guest_image_handler(
     State(state): State<Arc<GuestQrInnerState>>,
     AxumPath(raw_filename): AxumPath<String>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let Some(decoded) = percent_decode_uri_component(&raw_filename) else {
         return json_err(StatusCode::BAD_REQUEST, "Invalid image path".to_string());
     };
+    let outlet_id = state.resolve_effective_outlet_id(q.get("o").map(String::as_str));
     let qr_cfg = state.ipc.get_qr_ordering_config().unwrap_or_default();
     let brand_theme = normalize_guest_brand_theme_config(qr_cfg.brand_theme.as_ref());
     let is_brand_asset = brand_theme.logo_image_file.as_deref() == Some(decoded.as_str())
@@ -715,7 +727,7 @@ async fn guest_image_handler(
         let img_map = state.media.get_product_images_map();
         if let Ok(variants) = state
             .ipc
-            .list_catalog_variants_detailed(&state.default_outlet_id)
+            .list_catalog_variants_detailed(&outlet_id)
         {
             let active_ids: HashSet<&str> = variants
                 .iter()

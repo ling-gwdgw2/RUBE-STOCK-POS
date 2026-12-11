@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ClipboardList,
@@ -243,7 +243,9 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
     [pick]
   );
 
+  const loadDataSeqRef = useRef(0);
   const loadData = useCallback(async () => {
+    const seq = ++loadDataSeqRef.current;
     setLoading(true);
     try {
       const [boot, remRes, dnRes, qtRes, cnRes] = await Promise.all([
@@ -257,6 +259,7 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
           ? Promise.resolve({ salesReturns: [] as SalesReturnDto[] })
           : posTransport.listSalesReturns(activeOutletId),
       ]);
+      if (seq !== loadDataSeqRef.current) return;
       setCustomers(boot.customers);
       setProjects(boot.projects);
       setUomPacks(boot.uomPacks);
@@ -265,9 +268,12 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
       setDeliveries(dnRes.deliveries);
       setSalesReturns(cnRes.salesReturns);
     } catch (err) {
+      if (seq !== loadDataSeqRef.current) return;
       onNotify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
-      setLoading(false);
+      if (seq === loadDataSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [activeOutletId, isWarehouseRole, onNotify]);
 
@@ -604,7 +610,10 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
     try {
       let overrideToken: string | undefined;
       if (activeUser.role === 'CASHIER' && reverseCnPin.trim()) {
-        const verified = await posTransport.verifyManagerOverridePin(reverseCnPin.trim());
+        const verified = await posTransport.verifyManagerOverridePin(
+          reverseCnPin.trim(),
+          'CREDIT_NOTE_REVERSAL'
+        );
         overrideToken = verified.overrideToken;
       }
       const res = await posTransport.reverseSalesReturn({
@@ -670,7 +679,10 @@ export const ConstructionDocsWorkspace: React.FC<ConstructionDocsWorkspaceProps>
     try {
       let overrideToken: string | undefined;
       if (activeUser.role === 'CASHIER' && cnManagerPin.trim()) {
-        const verified = await posTransport.verifyManagerOverridePin(cnManagerPin.trim());
+        const verified = await posTransport.verifyManagerOverridePin(
+          cnManagerPin.trim(),
+          'SALES_RETURN'
+        );
         overrideToken = verified.overrideToken;
       }
       const res = await posTransport.createPartialSalesReturn({

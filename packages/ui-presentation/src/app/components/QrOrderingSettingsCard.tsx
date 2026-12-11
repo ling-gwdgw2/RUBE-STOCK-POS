@@ -307,11 +307,11 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
       if (isMountedRef.current) {
         applyConfigToForm(res.config);
         setRuntimeStatus(res.status);
-        setTableSessions(res.tableSessions);
+        setTableSessions(Array.isArray(res.tableSessions) ? res.tableSessions : []);
       }
       await onRefreshState();
       onToast(
-        res.status.running
+        res.status?.running
           ? pick(
               `เปิดเซิร์ฟเวอร์ QR ลูกค้าบนวง LAN สำเร็จที่ ${res.status.baseUrl}`,
               `ເປີດເຊີບເວີ QR ລູກຄ້າໃນວົງ LAN ສຳເລັດທີ່ ${res.status.baseUrl}`,
@@ -322,9 +322,9 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
               'ບັນທຶກການຕັ້ງຄ່າ Local QR Table Ordering ແລ້ວ',
               'Local QR Table Ordering settings saved (Guest port stopped)'
             ),
-        res.status.lastError ? 'warn' : 'success'
+        res.status?.lastError ? 'warn' : 'success'
       );
-      if (res.status.lastError) {
+      if (res.status?.lastError) {
         onToast(res.status.lastError, 'error');
       }
     } catch (err) {
@@ -353,7 +353,7 @@ export const QrOrderingSettingsCard: React.FC<QrOrderingSettingsCardProps> = ({
             : prev.heroImageFile,
         }));
         setRuntimeStatus(res.status);
-        setTableSessions(res.tableSessions);
+        setTableSessions(Array.isArray(res.tableSessions) ? res.tableSessions : []);
       }
       skipNextBrandThemeResetRef.current = true;
       await onRefreshState();
