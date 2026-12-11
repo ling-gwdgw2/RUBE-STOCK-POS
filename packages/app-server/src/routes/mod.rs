@@ -10,6 +10,7 @@ pub mod shift_reports_settings;
 pub mod staff_scanner;
 pub mod warehouse_barcode;
 
+use crate::api_contracts::ApiErrorBodyDto;
 use crate::assets::lookup_offline_font;
 use crate::error_i18n::localize_server_message;
 use crate::state::AppState;
@@ -130,9 +131,9 @@ async fn security_guard_middleware(
         if !is_allowed_host(host_hdr, &state) {
             let mut resp = (
                 StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "error": "HTTP 403 Forbidden: Untrusted Host header rejected (DNS rebinding guard)"
-                })),
+                Json(ApiErrorBodyDto::new(
+                    "HTTP 403 Forbidden: Untrusted Host header rejected (DNS rebinding guard)",
+                )),
             )
                 .into_response();
             apply_cors_headers(&mut resp, origin.as_deref(), &state);
@@ -147,9 +148,9 @@ async fn security_guard_middleware(
         if !is_public_static_font && !is_allowed_origin(orig, &state) {
             return (
                 StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "error": "HTTP 403 Forbidden: Foreign or null Origin is not permitted"
-                })),
+                Json(ApiErrorBodyDto::new(
+                    "HTTP 403 Forbidden: Foreign or null Origin is not permitted",
+                )),
             )
                 .into_response();
         }
@@ -169,9 +170,9 @@ async fn security_guard_middleware(
         if sec_site == "cross-site" && !origin_is_trusted {
             return (
                 StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "error": "HTTP 403 Forbidden: Cross-site mutating request blocked"
-                })),
+                Json(ApiErrorBodyDto::new(
+                    "HTTP 403 Forbidden: Cross-site mutating request blocked",
+                )),
             )
                 .into_response();
         }
@@ -195,9 +196,9 @@ async fn security_guard_middleware(
             if !valid {
                 let mut resp = (
                     StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({
-                        "error": "HTTP 403 Forbidden: Invalid or missing X-Rube-Ipc-Nonce"
-                    })),
+                    Json(ApiErrorBodyDto::new(
+                        "HTTP 403 Forbidden: Invalid or missing X-Rube-Ipc-Nonce",
+                    )),
                 )
                     .into_response();
                 apply_cors_headers(&mut resp, origin.as_deref(), &state);
@@ -222,7 +223,7 @@ async fn security_guard_middleware(
                 "HTTP 423 Locked: ระบบเข้าสู่โหมดอ่านอย่างเดียวเนื่องจากแบตเตอรี่ UPS ต่ำมาก (Low-Battery Write Lock)",
                 locale,
             );
-            let mut resp = (StatusCode::LOCKED, Json(serde_json::json!({ "error": msg }))).into_response();
+            let mut resp = (StatusCode::LOCKED, Json(ApiErrorBodyDto::new(msg))).into_response();
             apply_cors_headers(&mut resp, origin.as_deref(), &state);
             return resp;
         }
@@ -279,9 +280,10 @@ async fn fallback_handler(State(state): State<Arc<AppState>>, req: Request<Body>
     if path.starts_with("/api/") {
         return (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({
-                "error": format!("API endpoint not found: {} {path}", req.method())
-            })),
+            Json(ApiErrorBodyDto::new(format!(
+                "API endpoint not found: {} {path}",
+                req.method()
+            ))),
         )
             .into_response();
     }
@@ -342,9 +344,10 @@ async fn fallback_handler(State(state): State<Arc<AppState>>, req: Request<Body>
 
     (
         StatusCode::NOT_FOUND,
-        Json(serde_json::json!({
-            "error": format!("Not Found: {} {path}", req.method())
-        })),
+        Json(ApiErrorBodyDto::new(format!(
+            "Not Found: {} {path}",
+            req.method()
+        ))),
     )
         .into_response()
 }

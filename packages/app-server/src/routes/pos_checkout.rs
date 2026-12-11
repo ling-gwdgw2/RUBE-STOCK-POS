@@ -1,5 +1,12 @@
 //! Modular Axum Routes: POS Checkout, Slip Verification, QR Payment, Held Bills, Void & Reprint (`pos_checkout.rs`).
 
+use crate::api_contracts::pos_checkout::{
+    CheckoutPrintJobSummaryDto, CheckoutResponseDto, ClaimHeldBillResponseDto,
+    HeldBillsListResponseDto, HeldBillsMutationResponseDto, PosOrdersListResponseDto,
+    PromptPayQrResponseDto, ReprintJobSummaryDto, ReprintResponseDto, SimulateScanResponseDto,
+    ValidateLaoQrResponseDto, VerifySlipStep1ResponseDto, VoidHeldBillItemResponseDto,
+    VoidHeldBillResponseDto,
+};
 use crate::auth_rbac::{
     get_server_default_order_type_for_profile, resolve_profile_feature_flags,
     sanitize_checkout_order_for_role, sanitize_recent_orders_for_role,
@@ -15,7 +22,7 @@ use rube_core_engine::repositories::held_bills::{
     ClaimHeldBillInput, HeldBillDraftInput, ReleaseHeldBillClaimInput, UpsertHeldBillInput,
     VoidHeldBillInput, VoidHeldBillItemInput,
 };
-use rube_core_engine::repositories::types::VoidSalesOrderInput;
+use rube_core_engine::repositories::types::{VoidSalesOrderInput, VoidSalesOrderResult};
 use rube_hal_drivers::payment::{
     build_sample_static_lao_qr_template, build_two_phase_lao_slip_confirmation_modal,
     build_two_phase_slip_confirmation_modal, commit_verified_bot_slip_hash,
@@ -90,7 +97,7 @@ async fn simulate_scan_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<SimulateScanBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SimulateScanResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -137,12 +144,12 @@ async fn simulate_scan_handler(
             })
     });
 
-    Ok(Json(serde_json::json!({
-        "searchInputTextAfter": "",
-        "firstCharRollbackCount": 1,
-        "decodedBarcode": decoded,
-        "addedCartLine": matched,
-    })))
+    Ok(Json(SimulateScanResponseDto {
+        search_input_text_after: "",
+        first_char_rollback_count: 1,
+        decoded_barcode: decoded,
+        added_cart_line: matched,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,7 +166,7 @@ async fn validate_laoqr_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ValidateLaoQrBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ValidateLaoQrResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     if state.ipc.is_system_onboarded().unwrap_or(false) {
         let session_user = state
@@ -182,10 +189,22 @@ async fn validate_laoqr_handler(
 
     let validation = validate_lao_qr_static_template(&candidate);
     if !validation.valid {
-        return Ok(Json(serde_json::json!({
-            "valid": false,
-            "errorReason": validation.error_reason.unwrap_or_else(|| "Invalid LAOQR template".to_string()),
-        })));
+        return Ok(Json(ValidateLaoQrResponseDto {
+            valid: false,
+            error_reason: Some(
+                validation
+                    .error_reason
+                    .unwrap_or_else(|| "Invalid LAOQR template".to_string()),
+            ),
+            normalized_template: None,
+            merchant_account_tag: None,
+            merchant_name: None,
+            merchant_city: None,
+            currency_numeric: None,
+            preview_payload: None,
+            preview_crc_hex: None,
+            preview_whole_lak_amount: None,
+        }));
     }
     let preview_amount = body
         .preview_amount_satang
@@ -195,17 +214,18 @@ async fn validate_laoqr_handler(
         generate_offline_lao_qr_dynamic_qr(&validation.normalized_template, preview_amount, None)
             .map_err(|e| ApiError::from_message(e.to_string(), locale))?;
 
-    Ok(Json(serde_json::json!({
-        "valid": true,
-        "normalizedTemplate": validation.normalized_template,
-        "merchantAccountTag": validation.merchant_account_tag,
-        "merchantName": validation.merchant_name,
-        "merchantCity": validation.merchant_city,
-        "currencyNumeric": validation.currency_numeric,
-        "previewPayload": dyn_qr.payload,
-        "previewCrcHex": dyn_qr.crc_hex,
-        "previewWholeLakAmount": dyn_qr.whole_lak_amount,
-    })))
+    Ok(Json(ValidateLaoQrResponseDto {
+        valid: true,
+        error_reason: None,
+        normalized_template: Some(validation.normalized_template),
+        merchant_account_tag: Some(validation.merchant_account_tag),
+        merchant_name: Some(validation.merchant_name),
+        merchant_city: Some(validation.merchant_city),
+        currency_numeric: Some(validation.currency_numeric),
+        preview_payload: Some(dyn_qr.payload),
+        preview_crc_hex: Some(dyn_qr.crc_hex),
+        preview_whole_lak_amount: Some(dyn_qr.whole_lak_amount),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,7 +243,7 @@ async fn promptpay_qr_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<PromptPayQrBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PromptPayQrResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -284,28 +304,32 @@ async fn promptpay_qr_handler(
         }
         let qr = generate_offline_lao_qr_dynamic_qr(tmpl, target_amount, None)
             .map_err(|e| ApiError::from_message(e.to_string(), locale))?;
-        return Ok(Json(serde_json::json!({
-            "payload": qr.payload,
-            "crcHex": qr.crc_hex,
-            "qrScheme": "LAOQR",
-            "promptPayId": if qr.merchant_name.is_empty() { settings.store_name.clone() } else { qr.merchant_name },
-            "storeName": settings.store_name,
-            "totalSatang": target_amount,
-            "currencyCode": "LAK",
-        })));
+        return Ok(Json(PromptPayQrResponseDto {
+            payload: qr.payload,
+            crc_hex: qr.crc_hex,
+            qr_scheme: "LAOQR",
+            prompt_pay_id: if qr.merchant_name.is_empty() {
+                settings.store_name.clone()
+            } else {
+                qr.merchant_name
+            },
+            store_name: settings.store_name,
+            total_satang: target_amount,
+            currency_code: "LAK",
+        }));
     }
 
     let qr = generate_offline_prompt_pay_dynamic_qr(&settings.prompt_pay_id, target_amount)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "payload": qr.payload,
-        "crcHex": qr.crc_hex,
-        "qrScheme": "PROMPTPAY",
-        "promptPayId": settings.prompt_pay_id,
-        "storeName": settings.store_name,
-        "totalSatang": target_amount,
-        "currencyCode": "THB",
-    })))
+    Ok(Json(PromptPayQrResponseDto {
+        payload: qr.payload,
+        crc_hex: qr.crc_hex,
+        qr_scheme: "PROMPTPAY",
+        prompt_pay_id: settings.prompt_pay_id,
+        store_name: settings.store_name,
+        total_satang: target_amount,
+        currency_code: "THB",
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -325,7 +349,7 @@ async fn verify_slip_step1_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<VerifySlipStep1Body>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<VerifySlipStep1ResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -400,16 +424,7 @@ async fn verify_slip_step1_handler(
 
     let is_dup = modal.verification.is_duplicate || is_dup_db;
     let valid = modal.can_proceed_to_step2_confirm && !is_dup_db;
-    let mut resp = serde_json::json!({
-        "valid": valid,
-        "bankCode": modal.sender_bank_code,
-        "bankDisplayNameThai": localize_server_message(&modal.sender_bank_name_thai, locale),
-        "transRefLast4": modal.trans_ref_last4,
-        "slipTransRefHash": modal.verification.trans_ref_sha256_hex,
-        "expectedAmountFormatted": modal.expected_amount_formatted,
-        "visualPromptThai": localize_server_message(&modal.anti_fraud_warning_banner_thai, locale),
-    });
-    if !valid {
+    let (error_code, error_message_thai) = if !valid {
         let code = if is_dup {
             "DUPLICATE_SLIP"
         } else if fiscal.country_code == CountryCode::La {
@@ -426,11 +441,21 @@ async fn verify_slip_step1_handler(
                 .as_deref()
                 .unwrap_or("ข้อมูลสลิปไม่ถูกต้อง")
         };
-        resp["errorCode"] = serde_json::Value::String(code.to_string());
-        resp["errorMessageThai"] =
-            serde_json::Value::String(localize_server_message(err_th, locale));
-    }
-    Ok(Json(resp))
+        (Some(code), Some(localize_server_message(err_th, locale)))
+    } else {
+        (None, None)
+    };
+    Ok(Json(VerifySlipStep1ResponseDto {
+        valid,
+        bank_code: modal.sender_bank_code,
+        bank_display_name_thai: localize_server_message(&modal.sender_bank_name_thai, locale),
+        trans_ref_last4: modal.trans_ref_last4,
+        slip_trans_ref_hash: modal.verification.trans_ref_sha256_hex,
+        expected_amount_formatted: modal.expected_amount_formatted,
+        visual_prompt_thai: localize_server_message(&modal.anti_fraud_warning_banner_thai, locale),
+        error_code,
+        error_message_thai,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -465,7 +490,7 @@ async fn checkout_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<CheckoutBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CheckoutResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -814,15 +839,15 @@ async fn checkout_handler(
     })
     .map_err(|e| ApiError::from_message(e, locale))?;
 
-    let print_job_summary = serde_json::json!({
-        "formattedTextLines": rendered.formatted_text_lines,
-        "packetsCount": rendered.packets.len(),
-        "maxPacketByteLength": rendered.max_packet_byte_length,
-        "widthPx": rendered.width_px,
-        "totalHeightPx": rendered.total_height_px,
-        "kickDrawerCommandIncluded": rendered.kick_drawer_command_included,
-        "cutPaperCommandIncluded": rendered.cut_paper_command_included,
-    });
+    let print_job_summary = CheckoutPrintJobSummaryDto {
+        formatted_text_lines: rendered.formatted_text_lines.clone(),
+        packets_count: rendered.packets.len(),
+        max_packet_byte_length: rendered.max_packet_byte_length,
+        width_px: rendered.width_px,
+        total_height_px: rendered.total_height_px,
+        kick_drawer_command_included: rendered.kick_drawer_command_included,
+        cut_paper_command_included: rendered.cut_paper_command_included,
+    };
     let spool_result = state.printer_spooler.submit_print_job(
         order.sales_order_id.clone(),
         order.receipt_number.clone(),
@@ -838,18 +863,18 @@ async fn checkout_handler(
         state.enforce_api_session_auth,
     );
 
-    Ok(Json(serde_json::json!({
-        "order": sanitized_order,
-        "printJob": print_job_summary,
-        "spoolResult": spool_result,
-    })))
+    Ok(Json(CheckoutResponseDto {
+        order: sanitized_order,
+        print_job: print_job_summary,
+        spool_result,
+    }))
 }
 
 async fn list_orders_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PosOrdersListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -876,16 +901,20 @@ async fn list_orders_handler(
         .ipc
         .list_recent_sales_orders(outlet_id, limit)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "orders": sanitize_recent_orders_for_role(&orders, session_user.as_ref(), state.enforce_api_session_auth),
-    })))
+    Ok(Json(PosOrdersListResponseDto {
+        orders: sanitize_recent_orders_for_role(
+            &orders,
+            session_user.as_ref(),
+            state.enforce_api_session_auth,
+        ),
+    }))
 }
 
 async fn list_held_bills_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<HeldBillsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -908,7 +937,7 @@ async fn list_held_bills_handler(
         .ipc
         .list_held_bills(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "heldBills": held_bills })))
+    Ok(Json(HeldBillsListResponseDto { held_bills }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -926,7 +955,7 @@ async fn upsert_held_bill_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertHeldBillBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<HeldBillsMutationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -978,7 +1007,10 @@ async fn upsert_held_bill_handler(
             void_reason: body.void_reason,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "heldBills": held_bills })))
+    Ok(Json(HeldBillsMutationResponseDto {
+        ok: true,
+        held_bills,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -996,7 +1028,7 @@ async fn claim_held_bill_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ClaimHeldBillBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ClaimHeldBillResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1036,11 +1068,11 @@ async fn claim_held_bill_handler(
             force_takeover: Some(body.force_takeover.unwrap_or(false)),
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "heldBill": claimed.held_bill,
-        "heldBills": claimed.held_bills,
-    })))
+    Ok(Json(ClaimHeldBillResponseDto {
+        ok: true,
+        held_bill: claimed.held_bill,
+        held_bills: claimed.held_bills,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1056,7 +1088,7 @@ async fn release_held_bill_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ReleaseHeldBillBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<HeldBillsMutationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1085,7 +1117,10 @@ async fn release_held_bill_handler(
             force: Some(body.force.unwrap_or(false)),
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "heldBills": held_bills })))
+    Ok(Json(HeldBillsMutationResponseDto {
+        ok: true,
+        held_bills,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1104,7 +1139,7 @@ async fn void_held_bill_item_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<VoidHeldBillItemBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<VoidHeldBillItemResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1158,11 +1193,10 @@ async fn void_held_bill_item_handler(
             void_reason: reason,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut val = serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({}));
-    if let Some(obj) = val.as_object_mut() {
-        obj.insert("ok".into(), true.into());
-    }
-    Ok(Json(val))
+    Ok(Json(VoidHeldBillItemResponseDto {
+        ok: true,
+        result: res,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1178,7 +1212,7 @@ async fn void_held_bill_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<VoidHeldBillBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<VoidHeldBillResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1233,12 +1267,12 @@ async fn void_held_bill_handler(
             },
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "heldBills": res.held_bills,
-        "voidedBillId": res.voided_bill_id,
-        "cancelledKdsOrderIds": res.cancelled_kds_order_ids,
-    })))
+    Ok(Json(VoidHeldBillResponseDto {
+        ok: true,
+        held_bills: res.held_bills,
+        voided_bill_id: res.voided_bill_id,
+        cancelled_kds_order_ids: res.cancelled_kds_order_ids,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1252,7 +1286,7 @@ async fn reprint_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ReprintBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ReprintResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1389,21 +1423,21 @@ async fn reprint_handler(
     })
     .map_err(|e| ApiError::from_message(e, locale))?;
 
-    let print_job = serde_json::json!({
-        "formattedTextLines": rendered.formatted_text_lines,
-        "packetsCount": rendered.packets.len(),
-        "maxPacketByteLength": rendered.max_packet_byte_length,
-        "totalHeightPx": rendered.total_height_px,
-    });
+    let print_job = ReprintJobSummaryDto {
+        formatted_text_lines: rendered.formatted_text_lines.clone(),
+        packets_count: rendered.packets.len(),
+        max_packet_byte_length: rendered.max_packet_byte_length,
+        total_height_px: rendered.total_height_px,
+    };
     let spool_result = state.printer_spooler.submit_print_job(
         target.sales_order_id,
         format!("{}-COPY", target.receipt_number),
         rendered,
     );
-    Ok(Json(serde_json::json!({
-        "printJob": print_job,
-        "spoolResult": spool_result,
-    })))
+    Ok(Json(ReprintResponseDto {
+        print_job,
+        spool_result,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1419,7 +1453,7 @@ async fn void_order_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<VoidOrderBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<VoidSalesOrderResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1509,7 +1543,5 @@ async fn void_order_handler(
         &effective_actor_name,
     );
 
-    Ok(Json(
-        serde_json::to_value(void_res).unwrap_or_else(|_| serde_json::json!({})),
-    ))
+    Ok(Json(void_res))
 }

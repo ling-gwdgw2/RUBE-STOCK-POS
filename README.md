@@ -93,22 +93,25 @@ npm run verify:hardening
 รันคำสั่งตรวจสอบ Gatekeepers, ฐานข้อมูล SQLCipher, ชุดทดสอบ Rust/Node/Firebase และ Black-Box E2E:
 
 ```bash
-# ตรวจสอบกฎ PR Gatekeeping ทั้ง 5 ข้อ (Zero Float/parseFloat, Contract Parity, Schema Locks, SQLCipher, IP Hardening)
+# ตรวจสอบกฎ PR Gatekeeping ทั้ง 6 ข้อ (Zero Float/parseFloat, Typed API Route Contracts, Schema Locks, SQLCipher, IP Hardening, Pure-Rust Single-Stack)
 npm run verify:pr-gatekeeping
 
 # ตรวจสอบ SHA-256 Checksum & Table/Trigger Locks ครบทั้ง 4 Migrations (0001..0004)
 npm run verify:schema
 
+# ซิงก์สัญญา HTTP API TypeScript จาก Rust DTOs (เมื่อแก้ไข packages/app-server/src/api_contracts/)
+npm run sync:contracts
+
 # ตรวจสอบ TypeScript Typecheck ทั้ง 4 โปรเจกต์ (POS UI, Guest App, Staff App, Web Portal)
 npm run typecheck:ui && npm run typecheck:guest && npm run typecheck:staff && npm run portal:typecheck
 
-# รันชุดทดสอบ Rust Workspace ครบทั้ง 6 Crates (102/102 Tests, 0 Warnings)
+# รันชุดทดสอบ Pure-Rust Workspace ครบทั้ง 6 Crates (0 Warnings)
 npm run test:rust
 
-# รัน Black-Box HTTP E2E กับไบนารี rube-pos-headless จริง (1/1 Suite)
+# รัน Black-Box HTTP E2E กับไบนารี rube-pos-headless จริง (TH Hybrid + LA/LAK Construction B2B)
 npm run test:rust:blackbox
 
-# รันชุดทดสอบ Legacy Node/TS Regression, HIL 5-Point & Golden Contract Parity (114/114 Tests)
+# รันชุดทดสอบ Fast Node.js (Property Invariants, Golden Parity, React 19 SSR/i18n, Client Printers/QR/NFC/A4 & Release Packager)
 npm test
 
 # รันชุดทดสอบ Firebase Cloud Functions Unit Tests (4/4 Tests)

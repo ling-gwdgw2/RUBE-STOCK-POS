@@ -1,5 +1,16 @@
 //! Modular Axum Routes: Shifts, Cash Drawer, Reports, Settings, Staff RBAC, USB Backup & UPS (`shift_reports_settings.rs`).
 
+use crate::api_contracts::shift_reports_settings::{
+    AbbTaxReportResponseDto, ActiveShiftResponseDto, AuditLogsResponseDto, CashMovementResponseDto,
+    CashMovementsListResponseDto, CloseAndReopenShiftResponseDto, CloseBlindDropResponseDto,
+    ExportUsbBackupResponseDto, FiscalConfigResponseDto, MarginReportResponseDto,
+    OpenShiftResponseDto, ReportsBundleResponseDto, SaveUsbBackupConfigResponseDto,
+    ShiftHistoryResponseDto, SimulateYankUsbResponseDto, StaffUsersListResponseDto,
+    StoreSettingsResponseDto, SwitchProfileResponseDto, UpdateFiscalConfigResponseDto,
+    UpdateStoreSettingsResponseDto, UpsStateGetResponseDto, UpsStatePostResponseDto,
+    UpsertStaffUserResponseDto, UsbBackupConfigAndFilesResponseDto, UsbBackupFilesListResponseDto,
+    UsbDrivesListResponseDto, ValuationReportResponseDto, ZReportResponseDto,
+};
 use crate::auth_rbac::{
     is_privileged_role, resolve_profile_feature_flags, sanitize_drawer_movement_for_role,
     sanitize_drawer_movements_for_role, sanitize_shift_for_role, sanitize_z_report_for_role,
@@ -79,7 +90,7 @@ async fn open_shift_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<OpenShiftBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<OpenShiftResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -132,10 +143,14 @@ async fn open_shift_handler(
             notes: None,
         }) {
             Ok(shift) => {
-                return Ok(Json(serde_json::json!({
-                    "ok": true,
-                    "shift": sanitize_shift_for_role(Some(&shift), session_user.as_ref(), state.enforce_api_session_auth),
-                })));
+                return Ok(Json(OpenShiftResponseDto {
+                    ok: true,
+                    shift: sanitize_shift_for_role(
+                        Some(&shift),
+                        session_user.as_ref(),
+                        state.enforce_api_session_auth,
+                    ),
+                }));
             }
             Err(e) if explicit_no.is_none() && e.contains("UNIQUE constraint") && e.contains("shift_number") => {
                 continue
@@ -150,7 +165,7 @@ async fn get_active_shift_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ActiveShiftResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -174,16 +189,20 @@ async fn get_active_shift_handler(
         .ipc
         .get_active_shift(outlet_id, &terminal_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "shift": sanitize_shift_for_role(shift.as_ref(), session_user.as_ref(), state.enforce_api_session_auth),
-    })))
+    Ok(Json(ActiveShiftResponseDto {
+        shift: sanitize_shift_for_role(
+            shift.as_ref(),
+            session_user.as_ref(),
+            state.enforce_api_session_auth,
+        ),
+    }))
 }
 
 async fn shift_history_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ShiftHistoryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -211,14 +230,14 @@ async fn shift_history_handler(
         .iter()
         .map(|s| sanitize_shift_for_role(Some(s), session_user.as_ref(), state.enforce_api_session_auth))
         .collect();
-    Ok(Json(serde_json::json!({ "shifts": sanitized })))
+    Ok(Json(ShiftHistoryResponseDto { shifts: sanitized }))
 }
 
 async fn cash_movement_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<RecordCashDrawerMovementInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CashMovementResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -265,6 +284,7 @@ async fn cash_movement_handler(
             })?;
         body.shift_id = active.id;
     }
+    let target_shift_id = body.shift_id.clone();
     let mov = state
         .ipc
         .record_cash_drawer_movement(body)
@@ -274,14 +294,38 @@ async fn cash_movement_handler(
         session_user.as_ref(),
         state.enforce_api_session_auth,
     );
-    Ok(Json(serde_json::json!({ "ok": true, "movement": mov_sanitized })))
+    let updated_shift = state
+        .ipc
+        .get_active_shift(&resolved_outlet, &resolved_terminal)
+        .ok()
+        .flatten();
+    let active_shift = sanitize_shift_for_role(
+        updated_shift.as_ref(),
+        session_user.as_ref(),
+        state.enforce_api_session_auth,
+    );
+    let all_movements_raw = state
+        .ipc
+        .list_cash_drawer_movements(&target_shift_id)
+        .unwrap_or_default();
+    let drawer_movements = sanitize_drawer_movements_for_role(
+        &all_movements_raw,
+        session_user.as_ref(),
+        state.enforce_api_session_auth,
+    );
+    Ok(Json(CashMovementResponseDto {
+        ok: true,
+        movement: mov_sanitized,
+        active_shift,
+        drawer_movements,
+    }))
 }
 
 async fn list_cash_movements_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CashMovementsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -306,14 +350,14 @@ async fn list_cash_movements_handler(
         session_user.as_ref(),
         state.enforce_api_session_auth,
     );
-    Ok(Json(serde_json::json!({ "movements": movements })))
+    Ok(Json(CashMovementsListResponseDto { movements }))
 }
 
 async fn close_blind_drop_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<ClosePosShiftBlindDropInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloseBlindDropResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -372,29 +416,29 @@ async fn close_blind_drop_handler(
 
     let can_view_backup_infra = (!state.enforce_api_session_auth && session_user.is_none())
         || is_privileged_role(session_user.as_ref().map(|u| u.role));
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "shift": closed_shift,
-        "closedShift": closed_shift,
-        "zReport": z_ui,
-        "usbBackup": if can_view_backup_infra {
-            serde_json::to_value(backup_res.as_ref().map(|r| &r.usb_backup)).unwrap_or(serde_json::Value::Null)
+    Ok(Json(CloseBlindDropResponseDto {
+        ok: true,
+        shift: closed_shift.clone(),
+        closed_shift,
+        z_report: z_ui,
+        usb_backup: if can_view_backup_infra {
+            backup_res.as_ref().map(|r| r.usb_backup.clone())
         } else {
-            serde_json::Value::Null
+            None
         },
-        "usedFallbackLocal": backup_res.as_ref().map(|r| r.used_fallback_local).unwrap_or(false),
-        "backupWarningThai": backup_res.as_ref().and_then(|r| r.backup_warning_thai.clone()),
-        "usbBackupConfig": if can_view_backup_infra {
-            serde_json::to_value(state.usb_backup.get_config_status(false)).unwrap_or(serde_json::Value::Null)
+        used_fallback_local: backup_res.as_ref().map(|r| r.used_fallback_local).unwrap_or(false),
+        backup_warning_thai: backup_res.and_then(|r| r.backup_warning_thai),
+        usb_backup_config: if can_view_backup_infra {
+            Some(state.usb_backup.get_config_status(false))
         } else {
-            serde_json::Value::Null
+            None
         },
-        "usbBackups": if can_view_backup_infra {
-            serde_json::to_value(state.usb_backup.list_backup_files()).unwrap_or_else(|_| serde_json::json!([]))
+        usb_backups: if can_view_backup_infra {
+            state.usb_backup.list_backup_files()
         } else {
-            serde_json::json!([])
+            Vec::new()
         },
-    })))
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -416,7 +460,7 @@ async fn close_and_reopen_shift_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<CloseAndReopenShiftBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloseAndReopenShiftResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -491,21 +535,21 @@ async fn close_and_reopen_shift_handler(
         .cloud_events
         .on_shift_closed(&closed_shift.outlet_id, &z, closed_by_name);
 
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "closedShift": closed_shift,
-        "zReport": z_ui,
-        "usbBackup": backup_res.as_ref().map(|r| &r.usb_backup),
-        "backupWarningThai": backup_res.as_ref().and_then(|r| r.backup_warning_thai.clone()),
-        "usbBackupConfig": state.usb_backup.get_config_status(false),
-        "usbBackups": state.usb_backup.list_backup_files(),
-    })))
+    Ok(Json(CloseAndReopenShiftResponseDto {
+        ok: true,
+        closed_shift,
+        z_report: z_ui,
+        usb_backup: backup_res.as_ref().map(|r| r.usb_backup.clone()),
+        backup_warning_thai: backup_res.and_then(|r| r.backup_warning_thai),
+        usb_backup_config: state.usb_backup.get_config_status(false),
+        usb_backups: state.usb_backup.list_backup_files(),
+    }))
 }
 
 async fn simulate_yank_usb_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SimulateYankUsbResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -523,19 +567,19 @@ async fn simulate_yank_usb_handler(
     let corrupt_path = dir.join(&corrupt_name);
     let _ = std::fs::write(&corrupt_path, b"PARTIAL_TRUNCATED_USB_YANK_SIMULATION");
     let backups = state.usb_backup.list_backup_files();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "corruptFilename": corrupt_name,
-        "usbBackups": backups,
-        "message": "จำลองการดึงแฟลชไดรฟ์ออกระหว่างสำรองข้อมูลสำเร็จ (.part ชั่วคราวจะถูกกวาดล้างอัตโนมัติในรอบสำรองข้อมูลถัดไป โดยไฟล์หลักไม่เสียหาย)",
-    })))
+    Ok(Json(SimulateYankUsbResponseDto {
+        ok: true,
+        corrupt_filename: corrupt_name,
+        usb_backups: backups,
+        message: "จำลองการดึงแฟลชไดรฟ์ออกระหว่างสำรองข้อมูลสำเร็จ (.part ชั่วคราวจะถูกกวาดล้างอัตโนมัติในรอบสำรองข้อมูลถัดไป โดยไฟล์หลักไม่เสียหาย)",
+    }))
 }
 
 async fn reports_bundle_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ReportsBundleResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -620,21 +664,21 @@ async fn reports_bundle_handler(
         })
         .collect();
 
-    Ok(Json(serde_json::json!({
-        "zReport": z_report,
-        "abbReport": abb_ui,
-        "valuationReport": valuation_ui,
-        "marginReport": margin_ui,
-        "shiftsHistory": sanitized_shifts,
-        "usbBackups": state.usb_backup.list_backup_files(),
-    })))
+    Ok(Json(ReportsBundleResponseDto {
+        z_report,
+        abb_report: abb_ui,
+        valuation_report: valuation_ui,
+        margin_report: margin_ui,
+        shifts_history: sanitized_shifts,
+        usb_backups: state.usb_backup.list_backup_files(),
+    }))
 }
 
 async fn z_report_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ZReportResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -661,7 +705,7 @@ async fn z_report_handler(
     let formatted = format_z_report_for_ui(&z, &fiscal);
     let sanitized =
         sanitize_z_report_for_role(formatted, &z, session_user.as_ref(), state.enforce_api_session_auth);
-    Ok(Json(serde_json::json!({ "zReport": sanitized })))
+    Ok(Json(ZReportResponseDto { z_report: sanitized }))
 }
 
 fn parse_date_filter(q: &HashMap<String, String>) -> Option<ReportDateRangeFilter> {
@@ -678,7 +722,7 @@ async fn abb_tax_report_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<AbbTaxReportResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -703,16 +747,16 @@ async fn abb_tax_report_handler(
         .ipc
         .generate_abb_sales_tax_report(outlet_id, range.as_ref())
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "abbReport": format_abb_report_for_ui(&abb, &fiscal),
-    })))
+    Ok(Json(AbbTaxReportResponseDto {
+        abb_report: format_abb_report_for_ui(&abb, &fiscal),
+    }))
 }
 
 async fn valuation_report_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ValuationReportResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -736,16 +780,16 @@ async fn valuation_report_handler(
         .ipc
         .generate_inventory_valuation_report(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "valuationReport": format_valuation_report_for_ui(&val, &fiscal),
-    })))
+    Ok(Json(ValuationReportResponseDto {
+        valuation_report: format_valuation_report_for_ui(&val, &fiscal),
+    }))
 }
 
 async fn margin_report_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<MarginReportResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -770,16 +814,16 @@ async fn margin_report_handler(
         .ipc
         .generate_menu_gross_margin_and_cogs_report(outlet_id, range.as_ref())
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "marginReport": format_margin_report_for_ui(&m, &fiscal),
-    })))
+    Ok(Json(MarginReportResponseDto {
+        margin_report: format_margin_report_for_ui(&m, &fiscal),
+    }))
 }
 
 async fn audit_logs_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<AuditLogsResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -792,18 +836,18 @@ async fn audit_logs_handler(
         .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
         .map_err(|e| ApiError::from_message(e, locale))?;
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(100);
-    let logs = state
+    let audit_logs = state
         .ipc
         .list_security_audit_logs(limit)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "auditLogs": logs })))
+    Ok(Json(AuditLogsResponseDto { audit_logs }))
 }
 
 async fn get_store_settings_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StoreSettingsResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -831,14 +875,14 @@ async fn get_store_settings_handler(
         .ipc
         .get_store_identity_settings(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "settings": settings })))
+    Ok(Json(StoreSettingsResponseDto { settings }))
 }
 
 async fn update_store_settings_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<UpdateStoreIdentitySettingsInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpdateStoreSettingsResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -862,32 +906,32 @@ async fn update_store_settings_handler(
     if let Ok(qr_cfg) = state.ipc.get_qr_ordering_config() {
         let _ = state.guest_qr.sync_with_config(&qr_cfg).await;
     }
-    let fiscal = state.ipc.get_fiscal_config().ok();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "storeSettings": settings,
-        "settings": settings,
-        "fiscalConfig": fiscal,
-    })))
+    let fiscal_config = state.ipc.get_fiscal_config().ok();
+    Ok(Json(UpdateStoreSettingsResponseDto {
+        ok: true,
+        store_settings: settings.clone(),
+        settings,
+        fiscal_config,
+    }))
 }
 
 async fn get_fiscal_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<FiscalConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
-    let fiscal = state
+    let fiscal_config = state
         .ipc
         .get_fiscal_config()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "fiscalConfig": fiscal })))
+    Ok(Json(FiscalConfigResponseDto { fiscal_config }))
 }
 
 async fn update_fiscal_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<UpdateFiscalConfigInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpdateFiscalConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -900,11 +944,14 @@ async fn update_fiscal_handler(
         Some(&body.updated_by_user_id),
         "USR-OWNER-01",
     );
-    let fiscal = state
+    let fiscal_config = state
         .ipc
         .update_fiscal_config(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "fiscalConfig": fiscal })))
+    Ok(Json(UpdateFiscalConfigResponseDto {
+        ok: true,
+        fiscal_config,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -918,7 +965,7 @@ async fn update_locale_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpdateLocaleBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpdateFiscalConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -937,11 +984,14 @@ async fn update_locale_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let actor = state.authoritative_actor_id(session_user.as_ref(), None, "USR-OWNER-01");
-    let fiscal = state
+    let fiscal_config = state
         .ipc
         .update_ui_locale(Some(body.ui_locale), body.receipt_locale, &actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "fiscalConfig": fiscal })))
+    Ok(Json(UpdateFiscalConfigResponseDto {
+        ok: true,
+        fiscal_config,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -955,7 +1005,7 @@ async fn update_profile_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<SwitchProfileBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SwitchProfileResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -975,26 +1025,26 @@ async fn update_profile_handler(
         .as_ref()
         .map(|u| u.id.as_str())
         .unwrap_or("USR-OWNER-01");
-    let hmac_sig = state
+    state
         .ipc
         .set_business_profile_mode(target, actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
     if let Ok(qr_cfg) = state.ipc.get_qr_ordering_config() {
         let _ = state.guest_qr.sync_with_config(&qr_cfg).await;
     }
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "activeProfile": target,
-        "businessProfile": target,
-        "hmacSignatureHex": hmac_sig,
-        "featureFlags": resolve_profile_feature_flags(target),
-    })))
+    Ok(Json(SwitchProfileResponseDto {
+        ok: true,
+        active_profile: target,
+        business_profile: target,
+        hmac_signature_hex: None,
+        feature_flags: resolve_profile_feature_flags(target),
+    }))
 }
 
 async fn list_staff_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffUsersListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1006,18 +1056,18 @@ async fn list_staff_handler(
     state
         .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let staff = state
+    let staff_users = state
         .ipc
         .list_staff_users()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "staffUsers": staff })))
+    Ok(Json(StaffUsersListResponseDto { staff_users }))
 }
 
 async fn upsert_staff_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<UpsertStaffUserInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertStaffUserResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -1062,18 +1112,18 @@ async fn upsert_staff_handler(
         .ipc
         .upsert_staff_user(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "user": user,
-        "staffUsers": state.ipc.list_staff_users().unwrap_or_default(),
-    })))
+    Ok(Json(UpsertStaffUserResponseDto {
+        ok: true,
+        user,
+        staff_users: state.ipc.list_staff_users().unwrap_or_default(),
+    }))
 }
 
 async fn get_usb_backup_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UsbBackupConfigAndFilesResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1082,10 +1132,10 @@ async fn get_usb_backup_handler(
         .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
         .map_err(|e| ApiError::from_message(e, locale))?;
     let probe = q.get("probe").map(|v| v == "1").unwrap_or(false);
-    Ok(Json(serde_json::json!({
-        "config": state.usb_backup.get_config_status(probe),
-        "files": state.usb_backup.list_backup_files(),
-    })))
+    Ok(Json(UsbBackupConfigAndFilesResponseDto {
+        config: state.usb_backup.get_config_status(probe),
+        files: state.usb_backup.list_backup_files(),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1099,7 +1149,7 @@ async fn save_usb_backup_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<SaveUsbBackupBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SaveUsbBackupConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1116,18 +1166,18 @@ async fn save_usb_backup_handler(
         .save_config(&body.custom_backup_dir, body.mirror_to_local_fallback, actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
     let files = state.usb_backup.list_backup_files();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "config": cfg,
-        "usbBackupConfig": cfg,
-        "usbBackups": files,
-    })))
+    Ok(Json(SaveUsbBackupConfigResponseDto {
+        ok: true,
+        config: cfg.clone(),
+        usb_backup_config: cfg,
+        usb_backups: files,
+    }))
 }
 
 async fn list_usb_drives_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UsbDrivesListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1141,10 +1191,10 @@ async fn list_usb_drives_handler(
     })
     .await
     .unwrap_or_default();
-    Ok(Json(serde_json::json!({
-        "drives": drives,
-        "usbBackupConfig": state.usb_backup.get_config_status(false),
-    })))
+    Ok(Json(UsbDrivesListResponseDto {
+        drives,
+        usb_backup_config: state.usb_backup.get_config_status(false),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1157,7 +1207,7 @@ async fn export_usb_backup_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Option<Json<ExportUsbBackupBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ExportUsbBackupResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1178,21 +1228,21 @@ async fn export_usb_backup_handler(
         .execute_resilient_backup(label)
         .map_err(|e| ApiError::from_message(e, locale))?;
     let files = state.usb_backup.list_backup_files();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "usbBackup": res.usb_backup,
-        "usedFallbackLocal": res.used_fallback_local,
-        "backupWarningThai": res.backup_warning_thai,
-        "usbBackupConfig": state.usb_backup.get_config_status(false),
-        "usbBackups": files,
-        "files": files,
-    })))
+    Ok(Json(ExportUsbBackupResponseDto {
+        ok: true,
+        usb_backup: res.usb_backup,
+        used_fallback_local: res.used_fallback_local,
+        backup_warning_thai: res.backup_warning_thai,
+        usb_backup_config: state.usb_backup.get_config_status(false),
+        usb_backups: files.clone(),
+        files,
+    }))
 }
 
 async fn list_usb_files_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UsbBackupFilesListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1200,16 +1250,20 @@ async fn list_usb_files_handler(
     state
         .require_role(session_user.as_ref(), &[UserRole::Owner, UserRole::Manager])
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "files": state.usb_backup.list_backup_files() })))
+    Ok(Json(UsbBackupFilesListResponseDto {
+        files: state.usb_backup.list_backup_files(),
+    }))
 }
 
-async fn get_ups_state_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "protectionState": state.ups_monitor.get_protection_state(),
-        "isWriteLocked": state.ups_monitor.is_write_locked_by_low_battery(),
-        "checkpointCount": state.ups_monitor.get_emergency_checkpoint_count(),
-        "alertBanner": state.ups_monitor.get_active_ui_alert_banner(),
-    }))
+async fn get_ups_state_handler(State(state): State<Arc<AppState>>) -> Json<UpsStateGetResponseDto> {
+    let alert_banner = state.ups_monitor.get_active_ui_alert_banner();
+    Json(UpsStateGetResponseDto {
+        protection_state: state.ups_monitor.get_protection_state(),
+        is_write_locked: state.ups_monitor.is_write_locked_by_low_battery(),
+        checkpoint_count: state.ups_monitor.get_emergency_checkpoint_count(),
+        ups_banner: alert_banner.clone(),
+        alert_banner,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -1225,7 +1279,7 @@ async fn post_ups_state_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsStatePostBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsStatePostResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1261,11 +1315,13 @@ async fn post_ups_state_handler(
         .cloud_events
         .on_ups_state_changed(outlet_id, next_state, &event);
 
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "protectionState": next_state,
-        "isWriteLocked": state.ups_monitor.is_write_locked_by_low_battery(),
-        "checkpointCount": new_ckpts,
-        "alertBanner": state.ups_monitor.get_active_ui_alert_banner(),
-    })))
+    let alert_banner = state.ups_monitor.get_active_ui_alert_banner();
+    Ok(Json(UpsStatePostResponseDto {
+        ok: true,
+        protection_state: next_state,
+        is_write_locked: state.ups_monitor.is_write_locked_by_low_battery(),
+        checkpoint_count: new_ckpts,
+        ups_banner: alert_banner.clone(),
+        alert_banner,
+    }))
 }

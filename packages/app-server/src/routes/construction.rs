@@ -1,5 +1,18 @@
 //! Modular Axum Routes: Construction Materials Mode B2B Suite (`construction.rs`).
 
+use crate::api_contracts::construction::{
+    ArAgingResponseDto, ArInvoicesListResponseDto, ArPaymentResponseDto,
+    ArPaymentReversalResponseDto, ArPaymentsListResponseDto, ArStatementResponseDto,
+    ArStatementsListResponseDto, BulkPriceUpdateResponseDto, ConstructionBootstrapResponseDto,
+    CustomerArSummaryResponseDto, CustomersListResponseDto, DeliveriesQueryResponseDto,
+    DeliveryResponseDto, EstimateAreaResponseDto, PendingPickupsResponseDto,
+    PriceTiersListResponseDto, ProjectsListResponseDto, QuotationResponseDto,
+    QuotationsQueryResponseDto, RemainingDeliveriesResponseDto, SalesReturnResponseDto,
+    SalesReturnReversalResponseDto, SalesReturnsQueryResponseDto, SerialTintSearchResponseDto,
+    UomPacksQueryResponseDto, UpsertConstructionSpecResponseDto, UpsertCustomerResponseDto,
+    UpsertPriceTierResponseDto, UpsertProjectResponseDto, UpsertUomPackResponseDto,
+};
+use crate::api_contracts::OkResponseDto;
 use crate::auth_rbac::{
     resolve_profile_feature_flags, sanitize_sales_return_for_role, sanitize_sales_returns_for_role,
 };
@@ -111,7 +124,7 @@ async fn bootstrap_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ConstructionBootstrapResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -137,14 +150,14 @@ async fn bootstrap_handler(
         .as_ref()
         .map(|u| u.role == UserRole::Kitchen)
         .unwrap_or(false);
-    Ok(Json(serde_json::json!({
-        "specs": state.ipc.list_variant_construction_specs().map_err(|e| ApiError::from_message(e, locale))?,
-        "uomPacks": state.ipc.list_variant_uom_packs(None, false).map_err(|e| ApiError::from_message(e, locale))?,
-        "priceTiers": if is_kitchen { Vec::new() } else { state.ipc.list_variant_price_tiers(None).map_err(|e| ApiError::from_message(e, locale))? },
-        "customers": if is_kitchen { Vec::new() } else { state.ipc.list_customers(None, false).map_err(|e| ApiError::from_message(e, locale))? },
-        "projects": if is_kitchen { Vec::new() } else { state.ipc.list_customer_projects(None, false).map_err(|e| ApiError::from_message(e, locale))? },
-        "pendingPickups": state.ipc.list_pending_customer_pickups_by_variant(outlet_id).map_err(|e| ApiError::from_message(e, locale))?,
-    })))
+    Ok(Json(ConstructionBootstrapResponseDto {
+        specs: state.ipc.list_variant_construction_specs().map_err(|e| ApiError::from_message(e, locale))?,
+        uom_packs: state.ipc.list_variant_uom_packs(None, false).map_err(|e| ApiError::from_message(e, locale))?,
+        price_tiers: if is_kitchen { Vec::new() } else { state.ipc.list_variant_price_tiers(None).map_err(|e| ApiError::from_message(e, locale))? },
+        customers: if is_kitchen { Vec::new() } else { state.ipc.list_customers(None, false).map_err(|e| ApiError::from_message(e, locale))? },
+        projects: if is_kitchen { Vec::new() } else { state.ipc.list_customer_projects(None, false).map_err(|e| ApiError::from_message(e, locale))? },
+        pending_pickups: state.ipc.list_pending_customer_pickups_by_variant(outlet_id).map_err(|e| ApiError::from_message(e, locale))?,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -170,7 +183,7 @@ async fn upsert_spec_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<SpecBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertConstructionSpecResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -234,14 +247,14 @@ async fn upsert_spec_handler(
             updated_at: None,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "spec": spec })))
+    Ok(Json(UpsertConstructionSpecResponseDto { spec }))
 }
 
 async fn list_uom_packs_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UomPacksQueryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -263,21 +276,21 @@ async fn list_uom_packs_handler(
             .ipc
             .find_uom_pack_by_barcode(bc)
             .map_err(|e| ApiError::from_message(e, locale))?;
-        return Ok(Json(serde_json::json!({ "pack": pack })));
+        return Ok(Json(UomPacksQueryResponseDto::ByBarcode { pack }));
     }
     let vid = q.get("variantId").map(String::as_str).filter(|s| !s.is_empty());
-    let packs = state
+    let uom_packs = state
         .ipc
         .list_variant_uom_packs(vid, false)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "uomPacks": packs })))
+    Ok(Json(UomPacksQueryResponseDto::List { uom_packs }))
 }
 
 async fn upsert_uom_pack_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertVariantUomPackInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertUomPackResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -294,18 +307,18 @@ async fn upsert_uom_pack_handler(
         .ipc
         .upsert_variant_uom_pack(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let list = state
+    let uom_packs = state
         .ipc
         .list_variant_uom_packs(Some(&vid), false)
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({ "pack": pack, "uomPacks": list })))
+    Ok(Json(UpsertUomPackResponseDto { pack, uom_packs }))
 }
 
 async fn delete_uom_pack_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<OkResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -325,14 +338,14 @@ async fn delete_uom_pack_handler(
         .ipc
         .delete_variant_uom_pack(id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(Json(OkResponseDto::ok()))
 }
 
 async fn list_price_tiers_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PriceTiersListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -350,18 +363,18 @@ async fn list_price_tiers_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let vid = q.get("variantId").map(String::as_str).filter(|s| !s.is_empty());
-    let tiers = state
+    let price_tiers = state
         .ipc
         .list_variant_price_tiers(vid)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "priceTiers": tiers })))
+    Ok(Json(PriceTiersListResponseDto { price_tiers }))
 }
 
 async fn upsert_price_tier_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertVariantPriceTierInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertPriceTierResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -378,18 +391,18 @@ async fn upsert_price_tier_handler(
         .ipc
         .upsert_variant_price_tier(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let list = state
+    let price_tiers = state
         .ipc
         .list_variant_price_tiers(Some(&vid))
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({ "tier": tier, "priceTiers": list })))
+    Ok(Json(UpsertPriceTierResponseDto { tier, price_tiers }))
 }
 
 async fn delete_price_tier_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<OkResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -412,14 +425,14 @@ async fn delete_price_tier_handler(
         .ipc
         .delete_variant_price_tier(id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(Json(OkResponseDto::ok()))
 }
 
 async fn bulk_price_update_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<BulkPriceUpdateInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<BulkPriceUpdateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -437,14 +450,14 @@ async fn bulk_price_update_handler(
         .ipc
         .execute_bulk_price_update(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "result": result })))
+    Ok(Json(BulkPriceUpdateResponseDto { result }))
 }
 
 async fn list_customers_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CustomersListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -467,14 +480,14 @@ async fn list_customers_handler(
         .ipc
         .list_customers(search, include_inactive)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "customers": customers })))
+    Ok(Json(CustomersListResponseDto { customers }))
 }
 
 async fn upsert_customer_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<UpsertCustomerInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertCustomerResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -567,15 +580,15 @@ async fn upsert_customer_handler(
         .ipc
         .upsert_customer(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let list = state.ipc.list_customers(None, false).unwrap_or_default();
-    Ok(Json(serde_json::json!({ "customer": customer, "customers": list })))
+    let customers = state.ipc.list_customers(None, false).unwrap_or_default();
+    Ok(Json(UpsertCustomerResponseDto { customer, customers }))
 }
 
 async fn customer_ar_summary_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CustomerArSummaryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -595,14 +608,14 @@ async fn customer_ar_summary_handler(
         .ipc
         .get_customer_ar_summary(cid)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "summary": summary })))
+    Ok(Json(CustomerArSummaryResponseDto { summary }))
 }
 
 async fn list_projects_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ProjectsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -624,14 +637,14 @@ async fn list_projects_handler(
         .ipc
         .list_customer_projects(cid, false)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "projects": projects })))
+    Ok(Json(ProjectsListResponseDto { projects }))
 }
 
 async fn upsert_project_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertCustomerProjectInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertProjectResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -648,11 +661,11 @@ async fn upsert_project_handler(
         .ipc
         .upsert_customer_project(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let list = state
+    let projects = state
         .ipc
         .list_customer_projects(Some(&cid), false)
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({ "project": project, "projects": list })))
+    Ok(Json(UpsertProjectResponseDto { project, projects }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -668,7 +681,7 @@ async fn estimate_area_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<EstimateAreaBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<EstimateAreaResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -694,14 +707,14 @@ async fn estimate_area_handler(
             body.coverage_milli_override,
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "estimate": estimate })))
+    Ok(Json(EstimateAreaResponseDto { estimate }))
 }
 
 async fn serial_tint_search_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SerialTintSearchResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -727,14 +740,14 @@ async fn serial_tint_search_handler(
         .ipc
         .search_serial_lot_or_tint_history(outlet_id, query, 50)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "matches": matches })))
+    Ok(Json(SerialTintSearchResponseDto { matches }))
 }
 
 async fn pending_pickups_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PendingPickupsResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -755,18 +768,18 @@ async fn pending_pickups_handler(
         .get("outletId")
         .map(String::as_str)
         .unwrap_or(&state.default_outlet_id);
-    let pending = state
+    let pending_pickups = state
         .ipc
         .list_pending_customer_pickups_by_variant(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "pendingPickups": pending })))
+    Ok(Json(PendingPickupsResponseDto { pending_pickups }))
 }
 
 async fn list_quotations_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QuotationsQueryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -779,11 +792,11 @@ async fn list_quotations_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     if let Some(qid) = q.get("id").filter(|s| !s.trim().is_empty()) {
-        let qt = state
+        let quotation = state
             .ipc
             .get_quotation_by_id(qid)
             .map_err(|e| ApiError::from_message(e, locale))?;
-        return Ok(Json(serde_json::json!({ "quotation": qt })));
+        return Ok(Json(QuotationsQueryResponseDto::ById { quotation }));
     }
     let outlet_id = q
         .get("outletId")
@@ -793,7 +806,7 @@ async fn list_quotations_handler(
         .ipc
         .list_quotations(outlet_id, 50)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "quotations": quotations })))
+    Ok(Json(QuotationsQueryResponseDto::List { quotations }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -822,7 +835,7 @@ async fn upsert_quotation_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<QuotationBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QuotationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -876,7 +889,7 @@ async fn upsert_quotation_handler(
             items: body.items,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "quotation": qt })))
+    Ok(Json(QuotationResponseDto { quotation: qt }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -891,7 +904,7 @@ async fn update_quotation_status_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<QuotationStatusBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QuotationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -903,18 +916,18 @@ async fn update_quotation_status_handler(
             &[UserRole::Owner, UserRole::Manager, UserRole::Cashier],
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let qt = state
+    let quotation = state
         .ipc
         .update_quotation_status(&body.quotation_id, body.status, body.outlet_id.as_deref())
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "quotation": qt })))
+    Ok(Json(QuotationResponseDto { quotation }))
 }
 
 async fn remaining_deliveries_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<RemainingDeliveriesResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -939,18 +952,18 @@ async fn remaining_deliveries_handler(
         .get("salesOrderId")
         .map(String::as_str)
         .filter(|s| !s.is_empty());
-    let remaining = state
+    let remaining_lines = state
         .ipc
         .list_order_remaining_deliveries(outlet_id, so_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "remainingLines": remaining })))
+    Ok(Json(RemainingDeliveriesResponseDto { remaining_lines }))
 }
 
 async fn list_deliveries_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<DeliveriesQueryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -973,7 +986,7 @@ async fn list_deliveries_handler(
             .ipc
             .get_delivery_order_by_id(did)
             .map_err(|e| ApiError::from_message(e, locale))?;
-        return Ok(Json(serde_json::json!({ "delivery": delivery })));
+        return Ok(Json(DeliveriesQueryResponseDto::ById { delivery }));
     }
     let outlet_id = q
         .get("outletId")
@@ -987,7 +1000,7 @@ async fn list_deliveries_handler(
         .ipc
         .list_delivery_orders(outlet_id, so_id, 50)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "deliveries": deliveries })))
+    Ok(Json(DeliveriesQueryResponseDto::List { deliveries }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1009,7 +1022,7 @@ async fn create_delivery_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<CreateDeliveryBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<DeliveryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1045,7 +1058,7 @@ async fn create_delivery_handler(
             items: body.items,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "delivery": delivery })))
+    Ok(Json(DeliveryResponseDto { delivery }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1061,7 +1074,7 @@ async fn update_delivery_status_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpdateDeliveryStatusBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<DeliveryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1102,14 +1115,14 @@ async fn update_delivery_status_handler(
             receiver_name: body.receiver_name,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "delivery": delivery })))
+    Ok(Json(DeliveryResponseDto { delivery }))
 }
 
 async fn list_ar_invoices_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ArInvoicesListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1133,14 +1146,14 @@ async fn list_ar_invoices_handler(
         .ipc
         .list_ar_invoices(outlet_id, cid, pid, open_only, overdue_only)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "invoices": invoices })))
+    Ok(Json(ArInvoicesListResponseDto { invoices }))
 }
 
 async fn list_ar_payments_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ArPaymentsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1161,7 +1174,7 @@ async fn list_ar_payments_handler(
         .ipc
         .list_ar_payments(outlet_id, cid, 50)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "payments": payments })))
+    Ok(Json(ArPaymentsListResponseDto { payments }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1184,7 +1197,7 @@ async fn record_ar_payment_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<RecordArPaymentBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ArPaymentResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1251,7 +1264,7 @@ async fn record_ar_payment_handler(
         }
     }
 
-    Ok(Json(serde_json::json!({ "payment": payment })))
+    Ok(Json(ArPaymentResponseDto { payment }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1268,7 +1281,7 @@ async fn reverse_ar_payment_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ReverseArPaymentBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ArPaymentReversalResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1317,14 +1330,14 @@ async fn reverse_ar_payment_handler(
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
     state.evict_slip_hashes(&slip_hashes_to_evict);
-    Ok(Json(serde_json::json!({ "reversal": reversal })))
+    Ok(Json(ArPaymentReversalResponseDto { reversal }))
 }
 
 async fn list_ar_statements_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ArStatementsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1345,7 +1358,7 @@ async fn list_ar_statements_handler(
         .ipc
         .list_ar_billing_statements(outlet_id, cid, 50)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "statements": statements })))
+    Ok(Json(ArStatementsListResponseDto { statements }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1363,7 +1376,7 @@ async fn create_ar_statement_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<CreateArStatementBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ArStatementResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1375,7 +1388,7 @@ async fn create_ar_statement_handler(
             &[UserRole::Owner, UserRole::Manager, UserRole::Cashier],
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let stmt = state
+    let statement = state
         .ipc
         .create_ar_billing_statement(CreateArBillingStatementInput {
             outlet_id: body.outlet_id,
@@ -1390,14 +1403,14 @@ async fn create_ar_statement_handler(
                 .unwrap_or_else(|| "USR-CASHIER-01".to_string()),
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "statement": stmt })))
+    Ok(Json(ArStatementResponseDto { statement }))
 }
 
 async fn ar_aging_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ArAgingResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1415,14 +1428,14 @@ async fn ar_aging_handler(
         .ipc
         .generate_ar_aging_report(outlet_id, as_of)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "aging": aging })))
+    Ok(Json(ArAgingResponseDto { aging }))
 }
 
 async fn list_returns_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SalesReturnsQueryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1439,9 +1452,13 @@ async fn list_returns_handler(
             .ipc
             .get_sales_return_by_id(rid)
             .map_err(|e| ApiError::from_message(e, locale))?;
-        return Ok(Json(serde_json::json!({
-            "salesReturn": sanitize_sales_return_for_role(ret.as_ref(), session_user.as_ref(), state.enforce_api_session_auth),
-        })));
+        return Ok(Json(SalesReturnsQueryResponseDto::ById {
+            sales_return: sanitize_sales_return_for_role(
+                ret.as_ref(),
+                session_user.as_ref(),
+                state.enforce_api_session_auth,
+            ),
+        }));
     }
     let outlet_id = q
         .get("outletId")
@@ -1455,9 +1472,13 @@ async fn list_returns_handler(
         .ipc
         .list_sales_returns(outlet_id, so_id, 50)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "salesReturns": sanitize_sales_returns_for_role(&list, session_user.as_ref(), state.enforce_api_session_auth),
-    })))
+    Ok(Json(SalesReturnsQueryResponseDto::List {
+        sales_returns: sanitize_sales_returns_for_role(
+            &list,
+            session_user.as_ref(),
+            state.enforce_api_session_auth,
+        ),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1478,7 +1499,7 @@ async fn create_return_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<CreateReturnBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SalesReturnResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1531,9 +1552,13 @@ async fn create_return_handler(
             items: body.items,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "salesReturn": sanitize_sales_return_for_role(Some(&ret), session_user.as_ref(), state.enforce_api_session_auth),
-    })))
+    Ok(Json(SalesReturnResponseDto {
+        sales_return: sanitize_sales_return_for_role(
+            Some(&ret),
+            session_user.as_ref(),
+            state.enforce_api_session_auth,
+        ),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1550,7 +1575,7 @@ async fn reverse_return_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ReverseReturnBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SalesReturnReversalResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     assert_construction_ready(&state, locale).await?;
     let session_user = state
@@ -1594,7 +1619,11 @@ async fn reverse_return_handler(
             authorized_by_manager_id: mgr_id,
         })
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "reversal": sanitize_sales_return_for_role(Some(&rev), session_user.as_ref(), state.enforce_api_session_auth),
-    })))
+    Ok(Json(SalesReturnReversalResponseDto {
+        reversal: sanitize_sales_return_for_role(
+            Some(&rev),
+            session_user.as_ref(),
+            state.enforce_api_session_auth,
+        ),
+    }))
 }

@@ -10,6 +10,7 @@
 //! - `rube-pos-headless` (standalone Linux/Windows TCP server & Vite dev backend)
 //! - `src-tauri` (zero-TCP in-process `rubeipc://` desktop application shell)
 
+pub mod api_contracts;
 pub mod assets;
 pub mod auth_rbac;
 pub mod auto_update;

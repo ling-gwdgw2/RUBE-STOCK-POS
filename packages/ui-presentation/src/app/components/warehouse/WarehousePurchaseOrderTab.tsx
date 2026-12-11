@@ -28,7 +28,7 @@ export interface WarehousePurchaseOrderTabProps {
   poHistory: { id: string; poNumber: string; supplierName: string; status: string; subtotalSatang: number; totalLandedCostSatang: number; grandTotalSatang: number; lineCount: number; receivedAt: string | null; createdAt: string; }[];
   poLandedCosts: { costType: "FREIGHT" | "CUSTOMS_DUTY" | "INSURANCE" | "HANDLING" | "OTHER"; description: string; amountBahtInput: string; }[];
   poLines: { variantId: string; uomPackId?: string | undefined; qtyInput: string; unitCostBahtInput: string; }[];
-  poPreviewLines: { variantId: string; itemName: string; receivedQtyMilli: number; baseUnitCostMicroBaht: number; allocatedLandedCostMicroBaht: string; effectiveUnitCostMicroBaht: number; stockBeforeMilli: number; stockAfterMilli: number; macBeforeMicroBaht: number; macAfterMicroBaht: number; triggeredNegativeStockGuard: boolean; }[] | null;
+  poPreviewLines: { variantId: string; itemName: string; receivedQtyMilli: number; baseUnitCostMicroBaht: number; allocatedLandedCostMicroBaht: number; effectiveUnitCostMicroBaht: number; stockBeforeMilli: number; stockAfterMilli: number; macBeforeMicroBaht: number; macAfterMicroBaht: number; triggeredNegativeStockGuard: boolean; }[] | null;
   poSupplierId: string;
   purchasableVariants: CatalogVariantDetailDto[];
   setBarcodeQueue: Dispatch<SetStateAction<BarcodeQueueEntry[]>>;

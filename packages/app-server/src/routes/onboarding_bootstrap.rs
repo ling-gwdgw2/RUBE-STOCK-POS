@@ -1,5 +1,16 @@
 //! Modular Axum Routes: Onboarding, Health, Cluster & Bootstrap (`onboarding_bootstrap.rs`).
 
+use crate::api_contracts::onboarding_bootstrap::{
+    BootstrapClusterStatusDto, BootstrapFullResponseDto, BootstrapIpcStatsDto,
+    BootstrapLedgerInvariantDto, BootstrapLockedPrinterConfigDto, BootstrapLockedResponseDto,
+    BootstrapLockedStaffUserDto, BootstrapLockedStoreSettingsDto,
+    BootstrapPrinterSpoolerSummaryDto, BootstrapPrinterSummaryDto, BootstrapQrOrderingSummaryDto,
+    BootstrapResponseDto, BootstrapStaffScannerSummaryDto, BootstrapUnonboardedResponseDto,
+    ClusterMdnsAdvertisementDto, ClusterOpenPinResponseDto, ClusterRecoverQuarantineResponseDto,
+    ClusterStatusInnerDto, ClusterStatusResponseDto, ClusterStopResponseDto, HealthResponseDto,
+    OnboardingCompleteResponseDto, OnboardingPreviewModeResponseDto, OnboardingStatusResponseDto,
+    RecoveryKitFileDto,
+};
 use crate::auth_rbac::{
     check_pin_lockout, filter_server_kds_tickets_for_profile, is_privileged_role,
     is_server_category_in_profile, is_server_variant_in_profile, resolve_profile_feature_flags,
@@ -51,23 +62,23 @@ pub fn router() -> Router<Arc<AppState>> {
         )
 }
 
-async fn health_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+async fn health_handler(State(state): State<Arc<AppState>>) -> Json<HealthResponseDto> {
     let onboarded = state.ipc.is_system_onboarded().unwrap_or(false);
-    Json(serde_json::json!({
-        "ok": true,
-        "service": "RUBE-STOCK-POS-RUST",
-        "version": state.auto_update.current_version(),
-        "cipherVersion": state.engine.cipher_version(),
-        "onboarded": onboarded,
-        "upsState": state.ups_monitor.get_protection_state(),
-        "terminalId": state.cluster_coordinator.get_terminal_id(),
-    }))
+    Json(HealthResponseDto {
+        ok: true,
+        service: "RUBE-STOCK-POS-RUST",
+        version: state.auto_update.current_version().to_string(),
+        cipher_version: state.engine.cipher_version().to_string(),
+        onboarded,
+        ups_state: state.ups_monitor.get_protection_state(),
+        terminal_id: state.cluster_coordinator.get_terminal_id(),
+    })
 }
 
 async fn onboarding_status_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<OnboardingStatusResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let onboarded = state
         .ipc
@@ -97,16 +108,16 @@ async fn onboarding_status_handler(
         None
     };
 
-    Ok(Json(serde_json::json!({
-        "onboarded": onboarded,
-        "requireFirstRunWizard": state.require_first_run_wizard,
-        "forceWizardPreview": force_preview,
-        "shouldShowWizard": force_preview || (state.require_first_run_wizard && !onboarded),
-        "keystoreManifestExists": state.keystore_manifest_path.exists(),
-        "storeName": store_name,
-        "businessProfile": active_profile,
-        "fiscalConfig": fiscal,
-    })))
+    Ok(Json(OnboardingStatusResponseDto {
+        onboarded,
+        require_first_run_wizard: state.require_first_run_wizard,
+        force_wizard_preview: force_preview,
+        should_show_wizard: force_preview || (state.require_first_run_wizard && !onboarded),
+        keystore_manifest_exists: state.keystore_manifest_path.exists(),
+        store_name,
+        business_profile: active_profile,
+        fiscal_config: fiscal,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,7 +157,7 @@ async fn onboarding_complete_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<OnboardingCompleteBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<OnboardingCompleteResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let _guard = state.onboarding_lock.lock().await;
 
@@ -287,8 +298,15 @@ async fn onboarding_complete_handler(
     let owner_user = state
         .ipc
         .list_staff_users()
-        .ok()
-        .and_then(|list| list.into_iter().find(|u| u.id == result.owner_user_id));
+        .map_err(|e| ApiError::from_message(e, locale))?
+        .into_iter()
+        .find(|u| u.id == result.owner_user_id)
+        .ok_or_else(|| {
+            ApiError::from_message(
+                "HTTP 500 Owner user record missing immediately after onboarding completion",
+                locale,
+            )
+        })?;
     let active_shift = state
         .ipc
         .get_active_shift(&result.outlet_id, &result.terminal_id)
@@ -296,40 +314,33 @@ async fn onboarding_complete_handler(
         .flatten();
     let store_settings = state.ipc.get_store_identity_settings(&result.outlet_id).ok();
     let recovery_kit_filename = format!("RUBE-POS-RECOVERY-KIT-{}.json", result.terminal_id);
-    let recovery_kit_content = serde_json::to_string_pretty(&serde_json::json!({
-        "format": "RUBE-STOCK-POS-V4-SQLCIPHER-RECOVERY-KIT",
-        "terminalId": result.terminal_id,
-        "outletId": result.outlet_id,
-        "ownerUserId": result.owner_user_id,
-        "keyId": updated_manifest.key_id,
-        "dekFingerprintSha256Hex": updated_manifest.dek_fingerprint_sha256_hex,
-        "recoveryPassphrase": effective_recovery_passphrase,
-        "keystoreManifestPath": state.keystore_manifest_path.display().to_string(),
-        "note": "Keep this recovery kit offline in a safe place for hardware-swap DB recovery."
-    }))
+    let recovery_kit_content = serde_json::to_string_pretty(&RecoveryKitFileDto {
+        format: "RUBE-STOCK-POS-V4-SQLCIPHER-RECOVERY-KIT",
+        terminal_id: result.terminal_id.clone(),
+        outlet_id: result.outlet_id.clone(),
+        owner_user_id: result.owner_user_id.clone(),
+        key_id: updated_manifest.key_id,
+        dek_fingerprint_sha256_hex: updated_manifest.dek_fingerprint_sha256_hex,
+        recovery_passphrase: effective_recovery_passphrase.clone(),
+        keystore_manifest_path: state.keystore_manifest_path.display().to_string(),
+        note: "Keep this recovery kit offline in a safe place for hardware-swap DB recovery.",
+    })
     .unwrap_or_default();
 
-    let mut payload = serde_json::to_value(&result).unwrap_or_else(|_| serde_json::json!({}));
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("ok".into(), true.into());
-        obj.insert("sessionToken".into(), session_token.into());
-        obj.insert("expiresAtMs".into(), expires_at_ms.into());
-        obj.insert("expiresAt".into(), format!("unix_ms:{expires_at_ms}").into());
-        obj.insert("keystoreManifestExists".into(), keystore_manifest_exists.into());
-        obj.insert("recoveryKitFilename".into(), recovery_kit_filename.into());
-        obj.insert("recoveryKitContent".into(), recovery_kit_content.into());
-        if let Some(u) = owner_user {
-            obj.insert("ownerUser".into(), serde_json::to_value(u).unwrap_or(serde_json::Value::Null));
-        }
-        if let Some(s) = active_shift {
-            obj.insert("activeShift".into(), serde_json::to_value(s).unwrap_or(serde_json::Value::Null));
-        }
-        if let Some(ss) = store_settings {
-            obj.insert("storeSettings".into(), serde_json::to_value(ss).unwrap_or(serde_json::Value::Null));
-        }
-        obj.insert("recoveryKeyFormatted".into(), effective_recovery_passphrase.into());
-    }
-    Ok(Json(payload))
+    Ok(Json(OnboardingCompleteResponseDto {
+        onboarding: result,
+        ok: true,
+        session_token,
+        expires_at_ms,
+        expires_at: format!("unix_ms:{expires_at_ms}"),
+        keystore_manifest_exists,
+        recovery_kit_filename,
+        recovery_kit_content,
+        owner_user,
+        active_shift,
+        store_settings,
+        recovery_key_formatted: effective_recovery_passphrase,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -343,7 +354,7 @@ async fn onboarding_preview_mode_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<WizardPreviewBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<OnboardingPreviewModeResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -353,17 +364,17 @@ async fn onboarding_preview_mode_handler(
         .map_err(|e| ApiError::from_message(e, locale))?;
     let enabled = body.show.or(body.enabled).unwrap_or(false);
     state.force_wizard_preview.store(enabled, Ordering::Relaxed);
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "forceWizardPreview": enabled,
-    })))
+    Ok(Json(OnboardingPreviewModeResponseDto {
+        ok: true,
+        force_wizard_preview: enabled,
+    }))
 }
 
 async fn bootstrap_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<BootstrapResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -379,41 +390,44 @@ async fn bootstrap_handler(
         .is_system_onboarded()
         .map_err(|e| ApiError::from_message(e, locale))?;
     if !onboarded {
-        return Ok(Json(serde_json::json!({
-            "onboarded": false,
-            "requiresOnboarding": true,
-            "isSessionAuthenticated": false,
-            "isPreviewWizard": state.force_wizard_preview.load(Ordering::Relaxed),
-            "requireFirstRunWizard": state.require_first_run_wizard,
-            "forceWizardPreview": state.force_wizard_preview.load(Ordering::Relaxed),
-            "enforceApiSessionAuth": state.enforce_api_session_auth,
-            "currentUser": null,
-            "staffUsers": [],
-            "fiscalConfig": default_th_fiscal_config(),
-            "profile": BusinessProfile::Hybrid,
-            "businessProfile": BusinessProfile::Hybrid,
-            "featureFlags": resolve_profile_feature_flags(BusinessProfile::Hybrid),
-            "activeShift": null,
-            "catalog": [],
-            "catalogDetailed": [],
-            "categories": [],
-            "suppliers": [],
-            "outlets": [],
-            "bomEdges": [],
-            "modifiers": [],
-            "modifierGroups": [],
-            "kdsTickets": [],
-            "recentOrders": [],
-            "heldBills": [],
-            "shiftsHistory": [],
-            "drawerMovements": [],
-            "usbBackups": [],
-            "upsBanner": state.ups_monitor.get_active_ui_alert_banner(),
-            "printer": {
-                "ready": state.printer_spooler.is_printer_ready(),
-                "pendingQueueLength": state.printer_spooler.get_pending_queue_length(),
+        let preview_flag = state.force_wizard_preview.load(Ordering::Relaxed);
+        return Ok(Json(BootstrapResponseDto::Unonboarded(Box::new(
+            BootstrapUnonboardedResponseDto {
+                onboarded: false,
+                requires_onboarding: true,
+                is_session_authenticated: false,
+                is_preview_wizard: preview_flag,
+                require_first_run_wizard: state.require_first_run_wizard,
+                force_wizard_preview: preview_flag,
+                enforce_api_session_auth: state.enforce_api_session_auth,
+                current_user: None,
+                staff_users: Vec::new(),
+                fiscal_config: default_th_fiscal_config(),
+                profile: BusinessProfile::Hybrid,
+                business_profile: BusinessProfile::Hybrid,
+                feature_flags: resolve_profile_feature_flags(BusinessProfile::Hybrid),
+                active_shift: None,
+                catalog: Vec::new(),
+                catalog_detailed: Vec::new(),
+                categories: Vec::new(),
+                suppliers: Vec::new(),
+                outlets: Vec::new(),
+                bom_edges: Vec::new(),
+                modifiers: Vec::new(),
+                modifier_groups: Vec::new(),
+                kds_tickets: Vec::new(),
+                recent_orders: Vec::new(),
+                held_bills: Vec::new(),
+                shifts_history: Vec::new(),
+                drawer_movements: Vec::new(),
+                usb_backups: Vec::new(),
+                ups_banner: state.ups_monitor.get_active_ui_alert_banner(),
+                printer: BootstrapPrinterSummaryDto {
+                    ready: state.printer_spooler.is_printer_ready(),
+                    pending_queue_length: state.printer_spooler.get_pending_queue_length(),
+                },
             },
-        })));
+        ))));
     }
 
     let outlet_id = q
@@ -438,72 +452,71 @@ async fn bootstrap_handler(
             .ipc
             .get_verified_business_profile_mode()
             .map_err(|e| ApiError::from_message(e, locale))?;
-        let staff_users: Vec<serde_json::Value> = state
+        let staff_users: Vec<BootstrapLockedStaffUserDto> = state
             .ipc
             .list_staff_users()
             .map_err(|e| ApiError::from_message(e, locale))?
             .into_iter()
             .filter(|u| u.active)
-            .map(|u| {
-                serde_json::json!({
-                    "id": u.id,
-                    "displayName": u.display_name,
-                    "role": u.role,
-                    "active": u.active,
-                })
+            .map(|u| BootstrapLockedStaffUserDto {
+                id: u.id,
+                display_name: u.display_name,
+                role: u.role,
+                active: u.active,
             })
             .collect();
+        let ups_banner = state.ups_monitor.get_active_ui_alert_banner();
 
-        return Ok(Json(serde_json::json!({
-            "onboarded": true,
-            "requiresOnboarding": false,
-            "authenticated": false,
-            "isSessionAuthenticated": false,
-            "isPreviewWizard": state.force_wizard_preview.load(Ordering::Relaxed),
-            "enforceApiSessionAuth": true,
-            "currentUser": null,
-            "outletId": outlet_id,
-            "terminalId": terminal_id,
-            "storeSettings": {
-                "storeName": store_settings.store_name,
-                "branchCode": store_settings.branch_code,
-                "outletCode": store_settings.outlet_code,
-                "taxId": store_settings.tax_id,
-                "businessProfile": active_profile,
-                "fiscalConfig": fiscal,
+        return Ok(Json(BootstrapResponseDto::Locked(Box::new(
+            BootstrapLockedResponseDto {
+                onboarded: true,
+                requires_onboarding: false,
+                authenticated: false,
+                is_session_authenticated: false,
+                is_preview_wizard: state.force_wizard_preview.load(Ordering::Relaxed),
+                enforce_api_session_auth: true,
+                current_user: None,
+                outlet_id,
+                terminal_id,
+                store_settings: BootstrapLockedStoreSettingsDto {
+                    store_name: store_settings.store_name,
+                    branch_code: store_settings.branch_code,
+                    outlet_code: store_settings.outlet_code,
+                    tax_id: store_settings.tax_id,
+                    business_profile: active_profile,
+                    fiscal_config: fiscal.clone(),
+                },
+                fiscal_config: fiscal,
+                printer_config: BootstrapLockedPrinterConfigDto { paper_width_mm: 80 },
+                ledger_invariant: None,
+                profile: active_profile,
+                business_profile: active_profile,
+                feature_flags: resolve_profile_feature_flags(active_profile),
+                staff_users,
+                active_shift: None,
+                catalog: Vec::new(),
+                catalog_detailed: Vec::new(),
+                categories: Vec::new(),
+                suppliers: Vec::new(),
+                outlets: Vec::new(),
+                bom_edges: Vec::new(),
+                modifiers: Vec::new(),
+                modifier_groups: Vec::new(),
+                kds_tickets: Vec::new(),
+                recent_orders: Vec::new(),
+                held_bills: Vec::new(),
+                shifts_history: Vec::new(),
+                drawer_movements: Vec::new(),
+                usb_backups: Vec::new(),
+                ups_state: state.ups_monitor.get_protection_state(),
+                ups_banner: ups_banner.clone(),
+                ups_alert_banner: ups_banner,
+                printer: BootstrapPrinterSummaryDto {
+                    ready: state.printer_spooler.is_printer_ready(),
+                    pending_queue_length: state.printer_spooler.get_pending_queue_length(),
+                },
             },
-            "fiscalConfig": fiscal,
-            "printerConfig": {
-                "paperWidthMm": 80,
-            },
-            "ledgerInvariant": null,
-            "profile": active_profile,
-            "businessProfile": active_profile,
-            "featureFlags": resolve_profile_feature_flags(active_profile),
-            "staffUsers": staff_users,
-            "activeShift": null,
-            "catalog": [],
-            "catalogDetailed": [],
-            "categories": [],
-            "suppliers": [],
-            "outlets": [],
-            "bomEdges": [],
-            "modifiers": [],
-            "modifierGroups": [],
-            "kdsTickets": [],
-            "recentOrders": [],
-            "heldBills": [],
-            "shiftsHistory": [],
-            "drawerMovements": [],
-            "usbBackups": [],
-            "upsState": state.ups_monitor.get_protection_state(),
-            "upsBanner": state.ups_monitor.get_active_ui_alert_banner(),
-            "upsAlertBanner": state.ups_monitor.get_active_ui_alert_banner(),
-            "printer": {
-                "ready": state.printer_spooler.is_printer_ready(),
-                "pendingQueueLength": state.printer_spooler.get_pending_queue_length(),
-            },
-        })));
+        ))));
     }
 
     let su = session_user.as_ref();
@@ -550,11 +563,9 @@ async fn bootstrap_handler(
         .into_iter()
         .filter(|v| is_server_variant_in_profile(v, active_profile, "WAREHOUSE"))
         .collect();
-    let catalog_json_raw: Vec<serde_json::Value> = scoped_variants
-        .iter()
-        .map(|v| serde_json::to_value(v).unwrap_or_else(|_| serde_json::json!({})))
-        .collect();
-    let catalog_hydrated = state.media.hydrate_catalog_variant_values(catalog_json_raw);
+    let catalog_hydrated = state
+        .media
+        .hydrate_and_serialize_catalog_variants(scoped_variants);
     let catalog = sanitize_catalog_variants_for_role(
         catalog_hydrated,
         su,
@@ -617,13 +628,14 @@ async fn bootstrap_handler(
         .ipc
         .verify_ledger_conservation_invariant(&outlet_id)
         .ok()
-        .map(|inv| {
-            serde_json::json!({
-                "valid": inv.valid,
-                "mismatches": inv.mismatches,
-            })
+        .map(|inv| BootstrapLedgerInvariantDto {
+            valid: inv.valid,
+            mismatches: inv.mismatches,
         })
-        .unwrap_or_else(|| serde_json::json!({ "valid": true, "mismatches": [] }));
+        .unwrap_or_else(|| BootstrapLedgerInvariantDto {
+            valid: true,
+            mismatches: Vec::new(),
+        });
 
     let z_report_json = if let Some(ref sh) = active_shift {
         if let Ok(z) = state.ipc.generate_shift_z_report(&sh.id) {
@@ -718,10 +730,9 @@ async fn bootstrap_handler(
     let printer_config = state.get_printer_config();
     let barcode_label_config = state.get_barcode_label_config();
     let usb_backup_config = if is_priv {
-        serde_json::to_value(state.usb_backup.get_config_status(false))
-            .unwrap_or(serde_json::Value::Null)
+        Some(state.usb_backup.get_config_status(false))
     } else {
-        serde_json::Value::Null
+        None
     };
     let usb_backup_files = if is_priv {
         state.usb_backup.list_backup_files()
@@ -751,105 +762,115 @@ async fn bootstrap_handler(
         Vec::new()
     };
     let system_printers = list_installed_system_printers();
-    let cluster_status = serde_json::json!({
-        "operatingMode": state.cluster_coordinator.get_operating_mode(),
-        "roleState": state.cluster_coordinator.get_role_state(),
-        "clusterEpoch": state.cluster_coordinator.get_current_epoch(),
-        "currentEpoch": state.cluster_coordinator.get_current_epoch(),
-        "terminalId": state.cluster_coordinator.get_terminal_id(),
-        "globalTxSeq": state.cluster_coordinator.get_global_tx_seq(),
-        "shouldBindTcpListener": state.cluster_coordinator.should_bind_tcp_listener(),
-        "ipcStats": {
-            "readsRouted": state.ipc.total_reads_routed(),
-            "writesRouted": state.ipc.total_writes_routed(),
+    let current_epoch = state.cluster_coordinator.get_current_epoch();
+    let cluster_status = BootstrapClusterStatusDto {
+        operating_mode: state.cluster_coordinator.get_operating_mode(),
+        role_state: state.cluster_coordinator.get_role_state(),
+        cluster_epoch: current_epoch,
+        current_epoch,
+        terminal_id: state.cluster_coordinator.get_terminal_id(),
+        global_tx_seq: state.cluster_coordinator.get_global_tx_seq(),
+        should_bind_tcp_listener: state.cluster_coordinator.should_bind_tcp_listener(),
+        ipc_stats: BootstrapIpcStatsDto {
+            reads_routed: state.ipc.total_reads_routed(),
+            writes_routed: state.ipc.total_writes_routed(),
         },
-    });
+    };
     let ups_banner = state.ups_monitor.get_active_ui_alert_banner();
     let printer_ready = state.printer_spooler.is_printer_ready();
     let printer_pending = state.printer_spooler.get_pending_queue_length();
+    let is_authenticated = session_user.is_some() || !state.enforce_api_session_auth;
+    let pending_orders_count = guest_orders
+        .iter()
+        .filter(|o| o.status == rube_shared_contracts::qr_ordering::QrGuestOrderStatus::PendingConfirm)
+        .count();
+    let open_service_calls_count = guest_service_calls.len();
+    let staff_pending_drafts_count = staff_scanner_status.pending_drafts_count;
 
-    Ok(Json(serde_json::json!({
-        "onboarded": true,
-        "requiresOnboarding": false,
-        "authenticated": session_user.is_some() || !state.enforce_api_session_auth,
-        "isSessionAuthenticated": session_user.is_some() || !state.enforce_api_session_auth,
-        "isPreviewWizard": state.force_wizard_preview.load(Ordering::Relaxed),
-        "enforceApiSessionAuth": state.enforce_api_session_auth,
-        "currentUser": session_user,
-        "outletId": outlet_id,
-        "terminalId": terminal_id,
-        "outlets": outlets,
-        "storeSettings": store_settings,
-        "fiscalConfig": fiscal,
-        "profile": active_profile,
-        "businessProfile": active_profile,
-        "featureFlags": feature_flags,
-        "staffUsers": staff_users,
-        "categories": categories,
-        "catalog": catalog,
-        "catalogDetailed": catalog,
-        "modifiers": modifiers,
-        "modifierGroups": modifier_groups,
-        "bomEdges": bom_edges,
-        "suppliers": suppliers,
-        "activeShift": active_shift_sanitized,
-        "shiftsHistory": shifts_history,
-        "drawerMovements": drawer_movements,
-        "zReport": z_report_json,
-        "recentOrders": recent_orders,
-        "heldBills": held_bills,
-        "kdsTickets": kds_tickets,
-        "valuationReport": valuation_report,
-        "marginReport": margin_report,
-        "abbReport": abb_report,
-        "printerConfig": printer_config,
-        "barcodeLabelConfig": barcode_label_config,
-        "systemPrinters": system_printers,
-        "printer": {
-            "ready": printer_ready,
-            "pendingQueueLength": printer_pending,
+    Ok(Json(BootstrapResponseDto::Full(Box::new(
+        BootstrapFullResponseDto {
+            onboarded: true,
+            requires_onboarding: false,
+            authenticated: is_authenticated,
+            is_session_authenticated: is_authenticated,
+            is_preview_wizard: state.force_wizard_preview.load(Ordering::Relaxed),
+            enforce_api_session_auth: state.enforce_api_session_auth,
+            current_user: session_user,
+            outlet_id,
+            terminal_id,
+            outlets,
+            store_settings,
+            fiscal_config: fiscal,
+            profile: active_profile,
+            business_profile: active_profile,
+            feature_flags,
+            staff_users,
+            categories,
+            catalog_detailed: catalog.clone(),
+            catalog,
+            modifiers,
+            modifier_groups,
+            bom_edges,
+            suppliers,
+            active_shift: active_shift_sanitized,
+            shifts_history,
+            drawer_movements,
+            z_report: z_report_json,
+            recent_orders,
+            held_bills,
+            kds_tickets,
+            valuation_report,
+            margin_report,
+            abb_report,
+            printer_config,
+            barcode_label_config,
+            system_printers,
+            printer: BootstrapPrinterSummaryDto {
+                ready: printer_ready,
+                pending_queue_length: printer_pending,
+            },
+            printer_spooler: BootstrapPrinterSpoolerSummaryDto {
+                ready: printer_ready,
+                pending_queue_length: printer_pending,
+                completed_history_count: state.printer_spooler.get_completed_print_history_len(),
+            },
+            ups_state: state.ups_monitor.get_protection_state(),
+            ups_banner: ups_banner.clone(),
+            ups_alert_banner: ups_banner,
+            ups_checkpoint_count: state.ups_monitor.get_emergency_checkpoint_count(),
+            cluster_status: cluster_status.clone(),
+            cluster: cluster_status,
+            ledger_invariant,
+            usb_backup_config,
+            usb_backup_files: usb_backup_files.clone(),
+            usb_backups: usb_backup_files,
+            qr_ordering: BootstrapQrOrderingSummaryDto {
+                config: qr_config.clone(),
+                status: qr_status.clone(),
+                pending_orders_count,
+                open_service_calls_count,
+            },
+            qr_ordering_config: qr_config,
+            qr_ordering_status: qr_status,
+            qr_guest_orders: guest_orders,
+            qr_table_sessions,
+            qr_service_calls: guest_service_calls,
+            staff_pending_drafts_count,
+            staff_scanner: BootstrapStaffScannerSummaryDto {
+                config: staff_scanner_cfg,
+                status: staff_scanner_status.clone(),
+            },
+            staff_scanner_status,
+            cloud_companion: cloud_status.clone(),
+            cloud_companion_status: cloud_status,
         },
-        "printerSpooler": {
-            "ready": printer_ready,
-            "pendingQueueLength": printer_pending,
-            "completedHistoryCount": state.printer_spooler.get_completed_print_history_len(),
-        },
-        "upsState": state.ups_monitor.get_protection_state(),
-        "upsBanner": ups_banner,
-        "upsAlertBanner": ups_banner,
-        "upsCheckpointCount": state.ups_monitor.get_emergency_checkpoint_count(),
-        "cluster": cluster_status,
-        "clusterStatus": cluster_status,
-        "ledgerInvariant": ledger_invariant,
-        "usbBackupConfig": usb_backup_config,
-        "usbBackups": usb_backup_files,
-        "usbBackupFiles": usb_backup_files,
-        "qrOrderingConfig": qr_config,
-        "qrOrderingStatus": qr_status,
-        "qrGuestOrders": guest_orders,
-        "qrTableSessions": qr_table_sessions,
-        "qrServiceCalls": guest_service_calls,
-        "qrOrdering": {
-            "config": qr_config,
-            "status": qr_status,
-            "pendingOrdersCount": guest_orders.iter().filter(|o| o.status == rube_shared_contracts::qr_ordering::QrGuestOrderStatus::PendingConfirm).count(),
-            "openServiceCallsCount": guest_service_calls.len(),
-        },
-        "staffPendingDraftsCount": staff_scanner_status.pending_drafts_count,
-        "staffScannerStatus": staff_scanner_status,
-        "staffScanner": {
-            "config": staff_scanner_cfg,
-            "status": staff_scanner_status,
-        },
-        "cloudCompanionStatus": cloud_status,
-        "cloudCompanion": cloud_status,
-    })))
+    ))))
 }
 
 async fn cluster_status_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ClusterStatusResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -859,25 +880,25 @@ async fn cluster_status_handler(
         .map_err(|e| ApiError::from_message(e, locale))?;
 
     let listener_status = state.cluster_listener.get_status();
-    Ok(Json(serde_json::json!({
-        "cluster": {
-            "operatingMode": state.cluster_coordinator.get_operating_mode(),
-            "roleState": state.cluster_coordinator.get_role_state(),
-            "clusterEpoch": state.cluster_coordinator.get_current_epoch(),
-            "terminalId": state.cluster_coordinator.get_terminal_id(),
-            "globalTxSeq": state.cluster_coordinator.get_global_tx_seq(),
-            "shouldBindTcpListener": state.cluster_coordinator.should_bind_tcp_listener(),
-            "listenerRunning": listener_status.running,
-            "boundPort": listener_status.bound_port,
-            "mdnsActive": listener_status.mdns_active,
-            "mdnsBroadcastCount": listener_status.mdns_broadcast_count,
-            "caFingerprintSha256": listener_status.ca_fingerprint_sha256,
+    Ok(Json(ClusterStatusResponseDto {
+        cluster: ClusterStatusInnerDto {
+            operating_mode: state.cluster_coordinator.get_operating_mode(),
+            role_state: state.cluster_coordinator.get_role_state(),
+            cluster_epoch: state.cluster_coordinator.get_current_epoch(),
+            terminal_id: state.cluster_coordinator.get_terminal_id(),
+            global_tx_seq: state.cluster_coordinator.get_global_tx_seq(),
+            should_bind_tcp_listener: state.cluster_coordinator.should_bind_tcp_listener(),
+            listener_running: listener_status.running,
+            bound_port: listener_status.bound_port,
+            mdns_active: listener_status.mdns_active,
+            mdns_broadcast_count: listener_status.mdns_broadcast_count,
+            ca_fingerprint_sha256: listener_status.ca_fingerprint_sha256,
         },
-        "ipcReadsRouted": state.ipc.total_reads_routed(),
-        "ipcWritesRouted": state.ipc.total_writes_routed(),
-        "cipherVersion": state.engine.cipher_version(),
-        "status": StatusCode::OK.as_u16(),
-    })))
+        ipc_reads_routed: state.ipc.total_reads_routed(),
+        ipc_writes_routed: state.ipc.total_writes_routed(),
+        cipher_version: state.engine.cipher_version().to_string(),
+        status: StatusCode::OK.as_u16(),
+    }))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -891,7 +912,7 @@ async fn cluster_open_pin_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Option<Json<OpenClusterPinBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ClusterOpenPinResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -920,27 +941,27 @@ async fn cluster_open_pin_handler(
     let mdns = state
         .cluster_coordinator
         .build_mdns_leader_advertisement(&ip, listener_status.bound_port);
-    Ok(Json(serde_json::json!({
-        "pairingPin": pin,
-        "operatingMode": state.cluster_coordinator.get_operating_mode(),
-        "listenerRunning": listener_status.running,
-        "boundPort": listener_status.bound_port,
-        "caCertPem": listener_status.ca_cert_pem,
-        "caFingerprintSha256": listener_status.ca_fingerprint_sha256,
-        "mdnsActive": listener_status.mdns_active,
-        "mdnsAdvertisement": {
-            "serviceType": mdns.service_type,
-            "ipAddress": mdns.ip_address,
-            "port": mdns.port,
-            "txtRecords": mdns.txt_records,
+    Ok(Json(ClusterOpenPinResponseDto {
+        pairing_pin: pin,
+        operating_mode: state.cluster_coordinator.get_operating_mode(),
+        listener_running: listener_status.running,
+        bound_port: listener_status.bound_port,
+        ca_cert_pem: listener_status.ca_cert_pem,
+        ca_fingerprint_sha256: listener_status.ca_fingerprint_sha256,
+        mdns_active: listener_status.mdns_active,
+        mdns_advertisement: ClusterMdnsAdvertisementDto {
+            service_type: mdns.service_type,
+            ip_address: mdns.ip_address,
+            port: mdns.port,
+            txt_records: mdns.txt_records,
         },
-    })))
+    }))
 }
 
 async fn cluster_stop_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ClusterStopResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -950,11 +971,11 @@ async fn cluster_stop_handler(
         .map_err(|e| ApiError::from_message(e, locale))?;
     state.cluster_listener.stop().await;
     state.cluster_coordinator.disable_lan_cluster_to_standalone();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "operatingMode": state.cluster_coordinator.get_operating_mode(),
-        "listenerRunning": false,
-    })))
+    Ok(Json(ClusterStopResponseDto {
+        ok: true,
+        operating_mode: state.cluster_coordinator.get_operating_mode(),
+        listener_running: false,
+    }))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -967,7 +988,7 @@ async fn cluster_recover_quarantine_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<RecoverClusterQuarantineBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ClusterRecoverQuarantineResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let _guard = state.pin_auth_lock.lock().await;
     let session_user = state
@@ -1019,10 +1040,10 @@ async fn cluster_recover_quarantine_handler(
         .recover_from_quarantine(&owner.id)
         .map_err(|e| ApiError::from_message(e, locale))?;
 
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "roleState": state.cluster_coordinator.get_role_state(),
-        "clusterEpoch": outcome.new_cluster_epoch,
-        "leaderTerminalId": outcome.new_leader_terminal_id,
-    })))
+    Ok(Json(ClusterRecoverQuarantineResponseDto {
+        ok: true,
+        role_state: state.cluster_coordinator.get_role_state(),
+        cluster_epoch: outcome.new_cluster_epoch,
+        leader_terminal_id: outcome.new_leader_terminal_id,
+    }))
 }

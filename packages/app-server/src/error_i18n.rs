@@ -107,6 +107,76 @@ const EXACT_TRANSLATIONS: &[(&str, &str, &str)] = &[
         "HTTP 401 Unauthorized: Staff PIN authentication required",
     ),
     (
+        "HTTP 401 Unauthorized: รหัส PIN พนักงานไม่ถูกต้อง",
+        "HTTP 401 Unauthorized: ລະຫັດ PIN ພະນັກງານບໍ່ຖືກຕ້ອງ",
+        "HTTP 401 Unauthorized: Invalid staff PIN",
+    ),
+    (
+        "HTTP 403 Forbidden: รหัส PIN ผู้อนุมัติไม่ถูกต้อง",
+        "HTTP 403 Forbidden: ລະຫັດ PIN ຜູ້ອະນຸມັດບໍ່ຖືກຕ້ອງ",
+        "HTTP 403 Forbidden: Invalid manager approval PIN",
+    ),
+    (
+        "HTTP 400 Bad Request: การขอรหัสอนุมัติผู้จัดการ (OVERRIDE) ต้องระบุ overrideScope ที่ชัดเจนและห้ามใช้ ANY",
+        "HTTP 400 Bad Request: ການຂໍລະຫັດອະນຸມັດຜູ້ຈັດການ (OVERRIDE) ຕ້ອງລະບຸ overrideScope ທີ່ຊັດເຈນ ແລະ ຫ້າມໃຊ້ ANY",
+        "HTTP 400 Bad Request: Manager OVERRIDE token requests must specify an explicit overrideScope (ANY is prohibited)",
+    ),
+    (
+        "HTTP 403 Forbidden: ต้องกรอกรหัส PIN ของเจ้าของร้าน (OWNER) เพื่อยืนยันการติดตั้งอัปเดต",
+        "HTTP 403 Forbidden: ຕ້ອງປ້ອນລະຫັດ PIN ຂອງເຈົ້າຂອງຮ້ານ (OWNER) ເພື່ອຢືນຢັນການຕິດຕັ້ງອັບເດດ",
+        "HTTP 403 Forbidden: Owner PIN is required to confirm software update installation",
+    ),
+    (
+        "HTTP 403 Forbidden: ต้องใช้รหัส PIN ของเจ้าของร้าน (OWNER) เท่านั้นในการติดตั้งอัปเดตโปรแกรม",
+        "HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດ PIN ຂອງເຈົ້າຂອງຮ້ານ (OWNER) ເທົ່ານັ້ນໃນການຕິດຕັ້ງອັບເດດໂປຣແກຣມ",
+        "HTTP 403 Forbidden: Only an OWNER PIN can authorize software update installation",
+    ),
+    (
+        "HTTP 409 Conflict: กรุณาชำระเงินหรือพักบิลที่ค้างในตะกร้าก่อนเริ่มอัปเดตโปรแกรม",
+        "HTTP 409 Conflict: ກະລຸນາຊຳລະເງິນ ຫຼື ພັກບິນທີ່ຄ້າງໃນກະຕ່າກ່ອນເລີ່ມອັບເດດໂປຣແກຣມ",
+        "HTTP 409 Conflict: Please settle or hold active cart items before starting the software update",
+    ),
+    (
+        "HTTP 400 กรุณาระบุเหตุผลการลดหรือยกเลิกรายการในบิลพัก",
+        "HTTP 400 ກະລຸນາລະບຸເຫດຜົນການຫຼຸດ ຫຼື ຍົກເລີກລາຍການໃນບິນພັກ",
+        "HTTP 400 Please provide a reason for reducing or voiding the held bill item",
+    ),
+    (
+        "HTTP 400 กรุณาระบุเหตุผลการยกเลิกบิลพัก",
+        "HTTP 400 ກະລຸນາລະບຸເຫດຜົນການຍົກເລີກບິນພັກ",
+        "HTTP 400 Please provide a reason for voiding the held bill",
+    ),
+    (
+        "HTTP 400 ตะกร้าสินค้าว่างเปล่า",
+        "HTTP 400 ກະຕ່າສິນຄ້າວ່າງເປົ່າ",
+        "HTTP 400 Cart is empty",
+    ),
+    (
+        "HTTP 503 ระบบสั่งอาหารผ่าน QR ปิดรับออเดอร์ชั่วคราว",
+        "HTTP 503 ລະບົບສັ່ງອາຫານຜ່ານ QR ປິດຮັບອໍເດີຊົ່ວຄາວ",
+        "HTTP 503 QR table ordering is currently paused",
+    ),
+    (
+        "HTTP 403 Forbidden: สิทธิ์ CASHIER ต้องขอรหัสอนุมัติ PIN ผู้จัดการเมื่อเปิดวงเงินเครดิตหรือตั้งเรทราคาช่าง/ขายส่ง",
+        "HTTP 403 Forbidden: ສິດ CASHIER ຕ້ອງຂໍລະຫັດອະນຸມັດ PIN ຜູ້ຈັດການເມື່ອເປີດວົງເງິນເຄຣດິດ ຫຼື ຕັ້ງເຣດລາຄາຊ່າງ/ຂາຍສົ່ງ",
+        "HTTP 403 Forbidden: CASHIER role requires Manager PIN override to enable credit limits or assign Contractor/Wholesale price tiers",
+    ),
+    (
+        "HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้นในการยกเลิกใบรับชำระหนี้ AR",
+        "HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນໃນການຍົກເລີກໃບຮັບຊຳລະໜີ້ AR",
+        "HTTP 403 Forbidden: Only MANAGER or OWNER authorization may reverse an AR payment receipt",
+    ),
+    (
+        "HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้นในการออกใบลดหนี้รับคืนวัสดุ (CN)",
+        "HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນໃນການອອກໃບຫຼຸດໜີ້ຮັບຄືນວັດສະດຸ (CN)",
+        "HTTP 403 Forbidden: Only MANAGER or OWNER authorization may issue a partial return Credit Note (CN)",
+    ),
+    (
+        "HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้นในการยกเลิกใบลดหนี้ (CN)",
+        "HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນໃນການຍົກເລີກໃບຫຼຸດໜີ້ (CN)",
+        "HTTP 403 Forbidden: Only MANAGER or OWNER authorization may reverse a Credit Note (CN)",
+    ),
+    (
         "HTTP 403 Forbidden: ต้องใช้รหัสอนุมัติของ MANAGER หรือ OWNER เท่านั้น",
         "HTTP 403 Forbidden: ຕ້ອງໃຊ້ລະຫັດອະນຸມັດຂອງ MANAGER ຫຼື OWNER ເທົ່ານັ້ນ",
         "HTTP 403 Forbidden: MANAGER or OWNER approval PIN is required",
@@ -214,6 +284,34 @@ pub fn localize_server_message(raw_message: &str, locale: LocaleCode) -> String 
                 LocaleCode::Lo => (*lo).to_string(),
                 LocaleCode::En => (*en).to_string(),
                 LocaleCode::Th => (*th).to_string(),
+            };
+        }
+    }
+    // Dynamic pattern translations for parameterized Thai server messages
+    if let Some(rest) = trimmed.strip_prefix("HTTP 403 Forbidden: สิทธิ์ระดับ ") {
+        if let Some(role) = rest.strip_suffix(" ไม่มีสิทธิ์ดำเนินการในส่วนนี้") {
+            return match locale {
+                LocaleCode::Lo => format!("HTTP 403 Forbidden: ສິດລະດັບ {role} ບໍ່ມີສິດດຳເນີນການໃນສ່ວນນີ້"),
+                LocaleCode::En => format!("HTTP 403 Forbidden: Role {role} is not permitted to perform this action"),
+                LocaleCode::Th => trimmed.to_string(),
+            };
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("HTTP 429 Too Many Requests: กดรหัส PIN ผิดติดต่อกันเกินกำหนด กรุณารออีก ") {
+        if let Some(secs) = rest.strip_suffix(" วินาทีแล้วลองใหม่") {
+            return match locale {
+                LocaleCode::Lo => format!("HTTP 429 Too Many Requests: ປ້ອນລະຫັດ PIN ຜິດຕິດຕໍ່ກັນເກີນກຳນົດ ກະລຸນາລໍຖ້າອີກ {secs} ວິນາທີແລ້ວລອງໃໝ່"),
+                LocaleCode::En => format!("HTTP 429 Too Many Requests: Too many failed PIN attempts. Please wait {secs} seconds and try again"),
+                LocaleCode::Th => trimmed.to_string(),
+            };
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("HTTP 400 Bad Request: paperWidthPx ต้องเป็น 384 (58mm) หรือ 576 (80mm) เท่านั้น (ได้รับ ") {
+        if let Some(got) = rest.strip_suffix(')') {
+            return match locale {
+                LocaleCode::Lo => format!("HTTP 400 Bad Request: paperWidthPx ຕ້ອງເປັນ 384 (58mm) ຫຼື 576 (80mm) ເທົ່ານັ້ນ (ໄດ້ຮັບ {got})"),
+                LocaleCode::En => format!("HTTP 400 Bad Request: paperWidthPx must be 384 (58mm) or 576 (80mm) (received {got})"),
+                LocaleCode::Th => trimmed.to_string(),
             };
         }
     }

@@ -17,6 +17,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import type { PosApiEndpointMap } from '../../packages/shared-contracts/src/api-routes.generated.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -556,6 +557,354 @@ describe('Pure-Rust Headless Binary Black-Box HTTP E2E (R5-04)', () => {
         'SQLite format 3\0',
         'Live headless SQLCipher DB must be ciphertext on disk'
       );
+    } finally {
+      child.kill();
+      await new Promise<void>((r) => {
+        if (child.exitCode !== null || child.killed) {
+          setTimeout(r, 150);
+        } else {
+          child.once('exit', () => r());
+          setTimeout(r, 1500);
+        }
+      });
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Windows handle release delay tolerance
+      }
+    }
+  });
+
+  it('boots rube-pos-headless in LA (LAK) + CONSTRUCTION mode and verifies typed FX, LAOQR, QT -> Credit AR -> DN -> BL -> 3% WHT AR-RCP -> Reverse -> Reuse Slip -> CN', async () => {
+    const binaryPath = resolveHeadlessBinary();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rube-rust-bb-la-const-'));
+    const dbPath = path.join(tmpDir, 'blackbox_la_const.db');
+
+    const child = spawn(
+      binaryPath,
+      ['--db', dbPath, '--listen', '127.0.0.1:0', '--require-wizard'],
+      {
+        cwd: ROOT_DIR,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+
+    try {
+      const { baseUrl } = await waitForListeningUrl(child);
+
+      // 1. Onboard in LA / LAK / CONSTRUCTION mode with FX rates enabled
+      const onbRes = await fetch(`${baseUrl}/api/onboarding/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Rube-Locale': 'lo' },
+        body: JSON.stringify({
+          storeName: 'RUBE Vientiane Builders',
+          businessProfile: 'CONSTRUCTION',
+          countryCode: 'LA',
+          uiLocale: 'lo',
+          receiptLocale: 'lo',
+          vatRateBps: 1000,
+          defaultTaxMode: 'INCLUSIVE',
+          cashRoundingStepMajor: 500,
+          taxId: '100234567890',
+          branchCode: '00000',
+          rdPosRegNo: 'POS-LA-CONST-01',
+          promptPayId: '',
+          fxRates: { enabled: true, thbToLakRate: 640, usdToLakRate: 21500 },
+          ownerDisplayName: 'Vientiane Owner',
+          ownerUsername: 'owner_la',
+          ownerPin: '778899',
+          recoveryPassphrase: 'LAO-CONST-RECOVERY-KEY-2026',
+          openingCashSatang: 50_000_000,
+          loadDemoSampleCatalog: true,
+        }),
+      });
+      assert.equal(onbRes.status, 200, `LA Construction onboarding failed: ${await onbRes.clone().text()}`);
+      const onbJson = (await onbRes.json()) as PosApiEndpointMap['POST /api/onboarding/complete']['res'];
+      assert.equal(onbJson.ok, true);
+      assert.ok(onbJson.ownerUser?.id, 'ownerUser must be present in typed onboarding response');
+
+      const authHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${onbJson.sessionToken}`,
+        'X-Rube-Locale': 'lo',
+      };
+
+      // 2. Validate sample LAOQR template generation
+      const laoQrRes = await fetch(`${baseUrl}/api/pos/validate-laoqr-template`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          generateSample: true,
+          merchantName: 'VIENTIANE BUILDERS',
+          merchantCity: 'VIENTIANE',
+          previewAmountSatang: 3_500_000,
+        }),
+      });
+      assert.equal(laoQrRes.status, 200);
+      const laoQrJson = (await laoQrRes.json()) as PosApiEndpointMap['POST /api/pos/validate-laoqr-template']['res'];
+      assert.equal(laoQrJson.valid, true);
+      assert.equal(laoQrJson.currencyNumeric, '418');
+      assert.equal(laoQrJson.previewWholeLakAmount, 35_000);
+
+      // 3. Load bootstrap & pick a priced Construction item
+      const bootRes = await fetch(`${baseUrl}/api/bootstrap`, { headers: authHeaders });
+      assert.equal(bootRes.status, 200);
+      const bootJson = (await bootRes.json()) as {
+        profile: string;
+        fiscalConfig?: { currencyCode: string; countryCode: string };
+        catalogDetailed: Array<{ id: string; itemName: string; unitName: string; priceSatang: number }>;
+      };
+      assert.equal(bootJson.profile, 'CONSTRUCTION');
+      assert.equal(bootJson.fiscalConfig?.currencyCode, 'LAK');
+      const cement = bootJson.catalogDetailed.find((v) => v.priceSatang > 0);
+      assert.ok(cement, 'Expected at least one priced CONSTRUCTION demo variant');
+
+      // 4. FX THB -> LAK Cash Checkout
+      const fxCoRes = await fetch(`${baseUrl}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          cashierId: onbJson.ownerUser.id,
+          orderType: 'RETAIL',
+          paymentMethod: 'CASH',
+          foreignTenderCurrency: 'THB',
+          foreignTenderAmountSatang: 50_000, // ฿500.00 = 320,000 ₭
+          taxMode: 'INCLUSIVE',
+          discountSatang: 0,
+          lines: [
+            {
+              variantId: cement.id,
+              itemName: cement.itemName,
+              unitName: cement.unitName,
+              quantityMilli: 1_000,
+              unitPriceSatang: cement.priceSatang,
+              selectedModifierIds: [],
+            },
+          ],
+        }),
+      });
+      assert.equal(fxCoRes.status, 200, `FX checkout failed: ${await fxCoRes.clone().text()}`);
+      const fxCoJson = (await fxCoRes.json()) as PosApiEndpointMap['POST /api/pos/checkout']['res'];
+      assert.equal(fxCoJson.order.fxTender?.currency, 'THB');
+      assert.equal(fxCoJson.order.fxTender?.exchangeRateWholeLak, 640);
+
+      // 5. Construction B2B Lifecycle: Customer -> QT -> Credit AR Order -> DN -> BL -> AR Payment (3% WHT + Slip) -> Reverse -> Reuse Slip -> CN
+      const custRes = await fetch(`${baseUrl}/api/construction/customers`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          name: 'Mekong Contractor Co.',
+          priceTier: 'CONTRACTOR',
+          taxId: '100999888777',
+          creditEnabled: true,
+          creditLimitSatang: 500_000_000,
+          paymentTermDays: 30,
+        }),
+      });
+      assert.equal(custRes.status, 200, `upsert customer failed: ${await custRes.clone().text()}`);
+      const custJson = (await custRes.json()) as PosApiEndpointMap['POST /api/construction/customers']['res'];
+      const customerId = custJson.customer.id;
+
+      // 5a. Quotation (QT-)
+      const qtRes = await fetch(`${baseUrl}/api/construction/quotations`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          customerId,
+          priceTier: 'CONTRACTOR',
+          taxMode: 'INCLUSIVE',
+          status: 'SENT',
+          items: [
+            {
+              variantId: cement.id,
+              soldQtyMilli: 4_000,
+              soldUnitPriceSatang: cement.priceSatang,
+            },
+          ],
+        }),
+      });
+      assert.equal(qtRes.status, 200, `upsert quotation failed: ${await qtRes.clone().text()}`);
+      const qtJson = (await qtRes.json()) as PosApiEndpointMap['POST /api/construction/quotations']['res'];
+      assert.ok(qtJson.quotation.quoteNumber.startsWith('QT-'));
+
+      // 5b. Convert QT to Credit AR Sales Order with Deferred Delivery (0 initial delivered)
+      const creditCoRes = await fetch(`${baseUrl}/api/pos/checkout`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          cashierId: onbJson.ownerUser.id,
+          orderType: 'RETAIL',
+          paymentMethod: 'CASH',
+          cashTenderedSatang: 0,
+          taxMode: 'INCLUSIVE',
+          discountSatang: 0,
+          constructionMeta: {
+            customerId,
+            quotationId: qtJson.quotation.id,
+            documentType: 'FULL_TAX_INVOICE',
+            paymentTermsMode: 'CREDIT_AR',
+            deliveryDispatchMode: 'HOLD_FOR_LATER',
+          },
+          lines: [
+            {
+              variantId: cement.id,
+              itemName: cement.itemName,
+              unitName: cement.unitName,
+              quantityMilli: 4_000,
+              unitPriceSatang: cement.priceSatang,
+              selectedModifierIds: [],
+            },
+          ],
+        }),
+      });
+      assert.equal(creditCoRes.status, 200, `Credit AR checkout failed: ${await creditCoRes.clone().text()}`);
+      const creditCoJson = (await creditCoRes.json()) as PosApiEndpointMap['POST /api/pos/checkout']['res'];
+      const arInvListRes = await fetch(
+        `${baseUrl}/api/construction/ar/invoices?outletId=OUTLET-HQ&customerId=${encodeURIComponent(customerId)}&openOnly=1`,
+        { headers: authHeaders }
+      );
+      assert.equal(arInvListRes.status, 200);
+      const arInvListJson = (await arInvListRes.json()) as PosApiEndpointMap['GET /api/construction/ar/invoices']['res'];
+      const arInvoice = arInvListJson.invoices.find((i) => i.salesOrderId === creditCoJson.order.salesOrderId);
+      assert.ok(arInvoice && arInvoice.balanceSatang > 0, 'Credit AR checkout must create open AR invoice');
+      const firstLineId = creditCoJson.order.lines?.[0]?.salesOrderItemId;
+      assert.ok(firstLineId, 'Credit AR checkout must return salesOrderItemId');
+
+      // 5c. Partial Delivery Note (DN-): deliver 2 of 4 units
+      const dnRes = await fetch(`${baseUrl}/api/construction/deliveries`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          salesOrderId: creditCoJson.order.salesOrderId,
+          driverOrPlate: 'VTE-9999',
+          receiverName: 'Site Foreman',
+          status: 'DISPATCHED',
+          items: [{ salesOrderItemId: firstLineId, deliveredSoldQtyMilli: 2_000 }],
+        }),
+      });
+      assert.equal(dnRes.status, 200, `Partial delivery failed: ${await dnRes.clone().text()}`);
+      const dnJson = (await dnRes.json()) as PosApiEndpointMap['POST /api/construction/deliveries']['res'];
+      assert.ok(dnJson.delivery.deliveryNumber.startsWith('DN-'));
+
+      // 5d. Billing Statement (BL-)
+      const blRes = await fetch(`${baseUrl}/api/construction/ar/statements`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          customerId,
+          arInvoiceIds: [arInvoice.id],
+          notes: 'Monthly VTE Billing',
+        }),
+      });
+      assert.equal(blRes.status, 200, `Billing statement failed: ${await blRes.clone().text()}`);
+      const blJson = (await blRes.json()) as PosApiEndpointMap['POST /api/construction/ar/statements']['res'];
+      assert.ok(blJson.statement.statementNumber.startsWith('BL-'));
+
+      // 5e. AR Payment (AR-RCP-) with 3% WHT + Bank Slip Ref -> Reverse -> Reuse exact same slip!
+      const totalBilled = arInvoice.balanceSatang;
+      const wht3Pct = Math.floor((totalBilled * 300) / 10_000);
+      const bankPaid = totalBilled - wht3Pct;
+      const slipRef = 'BCEL20261211ARSLIP01';
+
+      const pay1Res = await fetch(`${baseUrl}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          customerId,
+          legs: [{ paymentMethod: 'BANK_TRANSFER', amountSatang: bankPaid, slipTransRefRaw: slipRef }],
+          whtDeductedSatang: wht3Pct,
+          whtCertificateRef: 'WHT-LA-2026-001',
+          allocations: [{ arInvoiceId: arInvoice.id, allocatedSatang: totalBilled, whtShareSatang: wht3Pct }],
+        }),
+      });
+      assert.equal(pay1Res.status, 200, `AR payment 1 failed: ${await pay1Res.clone().text()}`);
+      const pay1Json = (await pay1Res.json()) as PosApiEndpointMap['POST /api/construction/ar/payments']['res'];
+      assert.ok(pay1Json.payment.arReceiptNumber.startsWith('AR-RCP-'));
+
+      // Reverse AR Payment 1
+      const revOvRes = await fetch(`${baseUrl}/api/auth/pin-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '778899', purpose: 'OVERRIDE', overrideScope: 'AR_PAYMENT_REVERSAL' }),
+      });
+      assert.equal(revOvRes.status, 200);
+      const revOvJson = (await revOvRes.json()) as PosApiEndpointMap['POST /api/auth/pin-login']['res'];
+      const revRes = await fetch(`${baseUrl}/api/construction/ar/payments/reverse`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'X-Rube-Override-Token': revOvJson.overrideToken ?? '' },
+        body: JSON.stringify({
+          arPaymentId: pay1Json.payment.id,
+          outletId: 'OUTLET-HQ',
+          reason: 'Re-issue after receipt date correction',
+        }),
+      });
+      assert.equal(revRes.status, 200, `AR payment reversal failed: ${await revRes.clone().text()}`);
+      const revJson = (await revRes.json()) as PosApiEndpointMap['POST /api/construction/ar/payments/reverse']['res'];
+      assert.equal(revJson.reversal.entryKind, 'REVERSAL');
+
+      // Reuse exact same bank slip ref after reversal (must succeed!)
+      const pay2Res = await fetch(`${baseUrl}/api/construction/ar/payments`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          outletId: 'OUTLET-HQ',
+          customerId,
+          legs: [{ paymentMethod: 'BANK_TRANSFER', amountSatang: bankPaid, slipTransRefRaw: slipRef }],
+          whtDeductedSatang: wht3Pct,
+          whtCertificateRef: 'WHT-LA-2026-002',
+          allocations: [{ arInvoiceId: arInvoice.id, allocatedSatang: totalBilled, whtShareSatang: wht3Pct }],
+        }),
+      });
+      assert.equal(pay2Res.status, 200, `Reusing slip after AR reversal failed: ${await pay2Res.clone().text()}`);
+
+      // 5f. Partial Sales Return / Credit Note (CN-) for 1 unit
+      const cnOvRes = await fetch(`${baseUrl}/api/auth/pin-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '778899', purpose: 'OVERRIDE', overrideScope: 'SALES_RETURN' }),
+      });
+      assert.equal(cnOvRes.status, 200);
+      const cnOvJson = (await cnOvRes.json()) as PosApiEndpointMap['POST /api/auth/pin-login']['res'];
+      const cnRes = await fetch(`${baseUrl}/api/construction/returns`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'X-Rube-Override-Token': cnOvJson.overrideToken ?? '' },
+        body: JSON.stringify({
+          salesOrderId: creditCoJson.order.salesOrderId,
+          outletId: 'OUTLET-HQ',
+          refundMethod: 'CASH',
+          reason: 'Excess 1 bag returned unopened',
+          items: [
+            {
+              salesOrderItemId: firstLineId,
+              returnedSoldQtyMilli: 1_000,
+              returnCondition: 'RESELLABLE',
+            },
+          ],
+        }),
+      });
+      assert.equal(cnRes.status, 200, `Partial return CN failed: ${await cnRes.clone().text()}`);
+      const cnJson = (await cnRes.json()) as PosApiEndpointMap['POST /api/construction/returns']['res'];
+      assert.ok(cnJson.salesReturn.creditNoteNumber.startsWith('CN-'));
+
+      // 5g. Verify AR Aging & Ledger Conservation
+      const agingRes = await fetch(`${baseUrl}/api/construction/ar/aging?outletId=OUTLET-HQ`, {
+        headers: authHeaders,
+      });
+      assert.equal(agingRes.status, 200);
+      const agingJson = (await agingRes.json()) as PosApiEndpointMap['GET /api/construction/ar/aging']['res'];
+      assert.equal(agingJson.aging.grandTotalBalanceSatang, 0);
+
+      const consRes = await fetch(`${baseUrl}/api/warehouse/conservation-check?outletId=OUTLET-HQ`, {
+        headers: authHeaders,
+      });
+      assert.equal(consRes.status, 200);
+      const consJson = (await consRes.json()) as PosApiEndpointMap['GET /api/warehouse/conservation-check']['res'];
+      assert.equal(consJson.valid, true, `Ledger conservation failed: ${JSON.stringify(consJson.mismatches)}`);
     } finally {
       child.kill();
       await new Promise<void>((r) => {

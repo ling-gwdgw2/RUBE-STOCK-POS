@@ -469,12 +469,18 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
       await loadReports(res.closedShift.id);
       setReportTab('Z_REPORT');
       onToast(
-        pick(
-          `ปิดกะ ${res.closedShift.shiftNumber} & สำรองข้อมูลเข้ารหัสลง USB (${res.usbBackup.retainedBackupsCount}/14 กะ) สำเร็จ`,
-          `ປິດກະ ${res.closedShift.shiftNumber} & ສຳຮອງຂໍ້ມູນເຂົ້າລະຫັດລົງ USB (${res.usbBackup.retainedBackupsCount}/14 ກະ) ສຳເລັດ`,
-          `Closed shift ${res.closedShift.shiftNumber} & backed up to USB (${res.usbBackup.retainedBackupsCount}/14 shifts)`
-        ),
-        'success'
+        res.usbBackup
+          ? pick(
+              `ปิดกะ ${res.closedShift.shiftNumber} & สำรองข้อมูลเข้ารหัสลง USB (${res.usbBackup.retainedBackupsCount}/14 กะ) สำเร็จ`,
+              `ປິດກະ ${res.closedShift.shiftNumber} & ສຳຮອງຂໍ້ມູນເຂົ້າລະຫັດລົງ USB (${res.usbBackup.retainedBackupsCount}/14 ກະ) ສຳເລັດ`,
+              `Closed shift ${res.closedShift.shiftNumber} & backed up to USB (${res.usbBackup.retainedBackupsCount}/14 shifts)`
+            )
+          : pick(
+              `ปิดกะ ${res.closedShift.shiftNumber} สำเร็จ (แต่การสำรองลง USB ไม่สำเร็จ กรุณาตรวจสอบคำเตือน)`,
+              `ປິດກະ ${res.closedShift.shiftNumber} ສຳເລັດ (ແຕ່ການສຳຮອງລົງ USB ບໍ່ສຳເລັດ ກະລຸນາກວດສອບຄຳເຕືອນ)`,
+              `Closed shift ${res.closedShift.shiftNumber} (USB backup did not complete — check warning)`
+            ),
+        res.usbBackup ? 'success' : 'warn'
       );
       if (res.backupWarningThai) {
         onToast(res.backupWarningThai, 'warn');

@@ -9,5 +9,6 @@ export * from './cloud-companion.ts';
 export * from './construction.ts';
 export * from './ipc-commands.ts';
 export * from './hal-events.ts';
+export * from './api-routes.generated.ts';
 export * from './mocks/mock-ipc-bridge.ts';
 

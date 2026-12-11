@@ -5,8 +5,8 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use rube_cluster_gateway::LocalIpcBridge;
 use rube_core_engine::repositories::types::{
-    AbbSalesTaxReportDto, InventoryValuationReportDto, MenuGrossMarginReportDto, ShiftZReportDto,
-    UsbBackupExportResult,
+    AbbSalesTaxReportDto, CatalogVariantDetailDto, InventoryValuationReportDto,
+    MenuGrossMarginReportDto, ShiftZReportDto, UsbBackupExportResult,
 };
 use rube_core_engine::repositories::{epoch_millis_now, epoch_millis_to_iso};
 use rube_core_engine::CoreEngine;
@@ -325,6 +325,14 @@ pub struct MediaStorageHelper {
     product_images_dir: PathBuf,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HydratedCatalogVariantDto {
+    #[serde(flatten)]
+    pub variant: CatalogVariantDetailDto,
+    pub image_url: Option<String>,
+}
+
 impl MediaStorageHelper {
     pub fn new(
         engine: Arc<CoreEngine>,
@@ -346,6 +354,40 @@ impl MediaStorageHelper {
         read_store_config_json(&self.engine, "catalog_product_images")
             .and_then(|raw| serde_json::from_str::<HashMap<String, String>>(&raw).ok())
             .unwrap_or_default()
+    }
+
+    pub fn hydrate_catalog_variant(&self, variant: CatalogVariantDetailDto) -> HydratedCatalogVariantDto {
+        let img_map = self.get_product_images_map();
+        let image_url = img_map.get(&variant.base.id).map(|fname| {
+            format!("/api/catalog/image/{}", percent_encode_uri_component(fname))
+        });
+        HydratedCatalogVariantDto { variant, image_url }
+    }
+
+    pub fn hydrate_catalog_variants(
+        &self,
+        items: Vec<CatalogVariantDetailDto>,
+    ) -> Vec<HydratedCatalogVariantDto> {
+        let img_map = self.get_product_images_map();
+        items
+            .into_iter()
+            .map(|variant| {
+                let image_url = img_map.get(&variant.base.id).map(|fname| {
+                    format!("/api/catalog/image/{}", percent_encode_uri_component(fname))
+                });
+                HydratedCatalogVariantDto { variant, image_url }
+            })
+            .collect()
+    }
+
+    pub fn hydrate_and_serialize_catalog_variants(
+        &self,
+        items: Vec<CatalogVariantDetailDto>,
+    ) -> Vec<serde_json::Value> {
+        self.hydrate_catalog_variants(items)
+            .into_iter()
+            .map(|h| serde_json::to_value(h).unwrap_or_else(|_| serde_json::json!({})))
+            .collect()
     }
 
     pub fn hydrate_catalog_variant_values(&self, items: Vec<serde_json::Value>) -> Vec<serde_json::Value> {

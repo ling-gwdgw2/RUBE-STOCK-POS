@@ -1,5 +1,14 @@
 //! Modular Axum Routes: Catalog, Product Images, Categories, Modifiers, BOM, Prep Production & KDS (`catalog_kds.rs`).
 
+use crate::api_contracts::catalog_kds::{
+    BomEdgesListResponseDto, BomEdgesMutationResponseDto, CatalogVariantsListResponseDto,
+    CategoriesListResponseDto, DeleteCategoryResponseDto, DeleteVariantResponseDto,
+    KdsTicketsListResponseDto, ModifierGroupsListResponseDto, ModifierGroupsMutationResponseDto,
+    SaveVariantImageResponseDto, SuppliersListResponseDto, UpsertCategoryResponseDto,
+    UpsertModifierGroupResponseDto, UpsertModifierItemResponseDto, UpsertSupplierResponseDto,
+    UpsertVariantResponseDto,
+};
+use crate::api_contracts::ApiErrorBodyDto;
 use crate::auth_rbac::{
     filter_server_kds_tickets_for_profile, is_server_category_in_profile,
     is_server_variant_in_profile, resolve_profile_feature_flags, sanitize_catalog_variants_for_role,
@@ -13,12 +22,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use rube_core_engine::repositories::bom_kds::{
-    AcknowledgeKdsOrderInput, ExecuteProductionBuildInput,
+    AcknowledgeKdsOrderInput, AcknowledgeKdsOrderResult, ExecuteProductionBuildInput,
+    LiveRecipePreviewResult,
 };
 use rube_core_engine::repositories::catalog_modifiers::{
     UpsertCategoryInput, UpsertModifierGroupInput, UpsertModifierItemInput, UpsertSupplierInput,
 };
-use rube_core_engine::repositories::types::UpsertCatalogVariantInput;
+use rube_core_engine::repositories::types::{ProductionBuildResult, UpsertCatalogVariantInput};
 use rube_shared_contracts::ipc_commands::{BomEdgeDto, BusinessProfile, UserRole};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -57,7 +67,11 @@ async fn serve_catalog_image_handler(
     AxumPath(raw_filename): AxumPath<String>,
 ) -> Response {
     let Some(decoded) = percent_decode_uri_component(&raw_filename) else {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "Invalid image path" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBodyDto::new("Invalid image path")),
+        )
+            .into_response();
     };
     match state.media.read_image_file_safely(&decoded) {
         Ok((bytes, mime)) => (
@@ -70,7 +84,11 @@ async fn serve_catalog_image_handler(
             bytes,
         )
             .into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "Image not found" }))).into_response(),
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBodyDto::new("Image not found")),
+        )
+            .into_response(),
     }
 }
 
@@ -86,7 +104,7 @@ async fn save_variant_image_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<VariantImageBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SaveVariantImageResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -109,18 +127,18 @@ async fn save_variant_image_handler(
         .media
         .save_or_remove_product_image(&body.variant_id, body.image_data_url.as_deref(), actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "variantId": body.variant_id,
-        "imageUrl": image_url,
-    })))
+    Ok(Json(SaveVariantImageResponseDto {
+        ok: true,
+        variant_id: body.variant_id,
+        image_url,
+    }))
 }
 
 async fn list_variants_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CatalogVariantsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -154,25 +172,26 @@ async fn list_variants_handler(
         .ipc
         .list_catalog_variants_detailed(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let filtered: Vec<serde_json::Value> = list
+    let scoped: Vec<_> = list
         .into_iter()
         .filter(|v| is_server_variant_in_profile(v, profile, context))
-        .map(|v| serde_json::to_value(v).unwrap_or_else(|_| serde_json::json!({})))
         .collect();
-    let hydrated = state.media.hydrate_catalog_variant_values(filtered);
+    let hydrated = state.media.hydrate_and_serialize_catalog_variants(scoped);
     let sanitized = sanitize_catalog_variants_for_role(
         hydrated,
         session_user.as_ref(),
         state.enforce_api_session_auth,
     );
-    Ok(Json(serde_json::json!({ "variants": sanitized })))
+    Ok(Json(CatalogVariantsListResponseDto {
+        variants: sanitized,
+    }))
 }
 
 async fn upsert_variant_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<UpsertCatalogVariantInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertVariantResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -204,14 +223,11 @@ async fn upsert_variant_handler(
         .ipc
         .upsert_catalog_variant(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let val = serde_json::to_value(&variant).unwrap_or_else(|_| serde_json::json!({}));
-    let hydrated = state
-        .media
-        .hydrate_catalog_variant_values(vec![val])
-        .into_iter()
-        .next()
-        .unwrap_or(serde_json::Value::Null);
-    Ok(Json(serde_json::json!({ "ok": true, "variant": hydrated })))
+    let hydrated = state.media.hydrate_catalog_variant(variant);
+    Ok(Json(UpsertVariantResponseDto {
+        ok: true,
+        variant: hydrated,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -226,7 +242,7 @@ async fn delete_variant_handler(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
     body: Option<Json<DeleteVariantBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<DeleteVariantResponseDto>> {
     let (vid, oid) = if let Some(Json(b)) = body {
         (b.variant_id, b.outlet_id)
     } else {
@@ -242,7 +258,7 @@ async fn delete_variant_post_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<DeleteVariantBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<DeleteVariantResponseDto>> {
     delete_variant_impl(&state, &headers, body.variant_id, body.outlet_id).await
 }
 
@@ -251,7 +267,7 @@ async fn delete_variant_impl(
     headers: &HeaderMap,
     variant_id: String,
     outlet_id: Option<String>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<DeleteVariantResponseDto>> {
     let locale = state.get_safe_request_locale(headers);
     state
         .ensure_seeded_if_appropriate()
@@ -273,19 +289,19 @@ async fn delete_variant_impl(
         .delete_catalog_variant(&variant_id, actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
     let _ = state.media.save_or_remove_product_image(&variant_id, None, actor);
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "variantId": res.variant_id,
-        "mode": res.mode,
-        "result": res,
-    })))
+    Ok(Json(DeleteVariantResponseDto {
+        ok: true,
+        variant_id: res.variant_id.clone(),
+        mode: res.mode.clone(),
+        result: res,
+    }))
 }
 
 async fn list_categories_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CategoriesListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -319,14 +335,16 @@ async fn list_categories_handler(
         .into_iter()
         .filter(|c| is_server_category_in_profile(c, profile, ctx, has_const))
         .collect();
-    Ok(Json(serde_json::json!({ "categories": filtered })))
+    Ok(Json(CategoriesListResponseDto {
+        categories: filtered,
+    }))
 }
 
 async fn upsert_category_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertCategoryInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertCategoryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -341,15 +359,15 @@ async fn upsert_category_handler(
             &[UserRole::Owner, UserRole::Manager, UserRole::Warehouse],
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let cat = state
+    let category = state
         .ipc
         .upsert_category(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "category": cat,
-        "categories": state.ipc.list_categories().unwrap_or_default(),
-    })))
+    Ok(Json(UpsertCategoryResponseDto {
+        ok: true,
+        category,
+        categories: state.ipc.list_categories().unwrap_or_default(),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -363,7 +381,7 @@ async fn delete_category_handler(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
     body: Option<Json<DeleteByIdBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<DeleteCategoryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -379,21 +397,21 @@ async fn delete_category_handler(
         .map(|Json(b)| b.id)
         .or_else(|| q.get("id").cloned())
         .unwrap_or_default();
-    let deleted = state
+    let deleted_category_id = state
         .engine
         .delete_category(&id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "deletedCategoryId": deleted,
-        "categories": state.ipc.list_categories().unwrap_or_default(),
-    })))
+    Ok(Json(DeleteCategoryResponseDto {
+        ok: true,
+        deleted_category_id,
+        categories: state.ipc.list_categories().unwrap_or_default(),
+    }))
 }
 
 async fn list_suppliers_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SuppliersListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -412,14 +430,14 @@ async fn list_suppliers_handler(
         .ipc
         .list_suppliers()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "suppliers": suppliers })))
+    Ok(Json(SuppliersListResponseDto { suppliers }))
 }
 
 async fn upsert_supplier_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertSupplierInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertSupplierResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -438,17 +456,17 @@ async fn upsert_supplier_handler(
         .ipc
         .upsert_supplier(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "supplier": supplier,
-        "suppliers": state.ipc.list_suppliers().unwrap_or_default(),
-    })))
+    Ok(Json(UpsertSupplierResponseDto {
+        ok: true,
+        supplier,
+        suppliers: state.ipc.list_suppliers().unwrap_or_default(),
+    }))
 }
 
 async fn list_modifier_groups_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ModifierGroupsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -473,18 +491,18 @@ async fn list_modifier_groups_handler(
             locale,
         ));
     }
-    let groups = state
+    let modifier_groups = state
         .ipc
         .list_modifier_groups_with_modifiers()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "modifierGroups": groups })))
+    Ok(Json(ModifierGroupsListResponseDto { modifier_groups }))
 }
 
 async fn upsert_modifier_group_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertModifierGroupInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertModifierGroupResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -510,11 +528,11 @@ async fn upsert_modifier_group_handler(
         .ipc
         .upsert_modifier_group(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "group": group,
-        "modifierGroups": state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
-    })))
+    Ok(Json(UpsertModifierGroupResponseDto {
+        ok: true,
+        group,
+        modifier_groups: state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
+    }))
 }
 
 async fn delete_modifier_group_handler(
@@ -522,7 +540,7 @@ async fn delete_modifier_group_handler(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
     body: Option<Json<DeleteByIdBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ModifierGroupsMutationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -542,17 +560,17 @@ async fn delete_modifier_group_handler(
         .engine
         .delete_modifier_group(&id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "modifierGroups": state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
-    })))
+    Ok(Json(ModifierGroupsMutationResponseDto {
+        ok: true,
+        modifier_groups: state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
+    }))
 }
 
 async fn upsert_modifier_item_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpsertModifierItemInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpsertModifierItemResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -578,11 +596,11 @@ async fn upsert_modifier_item_handler(
         .ipc
         .upsert_modifier_item(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "modifier": modifier,
-        "modifierGroups": state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
-    })))
+    Ok(Json(UpsertModifierItemResponseDto {
+        ok: true,
+        modifier,
+        modifier_groups: state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
+    }))
 }
 
 async fn delete_modifier_item_handler(
@@ -590,7 +608,7 @@ async fn delete_modifier_item_handler(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
     body: Option<Json<DeleteByIdBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ModifierGroupsMutationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -610,16 +628,16 @@ async fn delete_modifier_item_handler(
         .ipc
         .delete_modifier_item(&id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "modifierGroups": state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
-    })))
+    Ok(Json(ModifierGroupsMutationResponseDto {
+        ok: true,
+        modifier_groups: state.ipc.list_modifier_groups_with_modifiers().unwrap_or_default(),
+    }))
 }
 
 async fn list_bom_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<BomEdgesListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -644,18 +662,18 @@ async fn list_bom_handler(
             locale,
         ));
     }
-    let edges = state
+    let bom_edges = state
         .ipc
         .list_bom_edges()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "bomEdges": edges })))
+    Ok(Json(BomEdgesListResponseDto { bom_edges }))
 }
 
 async fn upsert_bom_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(edge): Json<BomEdgeDto>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<BomEdgesMutationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -681,10 +699,10 @@ async fn upsert_bom_handler(
         .ipc
         .upsert_bom_component_edge(edge)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "bomEdges": state.ipc.list_bom_edges().unwrap_or_default(),
-    })))
+    Ok(Json(BomEdgesMutationResponseDto {
+        ok: true,
+        bom_edges: state.ipc.list_bom_edges().unwrap_or_default(),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -699,7 +717,7 @@ async fn delete_bom_handler(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
     body: Option<Json<DeleteBomBody>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<BomEdgesMutationResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -723,10 +741,10 @@ async fn delete_bom_handler(
         .ipc
         .delete_bom_component_edge(&comp_id, &ing_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "bomEdges": state.ipc.list_bom_edges().unwrap_or_default(),
-    })))
+    Ok(Json(BomEdgesMutationResponseDto {
+        ok: true,
+        bom_edges: state.ipc.list_bom_edges().unwrap_or_default(),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -743,7 +761,7 @@ async fn preview_bom_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<BomPreviewBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<LiveRecipePreviewResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -771,16 +789,14 @@ async fn preview_bom_handler(
             body.selected_modifier_ids.as_deref().unwrap_or(&[]),
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(
-        serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-    ))
+    Ok(Json(res))
 }
 
 async fn production_build_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<ExecuteProductionBuildInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ProductionBuildResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -827,16 +843,14 @@ async fn production_build_handler(
         .ipc
         .execute_production_build_batch(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(
-        serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-    ))
+    Ok(Json(res))
 }
 
 async fn list_kds_orders_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<KdsTicketsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -880,14 +894,14 @@ async fn list_kds_orders_handler(
         .list_kitchen_orders_all_stations(outlet_id, include_served)
         .map_err(|e| ApiError::from_message(e, locale))?;
     let tickets = filter_server_kds_tickets_for_profile(raw, profile);
-    Ok(Json(serde_json::json!({ "tickets": tickets })))
+    Ok(Json(KdsTicketsListResponseDto { tickets }))
 }
 
 async fn ack_kds_order_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<AcknowledgeKdsOrderInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<AcknowledgeKdsOrderResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -925,7 +939,5 @@ async fn ack_kds_order_handler(
         .ipc
         .acknowledge_and_advance_kds_order(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(
-        serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-    ))
+    Ok(Json(res))
 }

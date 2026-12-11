@@ -1,5 +1,11 @@
 //! Modular Axum Routes: Warehouse PO/Transfers/Counts/Ledger & Barcode Label Printing (`warehouse_barcode.rs`).
 
+use crate::api_contracts::warehouse_barcode::{
+    BarcodeLabelConfigResponseDto, GenerateEan13ResponseDto, OutletsListResponseDto,
+    PoHistoryResponseDto, PoPreviewResponseDto, PrintBarcodeLabelsResponseDto,
+    RegisterOutletResponseDto, SaveBarcodeLabelConfigResponseDto, TransferHistoryResponseDto,
+    WarehouseLedgerResponseDto,
+};
 use crate::auth_rbac::is_server_variant_in_profile;
 use crate::error_i18n::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -11,11 +17,12 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use rube_core_engine::repositories::epoch_millis_now;
 use rube_core_engine::repositories::inventory_po_transfer::{
-    RecordStockDeltaInput, RegisterOutletInput,
+    LedgerConservationResult, RecordStockDeltaInput, RecordStockDeltaResult, RegisterOutletInput,
 };
 use rube_core_engine::repositories::types::{
     CreatePurchaseOrderInput, DispatchTransferOrderInput, ExecuteInventoryCountInput,
-    ReceiveTransferOrderInput,
+    InventoryCountResult, PoReceiveResult, ReceiveTransferOrderInput, TransferOrderDispatchResult,
+    TransferOrderReceiveResult,
 };
 use rube_hal_drivers::barcode::{
     generate_valid_internal_ean13, get_internal_ean13_prefix_for_country,
@@ -73,7 +80,7 @@ async fn po_preview_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<CreatePurchaseOrderInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PoPreviewResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -105,14 +112,14 @@ async fn po_preview_handler(
         .ipc
         .preview_purchase_order_costing(&body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "lines": lines })))
+    Ok(Json(PoPreviewResponseDto { lines }))
 }
 
 async fn po_receive_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<CreatePurchaseOrderInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PoReceiveResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -142,11 +149,7 @@ async fn po_receive_handler(
             body.po_number = format!("PO-LIVE-{seq:04}");
         }
         match state.ipc.receive_purchase_order_with_landed_costs(body.clone()) {
-            Ok(res) => {
-                return Ok(Json(
-                    serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-                ))
-            }
+            Ok(res) => return Ok(Json(res)),
             Err(e) if !explicit_po && e.contains("UNIQUE constraint") && e.contains("po_number") => {
                 continue
             }
@@ -160,7 +163,7 @@ async fn po_history_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PoHistoryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -180,17 +183,17 @@ async fn po_history_handler(
         .map(String::as_str)
         .unwrap_or(&state.default_outlet_id);
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(50);
-    let history = state
+    let purchase_orders = state
         .ipc
         .list_purchase_orders_history(outlet_id, limit)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "purchaseOrders": history })))
+    Ok(Json(PoHistoryResponseDto { purchase_orders }))
 }
 
 async fn list_outlets_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<OutletsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -214,14 +217,14 @@ async fn list_outlets_handler(
         .ipc
         .list_outlets()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "outlets": outlets })))
+    Ok(Json(OutletsListResponseDto { outlets }))
 }
 
 async fn register_outlet_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<RegisterOutletInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<RegisterOutletResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -237,17 +240,17 @@ async fn register_outlet_handler(
         .ipc
         .register_outlet(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "outlets": state.ipc.list_outlets().unwrap_or_default(),
-    })))
+    Ok(Json(RegisterOutletResponseDto {
+        ok: true,
+        outlets: state.ipc.list_outlets().unwrap_or_default(),
+    }))
 }
 
 async fn transfer_dispatch_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<DispatchTransferOrderInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<TransferOrderDispatchResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -274,11 +277,7 @@ async fn transfer_dispatch_handler(
             body.transfer_number = format!("TRF-LIVE-{seq:04}");
         }
         match state.ipc.dispatch_transfer_order(body.clone()) {
-            Ok(res) => {
-                return Ok(Json(
-                    serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-                ))
-            }
+            Ok(res) => return Ok(Json(res)),
             Err(e) if !explicit_trf && e.contains("UNIQUE constraint") && e.contains("transfer_number") => {
                 continue
             }
@@ -292,7 +291,7 @@ async fn transfer_receive_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<ReceiveTransferOrderInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<TransferOrderReceiveResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -316,16 +315,14 @@ async fn transfer_receive_handler(
         .ipc
         .receive_transfer_order(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(
-        serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-    ))
+    Ok(Json(res))
 }
 
 async fn transfer_history_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<TransferHistoryResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -341,18 +338,19 @@ async fn transfer_history_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(50);
-    let history = state
+    let transfers = state
         .ipc
         .list_transfer_orders_history(limit)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "transfers": history })))
+    let outlets = state.ipc.list_outlets().unwrap_or_default();
+    Ok(Json(TransferHistoryResponseDto { transfers, outlets }))
 }
 
 async fn inventory_count_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<ExecuteInventoryCountInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<InventoryCountResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -382,11 +380,7 @@ async fn inventory_count_handler(
             body.count_number = format!("CNT-LIVE-{seq:04}");
         }
         match state.ipc.execute_physical_inventory_count(body.clone()) {
-            Ok(res) => {
-                return Ok(Json(
-                    serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-                ))
-            }
+            Ok(res) => return Ok(Json(res)),
             Err(e) if !explicit_cnt && e.contains("UNIQUE constraint") && e.contains("count_number") => {
                 continue
             }
@@ -415,7 +409,7 @@ async fn stock_adjust_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<StockAdjustBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<RecordStockDeltaResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -492,16 +486,14 @@ async fn stock_adjust_handler(
         .ipc
         .adjust_inventory_stock(delta_input)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(
-        serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-    ))
+    Ok(Json(res))
 }
 
 async fn ledger_history_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<WarehouseLedgerResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -558,18 +550,18 @@ async fn ledger_history_handler(
         .ipc
         .verify_ledger_conservation_invariant(outlet_id)
         .ok();
-    Ok(Json(serde_json::json!({
-        "ledger": &rows,
-        "transactions": &rows,
-        "invariant": invariant,
-    })))
+    Ok(Json(WarehouseLedgerResponseDto {
+        transactions: rows.clone(),
+        ledger: rows,
+        invariant,
+    }))
 }
 
 async fn conservation_check_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<LedgerConservationResult>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -592,15 +584,13 @@ async fn conservation_check_handler(
         .ipc
         .verify_ledger_conservation_invariant(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(
-        serde_json::to_value(res).unwrap_or_else(|_| serde_json::json!({})),
-    ))
+    Ok(Json(res))
 }
 
 async fn get_barcode_config_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<BarcodeLabelConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -612,17 +602,17 @@ async fn get_barcode_config_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let cfg = state.get_barcode_label_config();
-    Ok(Json(serde_json::json!({
-        "barcodeLabelConfig": cfg,
-        "config": cfg,
-    })))
+    Ok(Json(BarcodeLabelConfigResponseDto {
+        barcode_label_config: cfg.clone(),
+        config: cfg,
+    }))
 }
 
 async fn save_barcode_config_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<BarcodeLabelPrinterConfigDto>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SaveBarcodeLabelConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -640,11 +630,11 @@ async fn save_barcode_config_handler(
     let saved = state
         .save_barcode_label_config(&body, actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "barcodeLabelConfig": saved,
-        "config": saved,
-    })))
+    Ok(Json(SaveBarcodeLabelConfigResponseDto {
+        ok: true,
+        barcode_label_config: saved.clone(),
+        config: saved,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -659,7 +649,7 @@ async fn generate_ean13_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<GenerateEan13Body>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<GenerateEan13ResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -723,11 +713,11 @@ async fn generate_ean13_handler(
         }
     }
 
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "barcode": chosen,
-        "countryCode": fiscal.country_code,
-    })))
+    Ok(Json(GenerateEan13ResponseDto {
+        ok: true,
+        barcode: chosen,
+        country_code: fiscal.country_code,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -760,7 +750,7 @@ async fn print_barcode_labels_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<PrintBarcodeLabelsBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PrintBarcodeLabelsResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -843,22 +833,22 @@ async fn print_barcode_labels_handler(
             )
         }
         BarcodeLabelTargetMode::A4Sheet | BarcodeLabelTargetMode::ThermalLabelDialog => {
-            return Ok(Json(serde_json::json!({
-                "ok": true,
-                "protocol": "ESC_POS",
-                "targetMode": cfg.mode,
-                "mode": cfg.mode,
-                "transportMode": "BROWSER_PRINT_DIALOG",
-                "totalItemsCount": total_items_count,
-                "totalLabelsCount": total_labels_count,
-                "framesCount": total_items_count,
-                "packetsCount": 0,
-                "maxPacketByteLength": 0,
-                "wireByteLength": 0,
-                "bytesWritten": 0,
-                "bytesSent": 0,
-                "dispatchedToHardware": false,
-            })));
+            return Ok(Json(PrintBarcodeLabelsResponseDto {
+                ok: true,
+                protocol: "ESC_POS",
+                target_mode: cfg.mode,
+                mode: cfg.mode,
+                transport_mode: "BROWSER_PRINT_DIALOG",
+                total_items_count,
+                total_labels_count,
+                frames_count: total_items_count,
+                packets_count: 0,
+                max_packet_byte_length: 0,
+                wire_byte_length: 0,
+                bytes_written: 0,
+                bytes_sent: 0,
+                dispatched_to_hardware: false,
+            }));
         }
     };
 
@@ -938,20 +928,20 @@ async fn print_barcode_labels_handler(
         }
     };
 
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "protocol": protocol,
-        "targetMode": cfg.mode,
-        "mode": cfg.mode,
-        "transportMode": transport_mode,
-        "totalItemsCount": total_items_count,
-        "totalLabelsCount": total_labels_count,
-        "framesCount": total_items_count,
-        "packetsCount": packets_count,
-        "maxPacketByteLength": max_packet_byte_length,
-        "wireByteLength": wire_byte_length,
-        "bytesWritten": bytes_written,
-        "bytesSent": bytes_written,
-        "dispatchedToHardware": dispatched_to_hardware,
-    })))
+    Ok(Json(PrintBarcodeLabelsResponseDto {
+        ok: true,
+        protocol,
+        target_mode: cfg.mode,
+        mode: cfg.mode,
+        transport_mode,
+        total_items_count,
+        total_labels_count,
+        frames_count: total_items_count,
+        packets_count,
+        max_packet_byte_length,
+        wire_byte_length,
+        bytes_written,
+        bytes_sent: bytes_written,
+        dispatched_to_hardware,
+    }))
 }

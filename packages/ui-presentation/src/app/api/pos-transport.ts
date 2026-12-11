@@ -1,85 +1,46 @@
 import type {
-  ArAgingReportDto,
-  ArBillingStatementDto,
-  ArInvoiceDto,
   ArPaymentAllocationInput,
-  ArPaymentDto,
   ArPaymentLegInput,
-  AutoUpdateApplyResultDto,
-  AutoUpdateCheckResultDto,
   BarcodeLabelPrinterConfigDto,
   BarcodeLabelTargetMode,
   BomEdgeDto,
   BootstrapPayload,
-  StaffPairedDeviceDto,
-  StaffProductDraftDto,
-  StaffScannerConfigDto,
-  StaffScannerStatePayloadDto,
   BulkPriceUpdateInput,
-  BulkPriceUpdateResultDto,
   BusinessProfile,
   CashRoundingStepMajor,
-  CatalogVariantDetailDto,
-  CategoryDto,
   CheckoutConstructionMetaInput,
   CheckoutOrderRequest,
   CloudCompanionConfigDto,
-  CloudCompanionStatusDto,
-  CloudOutboxRecordDto,
-  CloudPairingPollResponseDto,
-  CloudPairingStartResponseDto,
   ComponentRole,
   CountryCode,
-  CustomerArSummaryDto,
-  CustomerDto,
   CustomerPriceTier,
-  CustomerProjectDto,
-  DeliveryOrderDto,
-  DiscoveredStorageDriveDto,
   FiscalConfigDto,
   ForeignTenderCurrencyCode,
-  FxCashTenderDetailDto,
   FxRatesConfigDto,
   GuestBrandThemeConfigDto,
   GuestMenuBadgeId,
-  GuestOrderRecordDto,
-  GuestServiceCallDto,
   HeldBillRecordDto,
-  KdsTicketDto,
   LaoQrVerificationPolicy,
   LocaleCode,
-  MaterialEstimatorResultDto,
-  ModifierDto,
-  ModifierGroupWithItemsDto,
-  NfcTableTagPackageDto,
-  OrderLineRemainingDeliveryDto,
-  PosShiftDto,
-  PrintedReceiptPreview,
   PrinterHardwareConfigDto,
   QrOrderingConfigDto,
-  QrOrderingRuntimeStatusDto,
-  QuotationDto,
   QuotationItemInput,
-  SalesOrderConstructionSummaryDto,
-  SalesOrderHistoryDto,
-  SalesReturnDto,
   SalesReturnItemInput,
   SplitPaymentLegInput,
+  StaffScannerConfigDto,
   StaffUserDto,
-  StoreIdentitySettingsDto,
-  SupplierDto,
-  TableQrSessionDto,
   TaxMode,
-  UpsAlertBannerDto,
-  UsbBackupConfigStatusDto,
-  UsbBackupFileDto,
   UserRole,
-  VariantConstructionSpecDto,
-  VariantPendingCustomerPickupDto,
-  VariantPriceTierDto,
-  VariantUomPackDto,
   YardStationCode,
 } from '../types.ts';
+import type {
+  PosApiEndpointKey,
+  PosApiEndpointMap,
+  ReportsBundleApiResponseDto,
+  VerifySlipStep1ApiResponseDto,
+} from '../../../../shared-contracts/src/api-routes.generated.ts';
+
+export type { PosApiEndpointKey, PosApiEndpointMap };
 
 const POS_SESSION_TOKEN_STORAGE_KEY = 'rube_pos_v3_session_token';
 const POS_TERMINAL_ID_STORAGE_KEY = 'rube_pos_v3_terminal_id';
@@ -274,129 +235,25 @@ async function requestJson<T>(
   }
 }
 
-export interface SlipConfirmationModalDto {
-  valid: boolean;
-  errorCode?: string;
-  errorMessageThai?: string;
-  bankCode?: string;
-  bankDisplayNameThai?: string;
-  transRefLast4?: string;
-  slipTransRefHash?: string;
-  expectedAmountFormatted?: string;
-  visualPromptThai?: string;
+function requestTypedApi<K extends PosApiEndpointKey>(
+  endpoint: K,
+  pathOverride?: string,
+  init?: RequestInit & { timeoutMs?: number }
+): Promise<PosApiEndpointMap[K]['res']> {
+  const spaceIdx = endpoint.indexOf(' ');
+  const method = spaceIdx > 0 ? endpoint.slice(0, spaceIdx) : 'GET';
+  const defaultPath = spaceIdx > 0 ? endpoint.slice(spaceIdx + 1) : endpoint;
+  const resolvedPath = pathOverride ?? defaultPath;
+  const resolvedInit: RequestInit & { timeoutMs?: number } = {
+    ...(method !== 'GET' ? { method } : {}),
+    ...init,
+  };
+  return requestJson<PosApiEndpointMap[K]['res']>(resolvedPath, resolvedInit);
 }
 
-export interface ReportsBundleDto {
-  zReport: {
-    shiftId: string;
-    shiftNumber: string;
-    status: string;
-    openedAt: string;
-    closedAt: string | null;
-    completedOrdersCount: number;
-    voidedOrdersCount: number;
-    openingCashSatang: number;
-    openingCashFormatted: string;
-    grossSalesSatang: number;
-    grossSalesFormatted: string;
-    discountTotalSatang: number;
-    discountsFormatted: string;
-    netBeforeTaxSatang: number;
-    netBeforeTaxFormatted: string;
-    vatTotalSatang: number;
-    vat7PercentFormatted: string;
-    netSalesTotalSatang: number;
-    netSalesTotalFormatted: string;
-    cashSalesSatang: number | null;
-    cashSalesFormatted: string | null;
-    promptPayQrSalesSatang: number;
-    promptPaySalesFormatted: string;
-    cardSalesSatang: number;
-    cardSalesFormatted: string;
-    voucherSalesSatang: number;
-    voucherSalesFormatted: string;
-    paidInSatang: number;
-    paidInFormatted: string;
-    paidOutSatang: number;
-    paidOutFormatted: string;
-    cashDropSatang: number;
-    cashDropFormatted: string;
-    voidedTotalSatang: number;
-    voidedTotalFormatted: string;
-    expectedCashSatang: number | null;
-    expectedDrawerCashFormatted: string | null;
-    expectedCashRedacted?: boolean | undefined;
-    countedCashSatang: number | null;
-    countedDrawerCashFormatted: string | null;
-    cashVarianceSatang: number | null;
-    cashVarianceFormatted: string | null;
-    fxCashSummaryFormatted?: {
-      fxTransactionsCount: number;
-      thbCollectedSatang: number;
-      thbEquivalentBaseSatang: number;
-      usdCollectedSatang: number;
-      usdEquivalentBaseSatang: number;
-      totalForeignEquivalentBaseSatang: number;
-      expectedNativeBaseCashInDrawerSatang: number;
-      thbCollectedFormatted: string;
-      thbEquivalentFormatted: string;
-      usdCollectedFormatted: string;
-      usdEquivalentFormatted: string;
-      totalForeignEquivalentFormatted: string;
-      expectedNativeBaseCashFormatted: string;
-    } | undefined;
-  } | null;
-  abbReport: {
-    outletId: string;
-    activeInvoiceCount: number;
-    voidedInvoiceCount: number;
-    totalTaxableBaseFormatted: string;
-    totalVatFormatted: string;
-    totalGrossFormatted: string;
-    invoices: Array<{
-      salesOrderId: string;
-      abbTaxInvoiceNo: string;
-      receiptNumber: string;
-      orderType: string;
-      status: string;
-      netBeforeTaxFormatted: string;
-      taxFormatted: string;
-      totalFormatted: string;
-      createdAt: string;
-    }>;
-  } | null;
-  valuationReport: {
-    outletId: string;
-    totalWarehouseValuationFormatted: string;
-    lines: Array<{
-      variantId: string;
-      sku: string;
-      itemName: string;
-      stockFormatted: string;
-      macFormatted: string;
-      valuationFormatted: string;
-    }>;
-  } | null;
-  marginReport: {
-    outletId: string;
-    totalRevenueFormatted: string;
-    totalCogsFormatted: string;
-    totalGrossProfitFormatted: string;
-    totalGrossMarginPercentFormatted: string;
-    lines: Array<{
-      variantId: string;
-      itemName: string;
-      soldQtyMilli: number;
-      soldQtyFormatted: string;
-      revenueFormatted: string;
-      cogsFormatted: string;
-      grossProfitFormatted: string;
-      grossMarginPercentFormatted: string;
-    }>;
-  } | null;
-  shiftsHistory: BootstrapPayload['shiftsHistory'];
-  usbBackups: UsbBackupFileDto[];
-}
+export type SlipConfirmationModalDto = VerifySlipStep1ApiResponseDto;
+
+export type ReportsBundleDto = ReportsBundleApiResponseDto;
 
 export const posTransport = {
   getBootstrap(outletId = 'OUTLET-HQ', autoOpenShift = true): Promise<BootstrapPayload> {
@@ -430,27 +287,8 @@ export const posTransport = {
     loadDemoSampleCatalog: boolean;
     openingCashSatang: number;
     printerConfig?: PrinterHardwareConfigDto;
-  }): Promise<{
-    ok: boolean;
-    ownerUser: StaffUserDto;
-    activeShift: PosShiftDto;
-    storeSettings: StoreIdentitySettingsDto;
-    recoveryKitFilename: string;
-    recoveryKitContent: string;
-    sessionToken?: string;
-    expiresAt?: string;
-  }> {
-    const res = await requestJson<{
-      ok: boolean;
-      ownerUser: StaffUserDto;
-      activeShift: PosShiftDto;
-      storeSettings: StoreIdentitySettingsDto;
-      recoveryKitFilename: string;
-      recoveryKitContent: string;
-      sessionToken?: string;
-      expiresAt?: string;
-    }>('/api/onboarding/complete', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/onboarding/complete']['res']> {
+    const res = await requestTypedApi('POST /api/onboarding/complete', undefined, {
       body: JSON.stringify(input),
     });
     if (res.sessionToken) {
@@ -459,47 +297,32 @@ export const posTransport = {
     return res;
   },
 
-  setPreviewFirstRunWizard(show: boolean): Promise<{ ok: boolean }> {
-    return requestJson('/api/onboarding/preview-wizard', {
-      method: 'POST',
+  setPreviewFirstRunWizard(
+    show: boolean
+  ): Promise<PosApiEndpointMap['POST /api/onboarding/preview-wizard']['res']> {
+    return requestTypedApi('POST /api/onboarding/preview-wizard', undefined, {
       body: JSON.stringify({ show }),
     });
   },
 
-  getPrinterConfig(): Promise<{ printerConfig: PrinterHardwareConfigDto }> {
-    return requestJson('/api/printer/config');
+  getPrinterConfig(): Promise<PosApiEndpointMap['GET /api/printer/config']['res']> {
+    return requestTypedApi('GET /api/printer/config');
   },
 
   savePrinterConfig(
     config: PrinterHardwareConfigDto
-  ): Promise<{ printerConfig: PrinterHardwareConfigDto }> {
-    return requestJson('/api/printer/config', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/printer/config']['res']> {
+    return requestTypedApi('POST /api/printer/config', undefined, {
       body: JSON.stringify(config),
     });
   },
 
-  listWindowsPrinters(): Promise<{
-    printers: Array<{
-      name: string;
-      portName: string;
-      isDefault: boolean;
-      printerStatus: string;
-    }>;
-  }> {
-    return requestJson('/api/printer/windows-list');
+  listWindowsPrinters(): Promise<PosApiEndpointMap['GET /api/printer/windows-list']['res']> {
+    return requestTypedApi('GET /api/printer/windows-list');
   },
 
-  kickCashDrawer(): Promise<{
-    ok: boolean;
-    outcome: {
-      dispatchedToHardware: boolean;
-      transportMode: string;
-      bytesWritten: number;
-      errorMessage?: string;
-    };
-  }> {
-    return requestJson('/api/hal/kick-drawer', { method: 'POST' });
+  kickCashDrawer(): Promise<PosApiEndpointMap['POST /api/hal/kick-drawer']['res']> {
+    return requestTypedApi('POST /api/hal/kick-drawer');
   },
 
   printCanvasRaster(input: {
@@ -509,31 +332,14 @@ export const posTransport = {
     kickCashDrawer: boolean;
     salesOrderId?: string;
     receiptNumber?: string;
-  }): Promise<{
-    packetsCount: number;
-    maxPacketByteLength: number;
-    wireByteLength: number;
-    spoolResult: { status: string; pendingQueueLength: number };
-    hardwareOutcome: {
-      dispatchedToHardware: boolean;
-      transportMode: string;
-      bytesWritten: number;
-      errorMessage?: string;
-    };
-  }> {
-    return requestJson('/api/hal/print-canvas-raster', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/hal/print-canvas-raster']['res']> {
+    return requestTypedApi('POST /api/hal/print-canvas-raster', undefined, {
       body: JSON.stringify(input),
     });
   },
 
   async pinLogin(pin: string, userId?: string): Promise<{ user: StaffUserDto }> {
-    const res = await requestJson<{
-      user: StaffUserDto;
-      sessionToken?: string;
-      expiresAt?: string;
-    }>('/api/auth/pin-login', {
-      method: 'POST',
+    const res = await requestTypedApi('POST /api/auth/pin-login', undefined, {
       body: JSON.stringify({ pin, ...(userId ? { userId } : {}) }),
     });
     if (res.sessionToken) {
@@ -546,12 +352,7 @@ export const posTransport = {
     pin: string,
     overrideScope: OverrideActionScope
   ): Promise<{ user: StaffUserDto; overrideToken: string }> {
-    const res = await requestJson<{
-      user: StaffUserDto;
-      overrideToken?: string | null;
-      sessionToken?: string;
-    }>('/api/auth/pin-login', {
-      method: 'POST',
+    const res = await requestTypedApi('POST /api/auth/pin-login', undefined, {
       body: JSON.stringify({
         pin,
         statelessOverride: true,
@@ -564,7 +365,7 @@ export const posTransport = {
 
   async logoutSession(): Promise<void> {
     try {
-      await requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+      await requestTypedApi('POST /api/auth/logout');
     } catch {
       // ignore network error on lock/logout
     } finally {
@@ -580,26 +381,16 @@ export const posTransport = {
     pin?: string;
     active?: boolean;
     actorUserId?: string;
-  }): Promise<{ user: StaffUserDto }> {
-    return requestJson('/api/auth/users', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/auth/users']['res']> {
+    return requestTypedApi('POST /api/auth/users', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  simulateHardwareScan(barcode: string): Promise<{
-    searchInputTextAfter: string;
-    firstCharRollbackCount: number;
-    addedCartLine?: {
-      variantId: string;
-      itemName: string;
-      unitName: string;
-      quantityMilli: number;
-      unitPriceSatang: number;
-    };
-  }> {
-    return requestJson('/api/hal/simulate-scan', {
-      method: 'POST',
+  simulateHardwareScan(
+    barcode: string
+  ): Promise<PosApiEndpointMap['POST /api/hal/simulate-scan']['res']> {
+    return requestTypedApi('POST /api/hal/simulate-scan', undefined, {
       body: JSON.stringify({ barcode }),
     });
   },
@@ -610,20 +401,8 @@ export const posTransport = {
     merchantName?: string;
     merchantCity?: string;
     previewAmountSatang?: number;
-  }): Promise<{
-    valid: boolean;
-    errorReason?: string;
-    normalizedTemplate?: string;
-    merchantAccountTag?: string;
-    merchantName?: string;
-    merchantCity?: string;
-    currencyNumeric?: string;
-    previewPayload?: string;
-    previewCrcHex?: string;
-    previewWholeLakAmount?: number;
-  }> {
-    return requestJson('/api/pos/validate-laoqr-template', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/validate-laoqr-template']['res']> {
+    return requestTypedApi('POST /api/pos/validate-laoqr-template', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -645,17 +424,8 @@ export const posTransport = {
       soldUnitPriceSatang?: number | undefined;
       cuttingFeeSatang?: number | undefined;
     }>;
-  }): Promise<{
-    payload: string;
-    crcHex: string;
-    qrScheme?: 'PROMPTPAY' | 'LAOQR';
-    currencyCode?: 'THB' | 'LAK';
-    promptPayId: string;
-    storeName: string;
-    totalSatang: number;
-  }> {
-    return requestJson('/api/pos/promptpay-qr', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/promptpay-qr']['res']> {
+    return requestTypedApi('POST /api/pos/promptpay-qr', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -679,9 +449,8 @@ export const posTransport = {
       soldUnitPriceSatang?: number | undefined;
       cuttingFeeSatang?: number | undefined;
     }>;
-  }): Promise<SlipConfirmationModalDto> {
-    return requestJson('/api/pos/verify-slip-step1', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/verify-slip-step1']['res']> {
+    return requestTypedApi('POST /api/pos/verify-slip-step1', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -727,84 +496,30 @@ export const posTransport = {
       warrantyUntilIso?: string | undefined;
       tintFormulaCode?: string | undefined;
     }>;
-  }): Promise<{
-    order: {
-      salesOrderId: string;
-      receiptNumber: string;
-      abbTaxInvoiceNo: string;
-      tableOrQueueNo: string | null;
-      subtotalSatang: number;
-      discountSatang: number;
-      cashRoundingDiscountSatang?: number | undefined;
-      netBeforeTaxSatang: number;
-      taxSatang: number;
-      totalSatang: number;
-      paymentSummaryLabel: string;
-      payments: Array<{
-        paymentMethod: CheckoutOrderRequest['paymentMethod'];
-        amountSatang: number;
-        cashTenderedSatang: number | null;
-        changeGivenSatang: number | null;
-        slipTransRefLast4: string | null;
-      }>;
-      changeGivenSatang: number | null;
-      fxTender?: FxCashTenderDetailDto | null | undefined;
-      kitchenOrderSequenceId: number | null;
-      createdAt: string;
-      constructionMeta?: SalesOrderConstructionSummaryDto | null | undefined;
-      initialDeliveryOrder?: DeliveryOrderDto | null | undefined;
-      arInvoice?: ArInvoiceDto | null | undefined;
-      creditWarningMessage?: string | null | undefined;
-      lines?: Array<{
-        salesOrderItemId: string;
-        variantId: string;
-        itemName: string;
-        unitName?: string | undefined;
-        quantityMilli: number;
-        unitPriceSatang: number;
-        modifiersTotalSatang: number;
-        lineTotalSatang: number;
-        uomPackId?: string | null | undefined;
-        soldUomName?: string | undefined;
-        soldQtyMilli?: number | undefined;
-        conversionFactorMilli?: number | undefined;
-        soldUnitPriceSatang?: number | undefined;
-        cutInstructions?: string | undefined;
-        cuttingFeeSatang?: number | undefined;
-        serialOrLotTag?: string | undefined;
-        warrantyUntilIso?: string | null | undefined;
-        tintFormulaCode?: string | undefined;
-        notes?: string | null | undefined;
-        selectedModifiers: Array<{
-          modifierId: string;
-          name: string;
-          priceDeltaSatang: number;
-        }>;
-      }> | undefined;
-    };
-    printJob: Omit<
-      PrintedReceiptPreview,
-      'receiptNumber' | 'abbTaxInvoiceNo' | 'spoolStatus' | 'pendingQueueLength'
-    >;
-    spoolResult: {
-      status: string;
-      pendingQueueLength: number;
-    };
-  }> {
+  }): Promise<PosApiEndpointMap['POST /api/pos/checkout']['res']> {
     const { overrideToken, ...bodyPayload } = input;
-    return requestJson('/api/pos/checkout', {
-      method: 'POST',
+    return requestTypedApi('POST /api/pos/checkout', undefined, {
       ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
       body: JSON.stringify(bodyPayload),
     });
   },
 
-  listRecentOrders(outletId = 'OUTLET-HQ'): Promise<{ orders: SalesOrderHistoryDto[] }> {
-    return requestJson(`/api/pos/orders?outletId=${encodeURIComponent(outletId)}`);
+  listRecentOrders(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/pos/orders']['res']> {
+    return requestTypedApi(
+      'GET /api/pos/orders',
+      `/api/pos/orders?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
-  listHeldBills(outletId = 'OUTLET-HQ'): Promise<{ heldBills: HeldBillRecordDto[] }> {
-    return requestJson(`/api/pos/held-bills?outletId=${encodeURIComponent(outletId)}`);
+  listHeldBills(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/pos/held-bills']['res']> {
+    return requestTypedApi(
+      'GET /api/pos/held-bills',
+      `/api/pos/held-bills?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
   saveHeldBill(input: {
@@ -815,9 +530,8 @@ export const posTransport = {
     voidReason?: string | undefined;
     overrideToken?: string | undefined;
     bill: HeldBillRecordDto;
-  }): Promise<{ ok: boolean; heldBills: HeldBillRecordDto[] }> {
-    return requestJson('/api/pos/held-bills', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/held-bills']['res']> {
+    return requestTypedApi('POST /api/pos/held-bills', undefined, {
       ...(input.overrideToken
         ? { headers: { 'X-Rube-Override-Token': input.overrideToken } }
         : {}),
@@ -839,9 +553,8 @@ export const posTransport = {
     claimedByUserId?: string | undefined;
     claimedByName?: string | undefined;
     forceTakeover?: boolean | undefined;
-  }): Promise<{ ok: boolean; heldBill: HeldBillRecordDto; heldBills: HeldBillRecordDto[] }> {
-    return requestJson('/api/pos/held-bills/claim', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/held-bills/claim']['res']> {
+    return requestTypedApi('POST /api/pos/held-bills/claim', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -851,9 +564,8 @@ export const posTransport = {
     id: string;
     claimToken?: string | undefined;
     force?: boolean | undefined;
-  }): Promise<{ ok: boolean; heldBills: HeldBillRecordDto[] }> {
-    return requestJson('/api/pos/held-bills/release', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/held-bills/release']['res']> {
+    return requestTypedApi('POST /api/pos/held-bills/release', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -864,14 +576,8 @@ export const posTransport = {
     actorUserId?: string;
     voidReason: string;
     overrideToken?: string | undefined;
-  }): Promise<{
-    ok: boolean;
-    heldBills: HeldBillRecordDto[];
-    voidedBillId: string;
-    cancelledKdsOrderIds: string[];
-  }> {
-    return requestJson('/api/pos/held-bills/void', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/held-bills/void']['res']> {
+    return requestTypedApi('POST /api/pos/held-bills/void', undefined, {
       ...(input.overrideToken
         ? { headers: { 'X-Rube-Override-Token': input.overrideToken } }
         : {}),
@@ -893,14 +599,8 @@ export const posTransport = {
     voidReason: string;
     voidedByUserId?: string | undefined;
     overrideToken?: string | undefined;
-  }): Promise<{
-    ok: boolean;
-    heldBill: HeldBillRecordDto | null;
-    heldBills: HeldBillRecordDto[];
-    billVoidedCompletely: boolean;
-  }> {
-    return requestJson('/api/pos/held-bills/void-item', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/held-bills/void-item']['res']> {
+    return requestTypedApi('POST /api/pos/held-bills/void-item', undefined, {
       ...(input.overrideToken
         ? { headers: { 'X-Rube-Override-Token': input.overrideToken } }
         : {}),
@@ -924,9 +624,8 @@ export const posTransport = {
     id: string;
     voidReason?: string | undefined;
     overrideToken?: string | undefined;
-  }): Promise<{ ok: boolean; heldBills: HeldBillRecordDto[] }> {
-    return requestJson('/api/pos/held-bills', {
-      method: 'DELETE',
+  }): Promise<PosApiEndpointMap['DELETE /api/pos/held-bills']['res']> {
+    return requestTypedApi('DELETE /api/pos/held-bills', undefined, {
       ...(input.overrideToken
         ? { headers: { 'X-Rube-Override-Token': input.overrideToken } }
         : {}),
@@ -942,16 +641,8 @@ export const posTransport = {
   reprintOrder(
     salesOrderId: string,
     outletId = 'OUTLET-HQ'
-  ): Promise<{
-    printJob: {
-      formattedTextLines: string[];
-      packetsCount: number;
-      maxPacketByteLength: number;
-    };
-    spoolResult: { status: string; pendingQueueLength: number };
-  }> {
-    return requestJson('/api/pos/reprint', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/pos/reprint']['res']> {
+    return requestTypedApi('POST /api/pos/reprint', undefined, {
       body: JSON.stringify({ salesOrderId, outletId }),
     });
   },
@@ -962,18 +653,8 @@ export const posTransport = {
     voidedByUserId: string;
     voidReason: string;
     overrideToken?: string | undefined;
-  }): Promise<{
-    salesOrderId: string;
-    receiptNumber: string;
-    refundedTotalSatang: number;
-    reversedLedgerEntries: Array<{
-      variantId: string;
-      restoredQtyMilli: number;
-      historicalUnitCostMicroBaht: number;
-    }>;
-  }> {
-    return requestJson('/api/pos/void', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/pos/void']['res']> {
+    return requestTypedApi('POST /api/pos/void', undefined, {
       ...(input.overrideToken
         ? { headers: { 'X-Rube-Override-Token': input.overrideToken } }
         : {}),
@@ -989,8 +670,9 @@ export const posTransport = {
   getKdsTickets(
     outletId = 'OUTLET-HQ',
     includeServed = false
-  ): Promise<{ tickets: KdsTicketDto[] }> {
-    return requestJson(
+  ): Promise<PosApiEndpointMap['GET /api/kds/tickets']['res']> {
+    return requestTypedApi(
+      'GET /api/kds/tickets',
       `/api/kds/tickets?outletId=${encodeURIComponent(outletId)}&includeServed=${includeServed}`
     );
   },
@@ -999,9 +681,8 @@ export const posTransport = {
     kitchenOrderId: string;
     ackedSequenceId: number;
     newStatus: 'PREPARING' | 'READY' | 'SERVED';
-  }): Promise<{ kitchenOrderId: string; newStatus: string; lastAckedKdsSeq: number }> {
-    return requestJson('/api/kds/bump', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/kds/bump']['res']> {
+    return requestTypedApi('POST /api/kds/bump', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1029,9 +710,8 @@ export const posTransport = {
     menuDescription?: string;
     menuBadges?: GuestMenuBadgeId[];
     performedByUserId?: string;
-  }): Promise<{ variant: CatalogVariantDetailDto }> {
-    return requestJson('/api/catalog/variant', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/catalog/variant']['res']> {
+    return requestTypedApi('POST /api/catalog/variant', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1039,9 +719,8 @@ export const posTransport = {
   deleteCatalogVariant(input: {
     variantId: string;
     performedByUserId?: string;
-  }): Promise<{ ok: boolean; variantId: string; mode: 'HARD_DELETED' | 'ARCHIVED_SAFE' }> {
-    return requestJson('/api/catalog/variant', {
-      method: 'DELETE',
+  }): Promise<PosApiEndpointMap['DELETE /api/catalog/variant']['res']> {
+    return requestTypedApi('DELETE /api/catalog/variant', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1050,9 +729,8 @@ export const posTransport = {
     variantId: string;
     dataUrl: string | null;
     actorUserId?: string;
-  }): Promise<{ ok: boolean; variantId: string; imageUrl: string | null }> {
-    return requestJson('/api/catalog/variant-image', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/catalog/variant-image']['res']> {
+    return requestTypedApi('POST /api/catalog/variant-image', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1063,16 +741,14 @@ export const posTransport = {
     displayColor: string;
     kitchenStation: string;
     sortOrder?: number;
-  }): Promise<{ category: CategoryDto; categories?: CategoryDto[] }> {
-    return requestJson('/api/catalog/category', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/catalog/category']['res']> {
+    return requestTypedApi('POST /api/catalog/category', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  deleteCategory(id: string): Promise<{ ok: boolean; deletedCategoryId: string; categories: CategoryDto[] }> {
-    return requestJson('/api/catalog/category', {
-      method: 'DELETE',
+  deleteCategory(id: string): Promise<PosApiEndpointMap['DELETE /api/catalog/category']['res']> {
+    return requestTypedApi('DELETE /api/catalog/category', undefined, {
       body: JSON.stringify({ id }),
     });
   },
@@ -1083,9 +759,8 @@ export const posTransport = {
     name: string;
     taxId?: string | null;
     phone?: string | null;
-  }): Promise<{ supplier: SupplierDto }> {
-    return requestJson('/api/catalog/supplier', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/catalog/supplier']['res']> {
+    return requestTypedApi('POST /api/catalog/supplier', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1096,21 +771,16 @@ export const posTransport = {
     selectionType: 'SINGLE' | 'MULTIPLE';
     minSelections?: number;
     maxSelections?: number;
-  }): Promise<{
-    group: ModifierGroupWithItemsDto;
-    modifierGroups: ModifierGroupWithItemsDto[];
-  }> {
-    return requestJson('/api/catalog/modifier-group', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/catalog/modifier-group']['res']> {
+    return requestTypedApi('POST /api/catalog/modifier-group', undefined, {
       body: JSON.stringify(input),
     });
   },
 
   deleteModifierGroup(
     id: string
-  ): Promise<{ ok: boolean; modifierGroups: ModifierGroupWithItemsDto[] }> {
-    return requestJson('/api/catalog/modifier-group', {
-      method: 'DELETE',
+  ): Promise<PosApiEndpointMap['DELETE /api/catalog/modifier-group']['res']> {
+    return requestTypedApi('DELETE /api/catalog/modifier-group', undefined, {
       body: JSON.stringify({ id }),
     });
   },
@@ -1126,21 +796,16 @@ export const posTransport = {
     targetComponentRole?: ComponentRole | null;
     scaleBasisPoints?: number;
     sortOrder?: number;
-  }): Promise<{
-    modifier: ModifierDto;
-    modifierGroups: ModifierGroupWithItemsDto[];
-  }> {
-    return requestJson('/api/catalog/modifier', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/catalog/modifier']['res']> {
+    return requestTypedApi('POST /api/catalog/modifier', undefined, {
       body: JSON.stringify(input),
     });
   },
 
   deleteModifierItem(
     id: string
-  ): Promise<{ ok: boolean; modifierGroups: ModifierGroupWithItemsDto[] }> {
-    return requestJson('/api/catalog/modifier', {
-      method: 'DELETE',
+  ): Promise<PosApiEndpointMap['DELETE /api/catalog/modifier']['res']> {
+    return requestTypedApi('DELETE /api/catalog/modifier', undefined, {
       body: JSON.stringify({ id }),
     });
   },
@@ -1160,23 +825,8 @@ export const posTransport = {
       description: string;
       amountSatang: number;
     }>;
-  }): Promise<{
-    lines: Array<{
-      variantId: string;
-      itemName: string;
-      receivedQtyMilli: number;
-      baseUnitCostMicroBaht: number;
-      allocatedLandedCostMicroBaht: string;
-      effectiveUnitCostMicroBaht: number;
-      stockBeforeMilli: number;
-      stockAfterMilli: number;
-      macBeforeMicroBaht: number;
-      macAfterMicroBaht: number;
-      triggeredNegativeStockGuard: boolean;
-    }>;
-  }> {
-    return requestJson('/api/warehouse/po-preview', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/po-preview']['res']> {
+    return requestTypedApi('POST /api/warehouse/po-preview', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1197,39 +847,19 @@ export const posTransport = {
       description: string;
       amountSatang: number;
     }>;
-  }): Promise<{
-    purchaseOrderId: string;
-    poNumber: string;
-    totalLandedCostSatang: number;
-    lines: Array<{
-      variantId: string;
-      itemName: string;
-      effectiveUnitCostMicroBaht: number;
-      macAfterMicroBaht: number;
-      stockAfterMilli: number;
-    }>;
-  }> {
-    return requestJson('/api/warehouse/receive-po', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/receive-po']['res']> {
+    return requestTypedApi('POST /api/warehouse/receive-po', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  listPoHistory(outletId = 'OUTLET-HQ'): Promise<{
-    purchaseOrders: Array<{
-      id: string;
-      poNumber: string;
-      supplierName: string;
-      status: string;
-      subtotalSatang: number;
-      totalLandedCostSatang: number;
-      grandTotalSatang: number;
-      lineCount: number;
-      receivedAt: string | null;
-      createdAt: string;
-    }>;
-  }> {
-    return requestJson(`/api/warehouse/po-history?outletId=${encodeURIComponent(outletId)}`);
+  listPoHistory(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/warehouse/po-history']['res']> {
+    return requestTypedApi(
+      'GET /api/warehouse/po-history',
+      `/api/warehouse/po-history?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
   executePrepBuild(input: {
@@ -1237,27 +867,16 @@ export const posTransport = {
     compositeVariantId: string;
     buildQtyMilli: number;
     performedByUserId: string;
-  }): Promise<{
-    compositeVariantId: string;
-    builtQtyMilli: number;
-    batchUnitCostMicroBaht: number;
-    newCompositeStockMilli: number;
-    newCompositeMacMicroBaht: number;
-    consumedComponents: Array<{
-      componentVariantId: string;
-      consumedQtyMilli: number;
-      componentCostMicroBaht: number;
-    }>;
-  }> {
-    return requestJson('/api/warehouse/build-prep', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/build-prep']['res']> {
+    return requestTypedApi('POST /api/warehouse/build-prep', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  upsertBomEdge(edge: BomEdgeDto): Promise<{ ok: boolean; bomEdges: BomEdgeDto[] }> {
-    return requestJson('/api/warehouse/bom-edge', {
-      method: 'POST',
+  upsertBomEdge(
+    edge: BomEdgeDto
+  ): Promise<PosApiEndpointMap['POST /api/warehouse/bom-edge']['res']> {
+    return requestTypedApi('POST /api/warehouse/bom-edge', undefined, {
       body: JSON.stringify(edge),
     });
   },
@@ -1265,9 +884,8 @@ export const posTransport = {
   deleteBomEdge(
     compositeVariantId: string,
     componentVariantId: string
-  ): Promise<{ ok: boolean; bomEdges: BomEdgeDto[] }> {
-    return requestJson('/api/warehouse/bom-edge', {
-      method: 'DELETE',
+  ): Promise<PosApiEndpointMap['DELETE /api/warehouse/bom-edge']['res']> {
+    return requestTypedApi('DELETE /api/warehouse/bom-edge', undefined, {
       body: JSON.stringify({ compositeVariantId, componentVariantId }),
     });
   },
@@ -1277,23 +895,8 @@ export const posTransport = {
     compositeVariantId: string;
     qtyMilli: number;
     selectedModifierIds: string[];
-  }): Promise<{
-    compositeVariantId: string;
-    itemName: string;
-    priceSatang: number;
-    totalCogsMicroBaht: number;
-    totalRecipeCogsMicroBaht: number;
-    grossMarginSatang: number;
-    deductions: Array<{
-      variantId: string;
-      transactionType: string;
-      quantityChangeMilli: number;
-      unitCostMicroBaht: number;
-      lineCogsMicroBaht: number;
-    }>;
-  }> {
-    return requestJson('/api/warehouse/bom-preview', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/bom-preview']['res']> {
+    return requestTypedApi('POST /api/warehouse/bom-preview', undefined, {
       body: JSON.stringify({
         ...input,
         quantityMilli: input.qtyMilli,
@@ -1307,9 +910,8 @@ export const posTransport = {
     quantityDeltaMilli: number;
     reason: string;
     performedByUserId: string;
-  }): Promise<{ stockBeforeMilli: number; stockAfterMilli: number }> {
-    return requestJson('/api/warehouse/adjust-stock', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/adjust-stock']['res']> {
+    return requestTypedApi('POST /api/warehouse/adjust-stock', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1318,20 +920,8 @@ export const posTransport = {
     outletId?: string;
     createdByUserId: string;
     items: Array<{ variantId: string; countedStockMilli: number }>;
-  }): Promise<{
-    inventoryCountId: string;
-    countNumber: string;
-    totalVarianceSatang: number;
-    lines: Array<{
-      variantId: string;
-      expectedStockMilli: number;
-      countedStockMilli: number;
-      varianceMilli: number;
-      varianceCostSatang: number;
-    }>;
-  }> {
-    return requestJson('/api/warehouse/stocktake', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/stocktake']['res']> {
+    return requestTypedApi('POST /api/warehouse/stocktake', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1340,36 +930,14 @@ export const posTransport = {
     code: string;
     name: string;
     isWarehouse?: boolean;
-  }): Promise<{ outlets: BootstrapPayload['outlets'] }> {
-    return requestJson('/api/warehouse/outlet', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/outlet']['res']> {
+    return requestTypedApi('POST /api/warehouse/outlet', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  listTransfers(): Promise<{
-    transfers: Array<{
-      id: string;
-      transferNumber: string;
-      sourceOutletId: string;
-      sourceOutletName: string;
-      destinationOutletId: string;
-      destinationOutletName: string;
-      status: 'PENDING' | 'IN_TRANSIT' | 'COMPLETED' | 'CANCELLED';
-      dispatchedAt: string | null;
-      receivedAt: string | null;
-      createdAt: string;
-      items: Array<{
-        variantId: string;
-        itemName: string;
-        unitName: string;
-        quantityMilli: number;
-        transferUnitCostMicroBaht: number;
-      }>;
-    }>;
-    outlets: BootstrapPayload['outlets'];
-  }> {
-    return requestJson('/api/warehouse/transfers');
+  listTransfers(): Promise<PosApiEndpointMap['GET /api/warehouse/transfers']['res']> {
+    return requestTypedApi('GET /api/warehouse/transfers');
   },
 
   dispatchTransfer(input: {
@@ -1377,9 +945,8 @@ export const posTransport = {
     destinationOutletId: string;
     dispatchedByUserId: string;
     items: Array<{ variantId: string; quantityMilli: number }>;
-  }): Promise<{ transferOrderId: string; transferNumber: string; status: string }> {
-    return requestJson('/api/warehouse/transfer-dispatch', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/transfer-dispatch']['res']> {
+    return requestTypedApi('POST /api/warehouse/transfer-dispatch', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1387,9 +954,8 @@ export const posTransport = {
   receiveTransfer(input: {
     transferOrderId: string;
     receivedByUserId: string;
-  }): Promise<{ transferOrderId: string; status: string }> {
-    return requestJson('/api/warehouse/transfer-receive', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/transfer-receive']['res']> {
+    return requestTypedApi('POST /api/warehouse/transfer-receive', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1397,29 +963,11 @@ export const posTransport = {
   listInventoryLedger(
     outletId = 'OUTLET-HQ',
     variantId?: string
-  ): Promise<{
-    ledger: Array<{
-      id: string;
-      variantId: string;
-      itemName: string;
-      sku: string;
-      unitName: string;
-      transactionType: string;
-      quantityChangeMilli: number;
-      stockBeforeMilli: number;
-      stockAfterMilli: number;
-      unitCostMicroBaht: number;
-      referenceType: string;
-      referenceId: string;
-      performedByName: string;
-      createdAt: string;
-    }>;
-    invariant: BootstrapPayload['ledgerInvariant'];
-  }> {
+  ): Promise<PosApiEndpointMap['GET /api/warehouse/ledger']['res']> {
     const q = variantId
       ? `/api/warehouse/ledger?outletId=${encodeURIComponent(outletId)}&variantId=${encodeURIComponent(variantId)}`
       : `/api/warehouse/ledger?outletId=${encodeURIComponent(outletId)}`;
-    return requestJson(q);
+    return requestTypedApi('GET /api/warehouse/ledger', q);
   },
 
   openShift(input: {
@@ -1428,9 +976,8 @@ export const posTransport = {
     openedByUserId: string;
     openingCashSatang: number;
     notes?: string;
-  }): Promise<{ shift: BootstrapPayload['activeShift'] }> {
-    return requestJson('/api/shift/open', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/shift/open']['res']> {
+    return requestTypedApi('POST /api/shift/open', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1443,12 +990,8 @@ export const posTransport = {
     amountSatang: number;
     reason: string;
     performedByUserId: string;
-  }): Promise<{
-    activeShift: BootstrapPayload['activeShift'];
-    drawerMovements: BootstrapPayload['drawerMovements'];
-  }> {
-    return requestJson('/api/shift/cash-movement', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/shift/cash-movement']['res']> {
+    return requestTypedApi('POST /api/shift/cash-movement', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1464,91 +1007,52 @@ export const posTransport = {
     closedByUserId: string;
     reopenNextShift?: boolean;
     notes?: string;
-  }): Promise<{
-    closedShift: NonNullable<BootstrapPayload['activeShift']>;
-    zReport: NonNullable<ReportsBundleDto['zReport']>;
-    usbBackup: {
-      writtenBackupPath: string;
-      evictedOldestBackupPath: string | null;
-      retainedBackupsCount: number;
-      cleanedOrphanedPartFilesCount: number;
-    };
-    backupWarningThai?: string | undefined;
-    usbBackupConfig?: UsbBackupConfigStatusDto | undefined;
-    usbBackups: UsbBackupFileDto[];
-  }> {
-    return requestJson('/api/shift/close-and-reopen', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/shift/close-and-reopen']['res']> {
+    return requestTypedApi('POST /api/shift/close-and-reopen', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  listUsbBackupDrives(): Promise<{
-    drives: DiscoveredStorageDriveDto[];
-    usbBackupConfig: UsbBackupConfigStatusDto;
-  }> {
-    return requestJson('/api/usb-backup/drives');
+  listUsbBackupDrives(): Promise<PosApiEndpointMap['GET /api/usb-backup/drives']['res']> {
+    return requestTypedApi('GET /api/usb-backup/drives');
   },
 
   saveUsbBackupConfig(input: {
     customBackupDir: string;
     mirrorToLocalFallback: boolean;
-  }): Promise<{
-    ok: boolean;
-    usbBackupConfig: UsbBackupConfigStatusDto;
-    usbBackups: UsbBackupFileDto[];
-  }> {
-    return requestJson('/api/usb-backup/config', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/usb-backup/config']['res']> {
+    return requestTypedApi('POST /api/usb-backup/config', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  runUsbBackupNow(): Promise<{
-    ok: boolean;
-    usbBackup: {
-      writtenBackupPath: string;
-      evictedOldestBackupPath: string | null;
-      retainedBackupsCount: number;
-      cleanedOrphanedPartFilesCount: number;
-    };
-    backupWarningThai?: string | undefined;
-    usbBackupConfig: UsbBackupConfigStatusDto;
-    usbBackups: UsbBackupFileDto[];
-  }> {
-    return requestJson('/api/usb-backup/run-now', {
-      method: 'POST',
+  runUsbBackupNow(): Promise<PosApiEndpointMap['POST /api/usb-backup/run-now']['res']> {
+    return requestTypedApi('POST /api/usb-backup/run-now', undefined, {
       body: JSON.stringify({}),
     });
   },
 
-  simulateYankUsb(): Promise<{
-    ok: boolean;
-    corruptFilename: string;
-    usbBackups: UsbBackupFileDto[];
-    message: string;
-  }> {
-    return requestJson('/api/shift/simulate-yank-usb', { method: 'POST' });
+  simulateYankUsb(): Promise<PosApiEndpointMap['POST /api/shift/simulate-yank-usb']['res']> {
+    return requestTypedApi('POST /api/shift/simulate-yank-usb');
   },
 
   getReports(
     outletId = 'OUTLET-HQ',
     shiftId?: string,
     dateRange?: { startDate?: string | undefined; endDate?: string | undefined }
-  ): Promise<ReportsBundleDto> {
+  ): Promise<PosApiEndpointMap['GET /api/reports']['res']> {
     const params = new URLSearchParams({ outletId });
     if (shiftId) params.set('shiftId', shiftId);
     if (dateRange?.startDate) params.set('startDate', dateRange.startDate);
     if (dateRange?.endDate) params.set('endDate', dateRange.endDate);
-    return requestJson<ReportsBundleDto>(`/api/reports?${params.toString()}`);
+    return requestTypedApi('GET /api/reports', `/api/reports?${params.toString()}`);
   },
 
   switchBusinessProfile(
     profile: BusinessProfile,
     updatedByUserId: string
-  ): Promise<{ activeProfile: BusinessProfile; hmacSignatureHex: string }> {
-    return requestJson('/api/profile/switch', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/profile/switch']['res']> {
+    return requestTypedApi('POST /api/profile/switch', undefined, {
       body: JSON.stringify({ profile, updatedByUserId }),
     });
   },
@@ -1572,18 +1076,16 @@ export const posTransport = {
     laoQrVerificationPolicy?: LaoQrVerificationPolicy;
     fxRates?: Partial<FxRatesConfigDto>;
     updatedByUserId: string;
-  }): Promise<{ storeSettings: StoreIdentitySettingsDto; fiscalConfig?: FiscalConfigDto }> {
-    return requestJson('/api/settings/store', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/settings/store']['res']> {
+    return requestTypedApi('POST /api/settings/store', undefined, {
       body: JSON.stringify(input),
     });
   },
 
   updateFiscalConfig(
     input: Partial<FiscalConfigDto> & { updatedByUserId?: string }
-  ): Promise<{ fiscalConfig: FiscalConfigDto }> {
-    return requestJson('/api/settings/fiscal', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/settings/fiscal']['res']> {
+    return requestTypedApi('POST /api/settings/fiscal', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1591,44 +1093,29 @@ export const posTransport = {
   updateUiLocale(input: {
     uiLocale: LocaleCode;
     receiptLocale?: LocaleCode;
-  }): Promise<{ fiscalConfig: FiscalConfigDto }> {
-    return requestJson('/api/settings/locale', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/settings/locale']['res']> {
+    return requestTypedApi('POST /api/settings/locale', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  listSecurityAuditLogs(limit = 60): Promise<{
-    auditLogs: Array<{
-      id: number;
-      eventType: string;
-      actorUserId: string | null;
-      terminalId: string | null;
-      targetKey: string | null;
-      oldValueRedacted: string | null;
-      newValueRedacted: string | null;
-      createdAt: string;
-    }>;
-  }> {
-    return requestJson(`/api/security/audit-logs?limit=${limit}`);
+  listSecurityAuditLogs(
+    limit = 60
+  ): Promise<PosApiEndpointMap['GET /api/security/audit-logs']['res']> {
+    return requestTypedApi(
+      'GET /api/security/audit-logs',
+      `/api/security/audit-logs?limit=${limit}`
+    );
   },
 
-  openClusterPairingPin(): Promise<{
-    pairingPin: string;
-    operatingMode: string;
-    mdnsAdvertisement: {
-      serviceType: string;
-      ipAddress: string;
-      port: number;
-      txtRecords: string[];
-    };
-  }> {
-    return requestJson('/api/cluster/open-pin', { method: 'POST' });
+  openClusterPairingPin(): Promise<PosApiEndpointMap['POST /api/cluster/open-pin']['res']> {
+    return requestTypedApi('POST /api/cluster/open-pin');
   },
 
-  setPrinterReadyState(ready: boolean): Promise<{ ready: boolean; autoFlushedCount: number }> {
-    return requestJson('/api/hal/printer-state', {
-      method: 'POST',
+  setPrinterReadyState(
+    ready: boolean
+  ): Promise<PosApiEndpointMap['POST /api/hal/printer-state']['res']> {
+    return requestTypedApi('POST /api/hal/printer-state', undefined, {
       body: JSON.stringify({ ready }),
     });
   },
@@ -1636,41 +1123,35 @@ export const posTransport = {
   setUpsPowerState(input: {
     acPresent: boolean;
     batteryChargePercent: number;
-  }): Promise<{ protectionState: string; upsBanner: UpsAlertBannerDto }> {
-    return requestJson('/api/hal/ups-state', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/hal/ups-state']['res']> {
+    return requestTypedApi('POST /api/hal/ups-state', undefined, {
       body: JSON.stringify(input),
     });
   },
 
   // Local QR Table Ordering & Captive Portal APIs (POS Loopback Port 4173)
-  getQrOrderingConfig(outletId = 'OUTLET-HQ'): Promise<{
-    config: QrOrderingConfigDto;
-    status: QrOrderingRuntimeStatusDto;
-    tableSessions: TableQrSessionDto[];
-  }> {
-    return requestJson(`/api/qr-ordering/config?outletId=${encodeURIComponent(outletId)}`);
+  getQrOrderingConfig(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/qr-ordering/config']['res']> {
+    return requestTypedApi(
+      'GET /api/qr-ordering/config',
+      `/api/qr-ordering/config?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
-  getQrNfcTagPackages(outletId = 'OUTLET-HQ'): Promise<{
-    config: QrOrderingConfigDto;
-    status: QrOrderingRuntimeStatusDto;
-    wifiOnlyWscBase64: string | null;
-    tags: NfcTableTagPackageDto[];
-  }> {
-    return requestJson(`/api/qr-ordering/nfc-tags?outletId=${encodeURIComponent(outletId)}`);
+  getQrNfcTagPackages(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/qr-ordering/nfc-tags']['res']> {
+    return requestTypedApi(
+      'GET /api/qr-ordering/nfc-tags',
+      `/api/qr-ordering/nfc-tags?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
   saveQrOrderingConfig(
     input: Partial<QrOrderingConfigDto> & { outletId?: string }
-  ): Promise<{
-    ok: boolean;
-    config: QrOrderingConfigDto;
-    status: QrOrderingRuntimeStatusDto;
-    tableSessions: TableQrSessionDto[];
-  }> {
-    return requestJson('/api/qr-ordering/config', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/qr-ordering/config']['res']> {
+    return requestTypedApi('POST /api/qr-ordering/config', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1679,17 +1160,8 @@ export const posTransport = {
     kind: 'LOGO' | 'HERO';
     dataUrl: string | null;
     outletId?: string;
-  }): Promise<{
-    ok: boolean;
-    kind: 'LOGO' | 'HERO';
-    filename: string | null;
-    imageUrl: string | null;
-    config: QrOrderingConfigDto;
-    status: QrOrderingRuntimeStatusDto;
-    tableSessions: TableQrSessionDto[];
-  }> {
-    return requestJson('/api/qr-ordering/brand-image', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/qr-ordering/brand-image']['res']> {
+    return requestTypedApi('POST /api/qr-ordering/brand-image', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1698,9 +1170,8 @@ export const posTransport = {
     outletId?: string;
     locale?: 'th' | 'lo' | 'en';
     brandTheme?: Partial<GuestBrandThemeConfigDto>;
-  }): Promise<{ html: string }> {
-    return requestJson('/api/qr-ordering/brand-preview', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/qr-ordering/brand-preview']['res']> {
+    return requestTypedApi('POST /api/qr-ordering/brand-preview', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1709,13 +1180,8 @@ export const posTransport = {
     outletId?: string;
     tableLabel: string;
     openedByName?: string;
-  }): Promise<{
-    ok: boolean;
-    session: TableQrSessionDto;
-    tableSessions: TableQrSessionDto[];
-  }> {
-    return requestJson('/api/qr-ordering/table-session', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/qr-ordering/table-session']['res']> {
+    return requestTypedApi('POST /api/qr-ordering/table-session', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1723,42 +1189,26 @@ export const posTransport = {
   revokeTableQrSession(input: {
     outletId?: string;
     tableLabel: string;
-  }): Promise<{
-    ok: boolean;
-    revoked: boolean;
-    tableSessions: TableQrSessionDto[];
-  }> {
-    return requestJson('/api/qr-ordering/table-session', {
-      method: 'DELETE',
+  }): Promise<PosApiEndpointMap['DELETE /api/qr-ordering/table-session']['res']> {
+    return requestTypedApi('DELETE /api/qr-ordering/table-session', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  listQrGuestOrders(outletId = 'OUTLET-HQ'): Promise<{
-    orders: GuestOrderRecordDto[];
-    pendingCount: number;
-    tableSessions: TableQrSessionDto[];
-    status: QrOrderingRuntimeStatusDto;
-    serviceCalls?: GuestServiceCallDto[];
-    pendingServiceCallsCount?: number;
-  }> {
-    return requestJson(`/api/qr-ordering/orders?outletId=${encodeURIComponent(outletId)}`);
+  listQrGuestOrders(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/qr-ordering/orders']['res']> {
+    return requestTypedApi(
+      'GET /api/qr-ordering/orders',
+      `/api/qr-ordering/orders?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
   acceptQrGuestOrder(input: {
     outletId?: string;
     guestOrderId: string;
-  }): Promise<{
-    ok: boolean;
-    order: GuestOrderRecordDto;
-    heldBillId: string;
-    kdsSequenceIds: number[];
-    orders: GuestOrderRecordDto[];
-    heldBills: HeldBillRecordDto[];
-    kdsTickets: KdsTicketDto[];
-  }> {
-    return requestJson('/api/qr-ordering/orders/accept', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/qr-ordering/orders/accept']['res']> {
+    return requestTypedApi('POST /api/qr-ordering/orders/accept', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1767,13 +1217,8 @@ export const posTransport = {
     outletId?: string;
     guestOrderId: string;
     reason: string;
-  }): Promise<{
-    ok: boolean;
-    order: GuestOrderRecordDto;
-    orders: GuestOrderRecordDto[];
-  }> {
-    return requestJson('/api/qr-ordering/orders/reject', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/qr-ordering/orders/reject']['res']> {
+    return requestTypedApi('POST /api/qr-ordering/orders/reject', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1781,26 +1226,22 @@ export const posTransport = {
   acknowledgeQrServiceCall(input: {
     outletId?: string;
     callId: string;
-  }): Promise<{
-    ok: boolean;
-    call: GuestServiceCallDto;
-    serviceCalls: GuestServiceCallDto[];
-  }> {
-    return requestJson('/api/qr-ordering/service-calls/ack', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/qr-ordering/service-calls/ack']['res']> {
+    return requestTypedApi('POST /api/qr-ordering/service-calls/ack', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  getBarcodeLabelConfig(): Promise<{ barcodeLabelConfig: BarcodeLabelPrinterConfigDto }> {
-    return requestJson('/api/warehouse/barcode-label-config');
+  getBarcodeLabelConfig(): Promise<
+    PosApiEndpointMap['GET /api/warehouse/barcode-label-config']['res']
+  > {
+    return requestTypedApi('GET /api/warehouse/barcode-label-config');
   },
 
   saveBarcodeLabelConfig(
     config: Partial<BarcodeLabelPrinterConfigDto>
-  ): Promise<{ barcodeLabelConfig: BarcodeLabelPrinterConfigDto }> {
-    return requestJson('/api/warehouse/barcode-label-config', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/warehouse/barcode-label-config']['res']> {
+    return requestTypedApi('POST /api/warehouse/barcode-label-config', undefined, {
       body: JSON.stringify(config),
     });
   },
@@ -1823,37 +1264,22 @@ export const posTransport = {
       labelHeightMm: number;
       copies: number;
     }>;
-  }): Promise<{
-    ok: boolean;
-    protocol: 'TSPL' | 'ZPL' | 'ESC_POS';
-    targetMode: BarcodeLabelTargetMode;
-    transportMode: string;
-    totalItemsCount: number;
-    totalLabelsCount: number;
-    packetsCount: number;
-    maxPacketByteLength: number;
-    wireByteLength: number;
-    bytesWritten: number;
-    dispatchedToHardware: boolean;
-  }> {
-    return requestJson('/api/warehouse/print-barcode-labels', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/warehouse/print-barcode-labels']['res']> {
+    return requestTypedApi('POST /api/warehouse/print-barcode-labels', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  getCloudCompanionStatus(): Promise<{
-    status: CloudCompanionStatusDto;
-    recentOutbox: CloudOutboxRecordDto[];
-  }> {
-    return requestJson('/api/settings/cloud-companion');
+  getCloudCompanionStatus(): Promise<
+    PosApiEndpointMap['GET /api/settings/cloud-companion']['res']
+  > {
+    return requestTypedApi('GET /api/settings/cloud-companion');
   },
 
   updateCloudCompanionConfig(
     patch: Partial<CloudCompanionConfigDto>
-  ): Promise<{ status: CloudCompanionStatusDto }> {
-    return requestJson('/api/settings/cloud-companion', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/settings/cloud-companion']['res']> {
+    return requestTypedApi('POST /api/settings/cloud-companion', undefined, {
       body: JSON.stringify(patch),
     });
   },
@@ -1863,70 +1289,48 @@ export const posTransport = {
     apiBaseUrl?: string;
     webPortalBaseUrl?: string;
     terminalLabel?: string;
-  }): Promise<{
-    pairing: CloudPairingStartResponseDto;
-    status: CloudCompanionStatusDto;
-  }> {
-    return requestJson('/api/settings/cloud-companion/pair-start', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/settings/cloud-companion/pair-start']['res']> {
+    return requestTypedApi('POST /api/settings/cloud-companion/pair-start', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  pollCloudPairing(): Promise<{
-    poll: CloudPairingPollResponseDto;
-    status: CloudCompanionStatusDto;
-  }> {
-    return requestJson('/api/settings/cloud-companion/pair-poll', {
-      method: 'POST',
+  pollCloudPairing(): Promise<
+    PosApiEndpointMap['POST /api/settings/cloud-companion/pair-poll']['res']
+  > {
+    return requestTypedApi('POST /api/settings/cloud-companion/pair-poll', undefined, {
       body: JSON.stringify({}),
     });
   },
 
-  revokeCloudCompanion(): Promise<{ status: CloudCompanionStatusDto }> {
-    return requestJson('/api/settings/cloud-companion/revoke', {
-      method: 'POST',
+  revokeCloudCompanion(): Promise<
+    PosApiEndpointMap['POST /api/settings/cloud-companion/revoke']['res']
+  > {
+    return requestTypedApi('POST /api/settings/cloud-companion/revoke', undefined, {
       body: JSON.stringify({}),
     });
   },
 
-  flushCloudOutbox(): Promise<{
-    flushResult: {
-      attempted: number;
-      delivered: number;
-      failed: number;
-      skippedReason?: string;
-    };
-    status: CloudCompanionStatusDto;
-  }> {
-    return requestJson('/api/settings/cloud-companion/flush', {
-      method: 'POST',
+  flushCloudOutbox(): Promise<
+    PosApiEndpointMap['POST /api/settings/cloud-companion/flush']['res']
+  > {
+    return requestTypedApi('POST /api/settings/cloud-companion/flush', undefined, {
       body: JSON.stringify({}),
     });
   },
 
-  sendCloudTestAlert(outletId?: string): Promise<{
-    enqueued: boolean;
-    flushResult: {
-      attempted: number;
-      delivered: number;
-      failed: number;
-      skippedReason?: string;
-    };
-    status: CloudCompanionStatusDto;
-  }> {
-    return requestJson('/api/settings/cloud-companion/test-alert', {
-      method: 'POST',
+  sendCloudTestAlert(
+    outletId?: string
+  ): Promise<PosApiEndpointMap['POST /api/settings/cloud-companion/test-alert']['res']> {
+    return requestTypedApi('POST /api/settings/cloud-companion/test-alert', undefined, {
       body: JSON.stringify({ ...(outletId ? { outletId } : {}) }),
     });
   },
 
-  checkAutoUpdate(force = true): Promise<{
-    checkResult: AutoUpdateCheckResultDto;
-    status: CloudCompanionStatusDto;
-  }> {
-    return requestJson('/api/settings/auto-update/check', {
-      method: 'POST',
+  checkAutoUpdate(
+    force = true
+  ): Promise<PosApiEndpointMap['POST /api/settings/auto-update/check']['res']> {
+    return requestTypedApi('POST /api/settings/auto-update/check', undefined, {
       body: JSON.stringify({ force }),
     });
   },
@@ -1936,12 +1340,8 @@ export const posTransport = {
     expectedVersion?: string;
     hasActiveCartItems?: boolean;
     dryRun?: boolean;
-  }): Promise<{
-    applyResult: AutoUpdateApplyResultDto;
-    status: CloudCompanionStatusDto;
-  }> {
-    return requestJson('/api/settings/auto-update/apply', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/settings/auto-update/apply']['res']> {
+    return requestTypedApi('POST /api/settings/auto-update/apply', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -1950,15 +1350,13 @@ export const posTransport = {
   // Construction Materials Mode (`CONSTRUCTION`) APIs
   // =========================================================================
 
-  getConstructionBootstrap(outletId = 'OUTLET-HQ'): Promise<{
-    specs: VariantConstructionSpecDto[];
-    uomPacks: VariantUomPackDto[];
-    priceTiers: VariantPriceTierDto[];
-    customers: CustomerDto[];
-    projects: CustomerProjectDto[];
-    pendingPickups: VariantPendingCustomerPickupDto[];
-  }> {
-    return requestJson(`/api/construction/bootstrap?outletId=${encodeURIComponent(outletId)}`);
+  getConstructionBootstrap(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/construction/bootstrap']['res']> {
+    return requestTypedApi(
+      'GET /api/construction/bootstrap',
+      `/api/construction/bootstrap?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
   upsertVariantConstructionSpec(input: {
@@ -1976,22 +1374,28 @@ export const posTransport = {
     defaultWarrantyDays?: number;
     minMarginBps?: number;
     blockBelowCost?: boolean;
-  }): Promise<{ spec: VariantConstructionSpecDto }> {
-    return requestJson('/api/construction/specs', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/specs']['res']> {
+    return requestTypedApi('POST /api/construction/specs', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  listVariantUomPacks(variantId?: string): Promise<{ uomPacks: VariantUomPackDto[] }> {
+  listVariantUomPacks(
+    variantId?: string
+  ): Promise<PosApiEndpointMap['GET /api/construction/uom-packs']['res']> {
     const q = variantId
       ? `/api/construction/uom-packs?variantId=${encodeURIComponent(variantId)}`
       : '/api/construction/uom-packs';
-    return requestJson(q);
+    return requestTypedApi('GET /api/construction/uom-packs', q);
   },
 
-  findUomPackByBarcode(barcode: string): Promise<{ pack: VariantUomPackDto | null }> {
-    return requestJson(`/api/construction/uom-packs?barcode=${encodeURIComponent(barcode)}`);
+  findUomPackByBarcode(
+    barcode: string
+  ): Promise<PosApiEndpointMap['GET /api/construction/uom-packs?barcode']['res']> {
+    return requestTypedApi(
+      'GET /api/construction/uom-packs?barcode',
+      `/api/construction/uom-packs?barcode=${encodeURIComponent(barcode)}`
+    );
   },
 
   upsertVariantUomPack(input: {
@@ -2009,24 +1413,28 @@ export const posTransport = {
     isDefaultPurchase?: boolean;
     sortOrder?: number;
     active?: boolean;
-  }): Promise<{ pack: VariantUomPackDto; uomPacks: VariantUomPackDto[] }> {
-    return requestJson('/api/construction/uom-packs', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/uom-packs']['res']> {
+    return requestTypedApi('POST /api/construction/uom-packs', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  deleteVariantUomPack(id: string): Promise<{ ok: boolean }> {
-    return requestJson(`/api/construction/uom-packs?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
+  deleteVariantUomPack(
+    id: string
+  ): Promise<PosApiEndpointMap['DELETE /api/construction/uom-packs']['res']> {
+    return requestTypedApi(
+      'DELETE /api/construction/uom-packs',
+      `/api/construction/uom-packs?id=${encodeURIComponent(id)}`
+    );
   },
 
-  listVariantPriceTiers(variantId?: string): Promise<{ priceTiers: VariantPriceTierDto[] }> {
+  listVariantPriceTiers(
+    variantId?: string
+  ): Promise<PosApiEndpointMap['GET /api/construction/price-tiers']['res']> {
     const q = variantId
       ? `/api/construction/price-tiers?variantId=${encodeURIComponent(variantId)}`
       : '/api/construction/price-tiers';
-    return requestJson(q);
+    return requestTypedApi('GET /api/construction/price-tiers', q);
   },
 
   upsertVariantPriceTier(input: {
@@ -2036,24 +1444,25 @@ export const posTransport = {
     priceTier: CustomerPriceTier;
     minQtyMilli: number;
     unitPriceSatang: number;
-  }): Promise<{ tier: VariantPriceTierDto; priceTiers: VariantPriceTierDto[] }> {
-    return requestJson('/api/construction/price-tiers', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/price-tiers']['res']> {
+    return requestTypedApi('POST /api/construction/price-tiers', undefined, {
       body: JSON.stringify(input),
     });
   },
 
-  deleteVariantPriceTier(id: string): Promise<{ ok: boolean }> {
-    return requestJson(`/api/construction/price-tiers?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
+  deleteVariantPriceTier(
+    id: string
+  ): Promise<PosApiEndpointMap['DELETE /api/construction/price-tiers']['res']> {
+    return requestTypedApi(
+      'DELETE /api/construction/price-tiers',
+      `/api/construction/price-tiers?id=${encodeURIComponent(id)}`
+    );
   },
 
   executeBulkPriceUpdate(
     input: Omit<BulkPriceUpdateInput, 'performedByUserId'> & { performedByUserId?: string }
-  ): Promise<{ result: BulkPriceUpdateResultDto }> {
-    return requestJson('/api/construction/bulk-price-update', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/construction/bulk-price-update']['res']> {
+    return requestTypedApi('POST /api/construction/bulk-price-update', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2061,12 +1470,15 @@ export const posTransport = {
   listCustomers(
     search?: string,
     includeInactive = false
-  ): Promise<{ customers: CustomerDto[] }> {
+  ): Promise<PosApiEndpointMap['GET /api/construction/customers']['res']> {
     const params = new URLSearchParams();
     if (search) params.set('search', search);
     if (includeInactive) params.set('includeInactive', '1');
     const qs = params.toString();
-    return requestJson(`/api/construction/customers${qs ? `?${qs}` : ''}`);
+    return requestTypedApi(
+      'GET /api/construction/customers',
+      `/api/construction/customers${qs ? `?${qs}` : ''}`
+    );
   },
 
   upsertCustomer(input: {
@@ -2086,26 +1498,30 @@ export const posTransport = {
     notes?: string;
     active?: boolean;
     overrideToken?: string | undefined;
-  }): Promise<{ customer: CustomerDto; customers: CustomerDto[] }> {
+  }): Promise<PosApiEndpointMap['POST /api/construction/customers']['res']> {
     const { overrideToken, ...bodyPayload } = input;
-    return requestJson('/api/construction/customers', {
-      method: 'POST',
+    return requestTypedApi('POST /api/construction/customers', undefined, {
       ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
       body: JSON.stringify(bodyPayload),
     });
   },
 
-  getCustomerArSummary(customerId: string): Promise<{ summary: CustomerArSummaryDto }> {
-    return requestJson(
+  getCustomerArSummary(
+    customerId: string
+  ): Promise<PosApiEndpointMap['GET /api/construction/customers/ar-summary']['res']> {
+    return requestTypedApi(
+      'GET /api/construction/customers/ar-summary',
       `/api/construction/customers/ar-summary?customerId=${encodeURIComponent(customerId)}`
     );
   },
 
-  listCustomerProjects(customerId?: string): Promise<{ projects: CustomerProjectDto[] }> {
+  listCustomerProjects(
+    customerId?: string
+  ): Promise<PosApiEndpointMap['GET /api/construction/projects']['res']> {
     const q = customerId
       ? `/api/construction/projects?customerId=${encodeURIComponent(customerId)}`
       : '/api/construction/projects';
-    return requestJson(q);
+    return requestTypedApi('GET /api/construction/projects', q);
   },
 
   upsertCustomerProject(input: {
@@ -2117,9 +1533,8 @@ export const posTransport = {
     siteContactName?: string;
     siteContactPhone?: string;
     active?: boolean;
-  }): Promise<{ project: CustomerProjectDto; projects: CustomerProjectDto[] }> {
-    return requestJson('/api/construction/projects', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/projects']['res']> {
+    return requestTypedApi('POST /api/construction/projects', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2129,9 +1544,8 @@ export const posTransport = {
     areaSqmMilli: number;
     wasteBps?: number;
     coverageMilliOverride?: number;
-  }): Promise<{ estimate: MaterialEstimatorResultDto }> {
-    return requestJson('/api/construction/estimate-area', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/estimate-area']['res']> {
+    return requestTypedApi('POST /api/construction/estimate-area', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2139,39 +1553,29 @@ export const posTransport = {
   searchSerialOrTintHistory(
     query: string,
     outletId = 'OUTLET-HQ'
-  ): Promise<{
-    matches: Array<{
-      salesOrderId: string;
-      receiptNumber: string;
-      abbTaxInvoiceNo: string | null;
-      createdAt: string;
-      customerName: string | null;
-      variantId: string;
-      itemName: string;
-      sku: string;
-      soldUomName: string;
-      soldQtyMilli: number;
-      serialOrLotTag: string | null;
-      warrantyUntilIso: string | null;
-      tintFormulaCode: string | null;
-      cutInstructions: string | null;
-    }>;
-  }> {
-    return requestJson(
+  ): Promise<PosApiEndpointMap['GET /api/construction/serial-tint-search']['res']> {
+    return requestTypedApi(
+      'GET /api/construction/serial-tint-search',
       `/api/construction/serial-tint-search?outletId=${encodeURIComponent(outletId)}&q=${encodeURIComponent(query)}`
     );
   },
 
   listPendingCustomerPickups(
     outletId = 'OUTLET-HQ'
-  ): Promise<{ pendingPickups: VariantPendingCustomerPickupDto[] }> {
-    return requestJson(
+  ): Promise<PosApiEndpointMap['GET /api/construction/pending-pickups']['res']> {
+    return requestTypedApi(
+      'GET /api/construction/pending-pickups',
       `/api/construction/pending-pickups?outletId=${encodeURIComponent(outletId)}`
     );
   },
 
-  listQuotations(outletId = 'OUTLET-HQ'): Promise<{ quotations: QuotationDto[] }> {
-    return requestJson(`/api/construction/quotations?outletId=${encodeURIComponent(outletId)}`);
+  listQuotations(
+    outletId = 'OUTLET-HQ'
+  ): Promise<PosApiEndpointMap['GET /api/construction/quotations']['res']> {
+    return requestTypedApi(
+      'GET /api/construction/quotations',
+      `/api/construction/quotations?outletId=${encodeURIComponent(outletId)}`
+    );
   },
 
   upsertQuotation(input: {
@@ -2191,9 +1595,8 @@ export const posTransport = {
     status?: 'DRAFT' | 'SENT' | 'CANCELLED';
     notes?: string;
     items: QuotationItemInput[];
-  }): Promise<{ quotation: QuotationDto }> {
-    return requestJson('/api/construction/quotations', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/quotations']['res']> {
+    return requestTypedApi('POST /api/construction/quotations', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2201,9 +1604,8 @@ export const posTransport = {
   updateQuotationStatus(
     quotationId: string,
     status: 'DRAFT' | 'SENT' | 'EXPIRED' | 'CANCELLED'
-  ): Promise<{ quotation: QuotationDto }> {
-    return requestJson('/api/construction/quotations/status', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/construction/quotations/status']['res']> {
+    return requestTypedApi('POST /api/construction/quotations/status', undefined, {
       body: JSON.stringify({ quotationId, status }),
     });
   },
@@ -2211,19 +1613,25 @@ export const posTransport = {
   listRemainingDeliveries(
     outletId = 'OUTLET-HQ',
     salesOrderId?: string
-  ): Promise<{ remainingLines: OrderLineRemainingDeliveryDto[] }> {
+  ): Promise<PosApiEndpointMap['GET /api/construction/deliveries/remaining']['res']> {
     const params = new URLSearchParams({ outletId });
     if (salesOrderId) params.set('salesOrderId', salesOrderId);
-    return requestJson(`/api/construction/deliveries/remaining?${params.toString()}`);
+    return requestTypedApi(
+      'GET /api/construction/deliveries/remaining',
+      `/api/construction/deliveries/remaining?${params.toString()}`
+    );
   },
 
   listDeliveryOrders(
     outletId = 'OUTLET-HQ',
     salesOrderId?: string
-  ): Promise<{ deliveries: DeliveryOrderDto[] }> {
+  ): Promise<PosApiEndpointMap['GET /api/construction/deliveries']['res']> {
     const params = new URLSearchParams({ outletId });
     if (salesOrderId) params.set('salesOrderId', salesOrderId);
-    return requestJson(`/api/construction/deliveries?${params.toString()}`);
+    return requestTypedApi(
+      'GET /api/construction/deliveries',
+      `/api/construction/deliveries?${params.toString()}`
+    );
   },
 
   createPartialDelivery(input: {
@@ -2235,9 +1643,8 @@ export const posTransport = {
     enqueueYardPicking?: boolean;
     notes?: string;
     items: Array<{ salesOrderItemId: string; deliveredSoldQtyMilli: number }>;
-  }): Promise<{ delivery: DeliveryOrderDto }> {
-    return requestJson('/api/construction/deliveries', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/deliveries']['res']> {
+    return requestTypedApi('POST /api/construction/deliveries', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2246,9 +1653,8 @@ export const posTransport = {
     deliveryOrderId: string;
     status: 'PENDING_PICKING' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
     receiverName?: string;
-  }): Promise<{ delivery: DeliveryOrderDto }> {
-    return requestJson('/api/construction/deliveries/status', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/deliveries/status']['res']> {
+    return requestTypedApi('POST /api/construction/deliveries/status', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2259,23 +1665,29 @@ export const posTransport = {
     projectId?: string;
     openOnly?: boolean;
     overdueOnly?: boolean;
-  }): Promise<{ invoices: ArInvoiceDto[] }> {
+  }): Promise<PosApiEndpointMap['GET /api/construction/ar/invoices']['res']> {
     const qs = new URLSearchParams();
     qs.set('outletId', params?.outletId ?? 'OUTLET-HQ');
     if (params?.customerId) qs.set('customerId', params.customerId);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.openOnly) qs.set('openOnly', '1');
     if (params?.overdueOnly) qs.set('overdueOnly', '1');
-    return requestJson(`/api/construction/ar/invoices?${qs.toString()}`);
+    return requestTypedApi(
+      'GET /api/construction/ar/invoices',
+      `/api/construction/ar/invoices?${qs.toString()}`
+    );
   },
 
   listArPayments(
     outletId = 'OUTLET-HQ',
     customerId?: string
-  ): Promise<{ payments: ArPaymentDto[] }> {
+  ): Promise<PosApiEndpointMap['GET /api/construction/ar/payments']['res']> {
     const qs = new URLSearchParams({ outletId });
     if (customerId) qs.set('customerId', customerId);
-    return requestJson(`/api/construction/ar/payments?${qs.toString()}`);
+    return requestTypedApi(
+      'GET /api/construction/ar/payments',
+      `/api/construction/ar/payments?${qs.toString()}`
+    );
   },
 
   recordArPayment(input: {
@@ -2290,10 +1702,9 @@ export const posTransport = {
     allocations: ArPaymentAllocationInput[];
     notes?: string;
     overrideToken?: string | undefined;
-  }): Promise<{ payment: ArPaymentDto }> {
+  }): Promise<PosApiEndpointMap['POST /api/construction/ar/payments']['res']> {
     const { overrideToken, ...bodyPayload } = input;
-    return requestJson('/api/construction/ar/payments', {
-      method: 'POST',
+    return requestTypedApi('POST /api/construction/ar/payments', undefined, {
       ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
       body: JSON.stringify(bodyPayload),
     });
@@ -2306,10 +1717,9 @@ export const posTransport = {
     shiftId?: string;
     reason: string;
     overrideToken?: string | undefined;
-  }): Promise<{ reversal: ArPaymentDto }> {
+  }): Promise<PosApiEndpointMap['POST /api/construction/ar/payments/reverse']['res']> {
     const { overrideToken, ...bodyPayload } = input;
-    return requestJson('/api/construction/ar/payments/reverse', {
-      method: 'POST',
+    return requestTypedApi('POST /api/construction/ar/payments/reverse', undefined, {
       ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
       body: JSON.stringify(bodyPayload),
     });
@@ -2318,10 +1728,13 @@ export const posTransport = {
   listArBillingStatements(
     outletId = 'OUTLET-HQ',
     customerId?: string
-  ): Promise<{ statements: ArBillingStatementDto[] }> {
+  ): Promise<PosApiEndpointMap['GET /api/construction/ar/statements']['res']> {
     const qs = new URLSearchParams({ outletId });
     if (customerId) qs.set('customerId', customerId);
-    return requestJson(`/api/construction/ar/statements?${qs.toString()}`);
+    return requestTypedApi(
+      'GET /api/construction/ar/statements',
+      `/api/construction/ar/statements?${qs.toString()}`
+    );
   },
 
   createArBillingStatement(input: {
@@ -2331,9 +1744,8 @@ export const posTransport = {
     arInvoiceIds?: string[];
     dueDateIso?: string;
     notes?: string;
-  }): Promise<{ statement: ArBillingStatementDto }> {
-    return requestJson('/api/construction/ar/statements', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/construction/ar/statements']['res']> {
+    return requestTypedApi('POST /api/construction/ar/statements', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2341,19 +1753,25 @@ export const posTransport = {
   getArAgingReport(
     outletId = 'OUTLET-HQ',
     asOfDate?: string
-  ): Promise<{ aging: ArAgingReportDto }> {
+  ): Promise<PosApiEndpointMap['GET /api/construction/ar/aging']['res']> {
     const qs = new URLSearchParams({ outletId });
     if (asOfDate) qs.set('asOfDate', asOfDate);
-    return requestJson(`/api/construction/ar/aging?${qs.toString()}`);
+    return requestTypedApi(
+      'GET /api/construction/ar/aging',
+      `/api/construction/ar/aging?${qs.toString()}`
+    );
   },
 
   listSalesReturns(
     outletId = 'OUTLET-HQ',
     salesOrderId?: string
-  ): Promise<{ salesReturns: SalesReturnDto[] }> {
+  ): Promise<PosApiEndpointMap['GET /api/construction/returns']['res']> {
     const qs = new URLSearchParams({ outletId });
     if (salesOrderId) qs.set('salesOrderId', salesOrderId);
-    return requestJson(`/api/construction/returns?${qs.toString()}`);
+    return requestTypedApi(
+      'GET /api/construction/returns',
+      `/api/construction/returns?${qs.toString()}`
+    );
   },
 
   createPartialSalesReturn(input: {
@@ -2366,10 +1784,9 @@ export const posTransport = {
     reason: string;
     items: SalesReturnItemInput[];
     overrideToken?: string | undefined;
-  }): Promise<{ salesReturn: SalesReturnDto }> {
+  }): Promise<PosApiEndpointMap['POST /api/construction/returns']['res']> {
     const { overrideToken, ...bodyPayload } = input;
-    return requestJson('/api/construction/returns', {
-      method: 'POST',
+    return requestTypedApi('POST /api/construction/returns', undefined, {
       ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
       body: JSON.stringify(bodyPayload),
     });
@@ -2382,10 +1799,9 @@ export const posTransport = {
     shiftId?: string;
     reason: string;
     overrideToken?: string | undefined;
-  }): Promise<{ reversal: SalesReturnDto }> {
+  }): Promise<PosApiEndpointMap['POST /api/construction/returns/reverse']['res']> {
     const { overrideToken, ...bodyPayload } = input;
-    return requestJson('/api/construction/returns/reverse', {
-      method: 'POST',
+    return requestTypedApi('POST /api/construction/returns/reverse', undefined, {
       ...(overrideToken ? { headers: { 'X-Rube-Override-Token': overrideToken } } : {}),
       body: JSON.stringify(bodyPayload),
     });
@@ -2394,49 +1810,46 @@ export const posTransport = {
   // ----------------------------------------------------------------------
   // Staff Mobile Barcode Scanner & Draft Product Intake Queue
   // ----------------------------------------------------------------------
-  getStaffScannerState(): Promise<StaffScannerStatePayloadDto> {
-    return requestJson('/api/staff-scanner/state');
+  getStaffScannerState(): Promise<PosApiEndpointMap['GET /api/staff-scanner/state']['res']> {
+    return requestTypedApi('GET /api/staff-scanner/state');
   },
 
   updateStaffScannerConfig(
     patch: Partial<StaffScannerConfigDto>
-  ): Promise<{ ok: true } & StaffScannerStatePayloadDto> {
-    return requestJson('/api/staff-scanner/config', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/staff-scanner/config']['res']> {
+    return requestTypedApi('POST /api/staff-scanner/config', undefined, {
       body: JSON.stringify(patch),
     });
   },
 
-  rotateStaffPairingCode(): Promise<{ ok: true } & StaffScannerStatePayloadDto> {
-    return requestJson('/api/staff-scanner/rotate-pairing', {
-      method: 'POST',
+  rotateStaffPairingCode(): Promise<
+    PosApiEndpointMap['POST /api/staff-scanner/rotate-pairing']['res']
+  > {
+    return requestTypedApi('POST /api/staff-scanner/rotate-pairing', undefined, {
       body: JSON.stringify({}),
     });
   },
 
   revokeStaffDevice(
     deviceId: string
-  ): Promise<{ ok: true; device: StaffPairedDeviceDto } & StaffScannerStatePayloadDto> {
-    return requestJson('/api/staff-scanner/devices/revoke', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/staff-scanner/devices/revoke']['res']> {
+    return requestTypedApi('POST /api/staff-scanner/devices/revoke', undefined, {
       body: JSON.stringify({ deviceId }),
     });
   },
 
   importStaffMasterCatalogCsv(
     csvText: string
-  ): Promise<
-    { ok: true; importedCount: number; totalCount: number } & StaffScannerStatePayloadDto
-  > {
-    return requestJson('/api/staff-scanner/master-catalog/import', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/staff-scanner/master-catalog/import']['res']> {
+    return requestTypedApi('POST /api/staff-scanner/master-catalog/import', undefined, {
       body: JSON.stringify({ csvText }),
     });
   },
 
-  clearStaffMasterCatalog(): Promise<{ ok: true } & StaffScannerStatePayloadDto> {
-    return requestJson('/api/staff-scanner/master-catalog/clear', {
-      method: 'POST',
+  clearStaffMasterCatalog(): Promise<
+    PosApiEndpointMap['POST /api/staff-scanner/master-catalog/clear']['res']
+  > {
+    return requestTypedApi('POST /api/staff-scanner/master-catalog/clear', undefined, {
       body: JSON.stringify({}),
     });
   },
@@ -2455,16 +1868,8 @@ export const posTransport = {
       receiveQtyMilli?: number;
       notes?: string;
     };
-  }): Promise<
-    {
-      ok: true;
-      draft: StaffProductDraftDto;
-      variant: CatalogVariantDetailDto;
-      imageSaveWarning?: string;
-    } & StaffScannerStatePayloadDto
-  > {
-    return requestJson('/api/staff-scanner/drafts/approve', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/staff-scanner/drafts/approve']['res']> {
+    return requestTypedApi('POST /api/staff-scanner/drafts/approve', undefined, {
       body: JSON.stringify(input),
     });
   },
@@ -2485,15 +1890,8 @@ export const posTransport = {
         notes?: string;
       }
     >
-  ): Promise<
-    {
-      ok: true;
-      approvedCount: number;
-      errors: Array<{ draftId: string; error: string }>;
-    } & StaffScannerStatePayloadDto
-  > {
-    return requestJson('/api/staff-scanner/drafts/approve-all', {
-      method: 'POST',
+  ): Promise<PosApiEndpointMap['POST /api/staff-scanner/drafts/approve-all']['res']> {
+    return requestTypedApi('POST /api/staff-scanner/drafts/approve-all', undefined, {
       body: JSON.stringify(overridesByDraftId ? { overridesByDraftId } : {}),
     });
   },
@@ -2501,18 +1899,18 @@ export const posTransport = {
   rejectStaffDraft(input: {
     draftId: string;
     reason?: string;
-  }): Promise<{ ok: true; draft: StaffProductDraftDto } & StaffScannerStatePayloadDto> {
-    return requestJson('/api/staff-scanner/drafts/reject', {
-      method: 'POST',
+  }): Promise<PosApiEndpointMap['POST /api/staff-scanner/drafts/reject']['res']> {
+    return requestTypedApi('POST /api/staff-scanner/drafts/reject', undefined, {
       body: JSON.stringify(input),
     });
   },
 
   deleteStaffDraft(
     draftId: string
-  ): Promise<{ ok: true; removed: boolean } & StaffScannerStatePayloadDto> {
-    return requestJson(`/api/staff-scanner/drafts/${encodeURIComponent(draftId)}`, {
-      method: 'DELETE',
-    });
+  ): Promise<PosApiEndpointMap['DELETE /api/staff-scanner/drafts/:draft_id']['res']> {
+    return requestTypedApi(
+      'DELETE /api/staff-scanner/drafts/:draft_id',
+      `/api/staff-scanner/drafts/${encodeURIComponent(draftId)}`
+    );
   },
 };

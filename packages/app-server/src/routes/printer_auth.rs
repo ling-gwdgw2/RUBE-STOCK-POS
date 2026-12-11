@@ -1,5 +1,12 @@
 //! Modular Axum Routes: Thermal Printer Hardware & PIN Session/Override Auth (`printer_auth.rs`).
 
+use crate::api_contracts::printer_auth::{
+    AuthMeResponseDto, HardwarePrintOutcomeDto, KickDrawerResponseDto, PinLoginResponseDto,
+    PrintCanvasRasterResponseDto, PrintRawResponseDto, PrinterConfigResponseDto,
+    PrinterDispatchResultDto, PrinterStateResponseDto, SavePrinterConfigResponseDto,
+    TestPrintResponseDto, WindowsPrintersListResponseDto,
+};
+use crate::api_contracts::OkResponseDto;
 use crate::auth_rbac::{
     check_pin_lockout, normalize_override_scope, AuthTokenPurpose,
 };
@@ -42,7 +49,7 @@ pub fn router() -> Router<Arc<AppState>> {
 async fn get_printer_config_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PrinterConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -54,18 +61,18 @@ async fn get_printer_config_handler(
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
     let cfg = state.get_printer_config();
-    Ok(Json(serde_json::json!({
-        "printerConfig": cfg,
-        "config": cfg,
-        "printers": list_installed_system_printers(),
-    })))
+    Ok(Json(PrinterConfigResponseDto {
+        printer_config: cfg.clone(),
+        config: cfg,
+        printers: list_installed_system_printers(),
+    }))
 }
 
 async fn save_printer_config_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<PrinterHardwareConfig>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<SavePrinterConfigResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -80,13 +87,17 @@ async fn save_printer_config_handler(
     let saved = state
         .save_printer_config(body, actor)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "printerConfig": saved, "config": saved })))
+    Ok(Json(SavePrinterConfigResponseDto {
+        ok: true,
+        printer_config: saved.clone(),
+        config: saved,
+    }))
 }
 
 async fn list_printers_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<WindowsPrintersListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let is_onboarded = state.ipc.is_system_onboarded().unwrap_or(true);
     if is_onboarded {
@@ -106,7 +117,7 @@ async fn list_printers_handler(
             .map_err(|e| ApiError::from_message(e, locale))?;
     }
     let printers = list_installed_system_printers();
-    Ok(Json(serde_json::json!({ "printers": printers })))
+    Ok(Json(WindowsPrintersListResponseDto { printers }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,18 +138,24 @@ async fn dispatch_bytes_to_configured_printer(
     state: &AppState,
     cfg: &PrinterHardwareConfig,
     raw_bytes: &[u8],
-) -> Result<serde_json::Value, String> {
+) -> Result<PrinterDispatchResultDto, String> {
     match cfg.mode {
-        PrinterHardwareMode::SimulatedMemory => Ok(serde_json::json!({
-            "transport": "SIMULATED_MEMORY",
-            "bytesWritten": raw_bytes.len(),
-            "dispatched": true,
-        })),
-        PrinterHardwareMode::BrowserPrintDialog => Ok(serde_json::json!({
-            "transport": "BROWSER_PRINT_DIALOG",
-            "bytesWritten": raw_bytes.len(),
-            "dispatched": false,
-        })),
+        PrinterHardwareMode::SimulatedMemory => Ok(PrinterDispatchResultDto {
+            transport: Some("SIMULATED_MEMORY"),
+            target: None,
+            printer_name: None,
+            bytes_written: raw_bytes.len(),
+            dispatched: true,
+            queued: None,
+        }),
+        PrinterHardwareMode::BrowserPrintDialog => Ok(PrinterDispatchResultDto {
+            transport: Some("BROWSER_PRINT_DIALOG"),
+            target: None,
+            printer_name: None,
+            bytes_written: raw_bytes.len(),
+            dispatched: false,
+            queued: None,
+        }),
         PrinterHardwareMode::LanTcp9100 => {
             let resolved_ip = state.validate_printer_tcp_target(&cfg.tcp_host, cfg.tcp_port)?;
             let host = resolved_ip.to_string();
@@ -149,12 +166,14 @@ async fn dispatch_bytes_to_configured_printer(
             })
             .await
             .map_err(|e| format!("Print worker join error: {e}"))??;
-            Ok(serde_json::json!({
-                "transport": "LAN_TCP_9100",
-                "target": format!("{}:{}", resolved_ip, cfg.tcp_port),
-                "bytesWritten": res.bytes_written,
-                "dispatched": true,
-            }))
+            Ok(PrinterDispatchResultDto {
+                transport: Some("LAN_TCP_9100"),
+                target: Some(format!("{}:{}", resolved_ip, cfg.tcp_port)),
+                printer_name: None,
+                bytes_written: res.bytes_written,
+                dispatched: true,
+                queued: None,
+            })
         }
         PrinterHardwareMode::WindowsRawUsb => {
             let name = cfg.windows_printer_name.clone();
@@ -165,12 +184,14 @@ async fn dispatch_bytes_to_configured_printer(
             })
             .await
             .map_err(|e| format!("Print worker join error: {e}"))??;
-            Ok(serde_json::json!({
-                "transport": "WINDOWS_RAW_USB",
-                "printerName": cfg.windows_printer_name,
-                "bytesWritten": written,
-                "dispatched": true,
-            }))
+            Ok(PrinterDispatchResultDto {
+                transport: Some("WINDOWS_RAW_USB"),
+                target: None,
+                printer_name: Some(cfg.windows_printer_name.clone()),
+                bytes_written: written,
+                dispatched: true,
+                queued: None,
+            })
         }
     }
 }
@@ -179,7 +200,7 @@ async fn print_raw_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<PrintRawBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PrintRawResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -248,15 +269,18 @@ async fn print_raw_handler(
     };
 
     if queued_by_spooler {
-        return Ok(Json(serde_json::json!({
-            "ok": true,
-            "queued": true,
-            "result": {
-                "dispatched": false,
-                "queued": true,
-                "bytesWritten": 0,
-            }
-        })));
+        return Ok(Json(PrintRawResponseDto {
+            ok: true,
+            queued: Some(true),
+            result: PrinterDispatchResultDto {
+                transport: None,
+                target: None,
+                printer_name: None,
+                bytes_written: 0,
+                dispatched: false,
+                queued: Some(true),
+            },
+        }));
     }
 
     let result = match dispatch_bytes_to_configured_printer(&state, &cfg, &raw_bytes).await {
@@ -268,7 +292,11 @@ async fn print_raw_handler(
             return Err(ApiError::from_message(e, locale));
         }
     };
-    Ok(Json(serde_json::json!({ "ok": true, "result": result })))
+    Ok(Json(PrintRawResponseDto {
+        ok: true,
+        queued: None,
+        result,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -286,7 +314,7 @@ async fn print_canvas_raster_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<PrintCanvasRasterBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PrintCanvasRasterResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -332,41 +360,44 @@ async fn print_canvas_raster_handler(
         PrinterHardwareMode::BrowserPrintDialog => "BROWSER_PRINT_DIALOG",
     };
     let hardware_outcome = if spool.status == SubmitPrintJobStatus::QueuedPaperOutOrCoverOpen {
-        serde_json::json!({
-            "dispatchedToHardware": false,
-            "queued": true,
-            "transportMode": transport_mode,
-            "bytesWritten": 0,
-        })
+        HardwarePrintOutcomeDto {
+            dispatched_to_hardware: false,
+            queued: Some(true),
+            transport_mode,
+            bytes_written: 0,
+            error_message: None,
+        }
     } else {
         match dispatch_bytes_to_configured_printer(&state, &cfg, &wire_bytes).await {
-            Ok(res) => serde_json::json!({
-                "dispatchedToHardware": true,
-                "transportMode": transport_mode,
-                "bytesWritten": res.get("bytesWritten").and_then(|v| v.as_u64()).unwrap_or(wire_byte_length as u64),
-            }),
+            Ok(res) => HardwarePrintOutcomeDto {
+                dispatched_to_hardware: true,
+                queued: None,
+                transport_mode,
+                bytes_written: res.bytes_written,
+                error_message: None,
+            },
             Err(err) => {
                 // R2-H01: Re-queue failed hardware dispatch back into the spooler for auto-flush on recovery
                 state.printer_spooler.requeue_failed_jobs(vec![spooled_record]);
                 spool.status = SubmitPrintJobStatus::QueuedPaperOutOrCoverOpen;
                 spool.pending_queue_length = state.printer_spooler.get_pending_queue_length();
-                serde_json::json!({
-                    "dispatchedToHardware": false,
-                    "queued": true,
-                    "transportMode": transport_mode,
-                    "bytesWritten": 0,
-                    "errorMessage": err,
-                })
+                HardwarePrintOutcomeDto {
+                    dispatched_to_hardware: false,
+                    queued: Some(true),
+                    transport_mode,
+                    bytes_written: 0,
+                    error_message: Some(err),
+                }
             }
         }
     };
-    Ok(Json(serde_json::json!({
-        "packetsCount": packets_count,
-        "maxPacketByteLength": max_packet_byte_length,
-        "wireByteLength": wire_byte_length,
-        "spoolResult": spool,
-        "hardwareOutcome": hardware_outcome,
-    })))
+    Ok(Json(PrintCanvasRasterResponseDto {
+        packets_count,
+        max_packet_byte_length,
+        wire_byte_length,
+        spool_result: spool,
+        hardware_outcome,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -379,7 +410,7 @@ async fn set_printer_state_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<PrinterReadyStateBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PrinterStateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -422,13 +453,13 @@ async fn set_printer_state_handler(
         }
     }
 
-    Ok(Json(serde_json::json!({
-        "ready": state.printer_spooler.is_printer_ready(),
-        "autoFlushedCount": flushed_succeeded,
-        "requeuedCount": requeued_failed,
-        "pendingQueueLength": state.printer_spooler.get_pending_queue_length(),
-        "flushErrors": flush_errors,
-    })))
+    Ok(Json(PrinterStateResponseDto {
+        ready: state.printer_spooler.is_printer_ready(),
+        auto_flushed_count: flushed_succeeded,
+        requeued_count: requeued_failed,
+        pending_queue_length: state.printer_spooler.get_pending_queue_length(),
+        flush_errors,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -442,7 +473,7 @@ async fn test_print_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<TestPrintBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<TestPrintResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -519,11 +550,14 @@ async fn test_print_handler(
         .printer_spooler
         .submit_print_job_with_record("MANUAL-TEST", "TEST-PRINT-001", rendered);
     let dispatch = if spool.status == SubmitPrintJobStatus::QueuedPaperOutOrCoverOpen {
-        serde_json::json!({
-            "dispatched": false,
-            "queued": true,
-            "bytesWritten": 0,
-        })
+        PrinterDispatchResultDto {
+            transport: None,
+            target: None,
+            printer_name: None,
+            bytes_written: 0,
+            dispatched: false,
+            queued: Some(true),
+        }
     } else {
         match dispatch_bytes_to_configured_printer(&state, &cfg, &wire).await {
             Ok(res) => res,
@@ -534,17 +568,17 @@ async fn test_print_handler(
         }
     };
 
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "spoolResult": spool,
-        "dispatch": dispatch,
-    })))
+    Ok(Json(TestPrintResponseDto {
+        ok: true,
+        spool_result: spool,
+        dispatch,
+    }))
 }
 
 async fn kick_drawer_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<KickDrawerResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -564,40 +598,44 @@ async fn kick_drawer_handler(
         PrinterHardwareMode::BrowserPrintDialog => "BROWSER_PRINT_DIALOG",
     };
     match dispatch_bytes_to_configured_printer(&state, &cfg, &ESC_POS_KICK_DRAWER).await {
-        Ok(dispatch) => Ok(Json(serde_json::json!({
-            "ok": true,
-            "dispatch": dispatch,
-            "outcome": {
-                "dispatchedToHardware": true,
-                "transportMode": transport_mode,
-                "bytesWritten": ESC_POS_KICK_DRAWER.len(),
+        Ok(dispatch) => Ok(Json(KickDrawerResponseDto {
+            ok: true,
+            dispatch: Some(dispatch),
+            outcome: HardwarePrintOutcomeDto {
+                dispatched_to_hardware: true,
+                queued: None,
+                transport_mode,
+                bytes_written: ESC_POS_KICK_DRAWER.len(),
+                error_message: None,
             },
-        }))),
-        Err(err) => Ok(Json(serde_json::json!({
-            "ok": false,
-            "outcome": {
-                "dispatchedToHardware": false,
-                "transportMode": transport_mode,
-                "bytesWritten": 0,
-                "errorMessage": err,
+        })),
+        Err(err) => Ok(Json(KickDrawerResponseDto {
+            ok: false,
+            dispatch: None,
+            outcome: HardwarePrintOutcomeDto {
+                dispatched_to_hardware: false,
+                queued: None,
+                transport_mode,
+                bytes_written: 0,
+                error_message: Some(err),
             },
-        }))),
+        })),
     }
 }
 
 async fn auth_me_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<AuthMeResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "authenticated": session_user.is_some(),
-        "user": session_user,
-        "enforceApiSessionAuth": state.enforce_api_session_auth,
-    })))
+    Ok(Json(AuthMeResponseDto {
+        authenticated: session_user.is_some(),
+        user: session_user,
+        enforce_api_session_auth: state.enforce_api_session_auth,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -615,7 +653,7 @@ async fn pin_login_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<PinLoginBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PinLoginResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let _guard = state.pin_auth_lock.lock().await;
     state
@@ -712,23 +750,23 @@ async fn pin_login_handler(
         .issue_auth_token_with_scope(&user.id, purpose, normalized_scope.as_deref())
         .map_err(|e| ApiError::from_message(e, locale))?;
 
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "user": user,
-        "token": token,
-        "sessionToken": token.clone(),
-        "overrideToken": if is_override { serde_json::Value::String(token) } else { serde_json::Value::Null },
-        "overrideScope": normalized_scope,
-        "purpose": if is_override { "OVERRIDE" } else { "SESSION" },
-        "expiresAtMs": expires_at_ms,
-        "expiresAt": format!("unix_ms:{expires_at_ms}"),
-    })))
+    Ok(Json(PinLoginResponseDto {
+        ok: true,
+        user,
+        token: token.clone(),
+        session_token: token.clone(),
+        override_token: if is_override { Some(token) } else { None },
+        override_scope: normalized_scope,
+        purpose: if is_override { "OVERRIDE" } else { "SESSION" },
+        expires_at_ms,
+        expires_at: format!("unix_ms:{expires_at_ms}"),
+    }))
 }
 
 async fn logout_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> Json<serde_json::Value> {
+) -> Json<OkResponseDto> {
     state.revoke_auth_token_from_headers(&headers);
-    Json(serde_json::json!({ "ok": true }))
+    Json(OkResponseDto::ok())
 }

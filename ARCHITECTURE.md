@@ -205,7 +205,7 @@ RUBE-STOCK-POS/
 │   │       │   ├── sales_shift.rs               ├── held_bills.rs              ├── qr_guest.rs
 │   │       │   ├── reports.rs                   ├── security_settings.rs       ├── construction_catalog_customer.rs
 │   │       │   ├── construction_docs_ar.rs      ├── cloud_outbox.rs            └── staff_scanner.rs
-│   │       └── runtime/                         # Legacy Node TS engine (คงไว้สำหรับ legacy `npm test`, ไม่รวมในไบนารีลูกค้า)
+│   │       └── lib.rs                           # Pure-Rust Single-Stack Core (ไม่มี Legacy TS runtime แล้ว)
 │   │
 │   ├── hal-drivers/                 # ไดรเวอร์ฮาร์ดแวร์ Native Rust (ไร้ PowerShell) + TS UI Helpers
 │   │   └── src/
@@ -242,8 +242,9 @@ RUBE-STOCK-POS/
 │   │       ├── staff_scanner_listener.rs # On-Demand `0.0.0.0:4175` HTTPS TLS 1.3 (tokio-rustls + hyper-util) + 3-Tier Lookup
 │   │       ├── cloud_sync.rs        # Opt-In Outbound-Only CloudSyncWorker + CloudEventPublisher
 │   │       ├── auto_update.rs       # `obfstr!` Ed25519 Manifest Verifier + Anti-Downgrade + Constant-Time SHA-256
-│   │       ├── bin/rube-pos-headless.rs # Standalone Headless Server Binary (~8.7 MB, ไม่มี WebView/Tauri)
-│   │       └── routes/              # 9 Modular Axum Route Handlers (112 UI Routes / 179 Endpoints):
+│   │       ├── bin/rube-pos-headless.rs # Standalone Headless Server Binary (~9.9 MB, ไม่มี WebView/Tauri)
+│   │       ├── api_contracts/       # Typed Rust HTTP Response DTOs + Deterministic TS Codegen (`api-routes.generated.ts`)
+│   │       └── routes/              # 10 Modular Axum Route Handlers (0 `serde_json::json!`, 100% Typed DTOs):
 │   │           ├── mod.rs           ├── onboarding_bootstrap.rs  ├── printer_auth.rs      ├── pos_checkout.rs
 │   │           ├── catalog_kds.rs   ├── warehouse_barcode.rs     ├── shift_reports_settings.rs
 │   │           ├── qr_cloud_update.rs ├── staff_scanner.rs       └── construction.rs
@@ -252,9 +253,8 @@ RUBE-STOCK-POS/
 │       ├── vite.config.mjs          # Vite 6 + Tailwind CSS v4 + `sourcemap: false` + Drop console/debugger
 │       └── src/
 │           ├── app/                 # React 19 Frontend (`App.tsx`, `styles.css`, `api/pos-transport.ts`, `i18n/`, `hooks/`, `utils/`, `components/`)
-│           ├── guest-app/           # Vanilla TS Guest Mobile Menu SPA (`npm run build:guest`)
-│           ├── staff-app/           # Staff Mobile Barcode Scanner SPA (`npm run build:staff`)
-│           └── server/              # Legacy Node HTTP server (เก็บไว้เฉพาะ legacy `npm test`, ไม่แพ็กในตัวติดตั้ง)
+│           ├── guest-app/           # Vanilla TS Guest Mobile Menu SPA + CSS (`npm run build:guest` -> `packages/app-server/assets/`)
+│           └── staff-app/           # Staff Mobile Barcode Scanner SPA (`npm run build:staff` -> `packages/app-server/assets/`)
 │
 ├── src-tauri/                       # Unified Tauri v2 Single-Binary Desktop Shell (`rube-stock-pos-desktop`)
 │   ├── Cargo.toml                   # อยู่ใน Root Cargo Workspace · ฝัง `rube-app-server` ตรง (ไม่เปิด `devtools`)
@@ -264,9 +264,9 @@ RUBE-STOCK-POS/
 │
 ├── apps/web-portal/                 # Public Portal + Owner Companion PWA (React + Vite -> Firebase Hosting)
 ├── firebase/                        # Firestore Rules (Fail-Closed), Indexes & Cloud Functions v2 (asia-southeast1)
-├── scripts/                         # `build-desktop-installer.ts`, `verify-pr-gatekeeping.mjs` (5 Rules),
+├── scripts/                         # `build-desktop-installer.ts`, `verify-pr-gatekeeping.mjs` (6 Rules),
 │                                    # `verify-binary-hardening.mjs`, `verify-schema-checksum.mjs`, `sign-release-manifest.ts`
-└── tests/                           # Legacy Node/TS Regression Tests (Phase 0–13, HIL, Property Invariants)
+└── tests/                           # Property Invariants, Golden JSON Parity, Frontend React 19 SSR/i18n, Client Printers/QR/NFC/A4 & Live Rust Black-Box E2E
 ```
 
 ---
@@ -546,7 +546,7 @@ sequenceDiagram
 ### 12.1 เครื่องมือที่ต้องติดตั้ง (Prerequisites)
 
 - **Rust Toolchain (`cargo`, `rustc` 1.80+ MSVC บน Windows หรือ GNU บน Linux)** — สำหรับพัฒนา/ทดสอบทุก Crate และคอมไพล์ไบนารีหลัก
-- **Node.js `>= 22.6.0`** — สำหรับ Build Vite React 19 UI, สคริปต์ตรวจสอบ Gatekeeping/Hardening, และรัน Legacy Regression Tests
+- **Node.js `>= 22.6.0`** — สำหรับ Build Vite React 19 UI, สคริปต์ตรวจสอบ Gatekeeping/Hardening, ชุดทดสอบ Frontend/Contract/Black-Box E2E และตัวติดตั้ง Windows
 - **Windows 10/11 + .NET Framework 4.x (`csc.exe`)** — ติดตั้งมากับ Windows อยู่แล้ว ใช้คอมไพล์ตัวติดตั้ง WPF ใน `npm run build:installer`
 - **Firebase CLI** — เฉพาะกรณีพัฒนา/Deploy `firebase/functions` หรือ `apps/web-portal`
 
@@ -560,25 +560,27 @@ sequenceDiagram
 | `npm run dev:ui` | เปิด Vite HMR Dev Server (`:5173`) พร้อม Proxy `/api` ไปที่ `rube-pos-headless` (`:4173`) |
 | `npm run build:ui` | คอมไพล์ Guest Bundle + Staff Bundle + ซิงก์เข้า `packages/app-server/assets/` อัตโนมัติ + React 19 Production Bundle (`sourcemap: false`) |
 | `npm run typecheck:ui` | ตรวจชนิดข้อมูล TypeScript ของ UI หลัก (`packages/ui-presentation/tsconfig.json`) |
-| `npm run test:rust` | รันชุดทดสอบ Rust ทั้ง Workspace (`cargo test --workspace` — **102 Tests** ครบทั้ง 6 Crates, 0 warnings) |
-| `npm run test:rust:blackbox` | รัน Black-Box HTTP E2E กับไบนารี `rube-pos-headless` จริงบน ephemeral port (`tests/e2e-integration/rust-headless-blackbox.test.ts`) |
+| `npm run sync:contracts` | รัน Rust Codegen เพื่อซิงก์ `packages/shared-contracts/src/api-routes.generated.ts` (`PosApiEndpointMap`) ให้ตรงกับ Rust `api_contracts/` |
+| `npm run test:rust` | รันชุดทดสอบ Pure-Rust ทั้ง Workspace (`cargo test --workspace` ครบทั้ง 6 Crates รวม WAL Soak & Cross-Profile HTTP, 0 warnings) |
+| `npm run test:rust:blackbox` | รัน Black-Box HTTP E2E กับไบนารี `rube-pos-headless` จริง (TH Hybrid + LA/LAK Construction B2B) |
 | `npm run build:desktop` | Build UI + คอมไพล์ Release Single Binary `target/release/rube-stock-pos-desktop.exe` |
 | `npm run build:headless` | คอมไพล์ Release Headless Binary `target/release/rube-pos-headless.exe` (~9.9 MB) |
 | `npm run build:installer` | สร้างตัวติดตั้ง Windows ครบชุด (`Setup.exe` ~7 MB ใช้ Win32 COM `IShellLinkW`, `AirGapped.msi`, `DesktopShell.exe`) ใน `dist-installer/` |
-| `npm run verify:pr-gatekeeping` | **บังคับรันก่อน PR:** ตรวจครบทั้ง 5 กฎ (0 Float/parseFloat, Rust↔TS Parity, 4 Migration SHA-256 Locks, SQLCipher Root/Member/Lock, Single-Binary IP Hardening) |
+| `npm run verify:pr-gatekeeping` | **บังคับรันก่อน PR:** ตรวจครบทั้ง 6 กฎ (0 Float/parseFloat, Rust↔TS + Generated Route Map, 4 Migration SHA-256 Locks, SQLCipher, Single-Binary IP Hardening + Embedded Assets, 0 `serde_json::json!` ใน Routes & 0 Legacy TS Backend) |
 | `npm run verify:schema` | ตรวจ SHA-256 + จำนวนตาราง/Immutable Triggers ครบทั้ง 4 Migrations (`0001` 34 ตาราง + 4 Triggers, `0002` 19 ตาราง + 10 Triggers, `0003` 4 ตาราง, `0004` 2 ตาราง + 2 Triggers) |
 | `npm run verify:hardening` | ตรวจ Production UI (0 `.map`), สแกนไบนารี Release (0 plaintext `obfstr!` secrets), รัน `--check-only` SQLCipher test, และตรวจ `dist-installer/` (0 `.ts`/`.js`/`.sql`/`.pdb`/`node.exe`) |
-| `npm test` | รันชุดทดสอบ Legacy Node/TS Regression Tests (**114 Tests** across 13 suites: Property Invariants + Phase 0–13 + HIL + Golden Contract Parity) |
+| `npm test` | รันชุดทดสอบ Fast Node.js (Property Invariants, Golden JSON Parity, Phase 0 Assembly, React 19 SSR/Zero-Thai AST i18n, Client Printers/QR/NFC/Barcode/A4/Release Packager) |
 | `npm run portal:dev` / `portal:build` | พัฒนา / Build เว็บพอร์ทัลและ Owner Companion PWA (`apps/web-portal`) |
 | `npm run test:firebase:unit` / `emulator` | ทดสอบ Firebase Functions v2 และ Firestore Security Rules |
 
-### 12.3 กฎ 5 ข้อของ PR Gatekeeping (`scripts/verify-pr-gatekeeping.mjs`)
+### 12.3 กฎ 6 ข้อของ PR Gatekeeping (`scripts/verify-pr-gatekeeping.mjs`)
 
 1. **Rule 1 — Zero Float & Mandatory `i128`/`BigInt` Math:** ห้ามมี `f32`/`f64` ใน `packages/**/*.rs` และ `src-tauri/src/**/*.rs` และห้ามมี `parseFloat()` ในไฟล์ `.ts`/`.tsx` ใต้ `packages/`, `apps/web-portal/src/` และ `firebase/functions/src/` พร้อมยืนยัน `round_div_i128` และ `roundDivBigInt`
-2. **Rule 2 — Cross-Language Contract Parity:** รักษาความตรงกันของ `MilliUnit`, `Satang`, `MicroBaht`, `BasisPoints`, `BusinessProfile`, `TaxMode`, `ComponentRole`, `ModifierMode` ระหว่าง Rust (`packages/shared-contracts/src/lib.rs`) และ TypeScript (`fixed-point.ts` / `ipc-commands.ts`)
-3. **Rule 3 — SQLite Schema Checksum Lock:** ห้ามแก้ไข `0001_initial_v3_1_schema.sql` (34 ตาราง + 4 Immutable Triggers, SHA-256 ล็อกตาย)
-4. **Rule 4 — Mandatory SQLCipher Static Encryption:** Root `Cargo.toml` ต้องเปิด `rusqlite` ด้วยฟีเจอร์ `bundled-sqlcipher` เท่านั้น (ห้ามใช้ `bundled` ธรรมดา)
-5. **Rule 5 — Single-Binary v4.0 IP Hardening & Embedded Asset Parity:** `src-tauri/Cargo.toml` ต้องฝัง `rube-app-server` และห้ามเปิด `devtools`, `src-tauri/src/main.rs` ต้องใช้ `rubeipc` และห้ามสปอว์น `node.exe`, `vite.config.mjs` ต้องตั้ง `sourcemap: false`, `build-desktop-installer.ts` ต้องไม่แพ็ก `node.exe` หรือ `start-pos-app.ts`, และไฟล์ใน `packages/app-server/assets/` ต้องตรง byte-for-byte กับผลลัพธ์ `build:guest` / `build:staff`
+2. **Rule 2 — Cross-Language & Generated HTTP Route Contract Parity:** รักษาความตรงกันของ `MilliUnit`, `Satang`, `MicroBaht`, `BasisPoints`, `BusinessProfile`, `TaxMode`, `ComponentRole`, `ModifierMode` ระหว่าง Rust และ TypeScript และบังคับให้มี `packages/shared-contracts/src/api-routes.generated.ts` (`PosApiEndpointMap`) ที่ถูกนำเข้าใช้งานโดย `packages/ui-presentation/src/app/api/pos-transport.ts`
+3. **Rule 3 — SQLite Schema Checksum Lock:** ห้ามแก้ไข `0001_initial_v3_1_schema.sql` (34 ตาราง + 4 Immutable Triggers, SHA-256 ล็อกตาย) และตรวจ SHA-256 ครบทั้ง 4 Migrations (`0001..0004`)
+4. **Rule 4 — Mandatory SQLCipher Static Encryption:** Root `Cargo.toml` ต้องเปิด `rusqlite` ด้วยฟีเจอร์ `bundled-sqlcipher` เท่านั้น (ห้ามใช้ `bundled` ธรรมดา) และตรวจ `Cargo.lock`
+5. **Rule 5 — Single-Binary v4.0 IP Hardening & Embedded Asset Parity:** `src-tauri/Cargo.toml` ต้องฝัง `rube-app-server` และห้ามเปิด `devtools`, `src-tauri/src/main.rs` ต้องใช้ `rubeipc` และห้ามสปอว์น `node.exe`, `vite.config.mjs` ต้องตั้ง `sourcemap: false`, `build-desktop-installer.ts` ต้องไม่แพ็ก `node.exe` หรือ `start-pos-app.ts`, และไฟล์ใน `packages/app-server/assets/` ต้องตรง byte-for-byte กับผลลัพธ์ `esbuild` จาก `guest-app/` และ `staff-app/`
+6. **Rule 6 — Zero Untyped `serde_json::json!` in Axum Routes & Pure-Rust Single-Stack Policy:** ห้ามใช้ `serde_json::json!(` ในไฟล์ `packages/app-server/src/routes/**/*.rs` (ต้องใช้ Typed DTO structs ใน `packages/app-server/src/api_contracts/` เท่านั้น) และห้ามมีไฟล์ `.ts`/`.tsx` ใน `packages/core-engine/src/runtime/`, `packages/ui-presentation/src/server/` หรือ `scripts/start-pos-app.ts`
 
 ### 12.4 แผนที่นำทางด่วน: "อยากแก้เรื่องนี้ ต้องไปไฟล์ไหน?"
 

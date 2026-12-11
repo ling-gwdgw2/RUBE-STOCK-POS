@@ -1,10 +1,9 @@
 {
   "name": "@rube-pos/cluster-gateway",
-  "version": "3.3.1",
+  "version": "4.0.0",
   "type": "module",
   "private": true,
   "dependencies": {
-    "@rube-pos/shared-contracts": "*",
-    "@rube-pos/core-engine": "*"
+    "@rube-pos/shared-contracts": "*"
   }
 }

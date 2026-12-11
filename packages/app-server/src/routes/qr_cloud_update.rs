@@ -1,7 +1,19 @@
 //! Modular Axum Routes: Guest QR Management, Cloud Companion & Signed Auto-Updates (`qr_cloud_update.rs`).
 
+use crate::api_contracts::qr_cloud_update::{
+    merge_qr_ordering_config_patch, CloudConfigUpdateResponseDto, CloudDisconnectApiResponseDto,
+    CloudFlushApiResponseDto, CloudOutboxListResponseDto, CloudPairingPollApiResponseDto,
+    CloudPairingStartApiResponseDto, CloudStatusResponseDto, CloudTestAlertApiResponseDto,
+    QrAcceptGuestOrderResponseDto, QrAckServiceCallResponseDto, QrBrandAssetResponseDto,
+    QrBrandPreviewResponseDto, QrGuestOrdersListResponseDto, QrNfcTagEntryDto,
+    QrNfcTagsResponseDto, QrOpenTableSessionResponseDto, QrOrderingConfigUpdateResponseDto,
+    QrOrderingStatusResponseDto, QrRejectGuestOrderResponseDto, QrRevokeTableSessionResponseDto,
+    QrServiceCallsListResponseDto, QrTableSessionsListResponseDto, UpdateApplyApiResponseDto,
+    UpdateCheckApiResponseDto,
+};
 use crate::auth_rbac::{
-    check_pin_lockout, is_privileged_role, resolve_profile_feature_flags,
+    check_pin_lockout, filter_server_kds_tickets_for_profile, is_privileged_role,
+    resolve_profile_feature_flags,
 };
 use crate::error_i18n::{ApiError, ApiResult};
 use crate::network_util::percent_encode_uri_component;
@@ -22,7 +34,7 @@ use rube_shared_contracts::ipc_commands::UserRole;
 use rube_shared_contracts::qr_ordering::{
     build_wifi_qr_payload, build_wifi_wsc_credential_bytes, encode_ndef_message_bytes,
     encode_ndef_uri_record_spec, GuestServiceCallStatus, NdefRawRecordSpec, NfcRecordLayout,
-    NfcTagChipType, NfcTagMode, QrGuestOrderStatus, QrOrderingConfigDto,
+    NfcTagChipType, NfcTagMode, QrGuestOrderStatus,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -83,7 +95,7 @@ async fn qr_status_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrOrderingStatusResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -111,7 +123,7 @@ async fn qr_status_handler(
     let status = state.guest_qr.get_runtime_status(Some(&config));
     let can_view_wifi_password = (!state.enforce_api_session_auth && session_user.is_none())
         || is_privileged_role(session_user.as_ref().map(|u| u.role));
-    let wifi_qr = if config.wifi_ssid.trim().is_empty() || !can_view_wifi_password {
+    let wifi_qr_payload = if config.wifi_ssid.trim().is_empty() || !can_view_wifi_password {
         String::new()
     } else {
         build_wifi_qr_payload(&config.wifi_ssid, &config.wifi_password, config.wifi_security)
@@ -123,20 +135,20 @@ async fn qr_status_handler(
         .ipc
         .list_table_qr_sessions(outlet_id, Some(&status.base_url))
         .unwrap_or_default();
-    let guest_orders = state.ipc.list_guest_orders(outlet_id).unwrap_or_default();
+    let orders = state.ipc.list_guest_orders(outlet_id).unwrap_or_default();
     let service_calls = state
         .ipc
         .list_guest_service_calls(outlet_id)
         .unwrap_or_default();
 
-    Ok(Json(serde_json::json!({
-        "config": config,
-        "status": status,
-        "wifiQrPayload": wifi_qr,
-        "tableSessions": table_sessions,
-        "orders": guest_orders,
-        "serviceCalls": service_calls,
-    })))
+    Ok(Json(QrOrderingStatusResponseDto {
+        config,
+        status,
+        wifi_qr_payload,
+        table_sessions,
+        orders,
+        service_calls,
+    }))
 }
 
 fn can_view_wifi_secrets(state: &AppState, role: Option<UserRole>) -> bool {
@@ -148,7 +160,7 @@ async fn qr_update_config_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(patch): Json<serde_json::Value>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrOrderingConfigUpdateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -170,21 +182,9 @@ async fn qr_update_config_handler(
         .ipc
         .get_qr_ordering_config()
         .unwrap_or_default();
-    let mut outlet_id = state.default_outlet_id.clone();
-    let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| serde_json::json!({}));
-    if let (Some(dst), Some(src)) = (merged.as_object_mut(), patch.as_object()) {
-        for (k, v) in src {
-            if k == "outletId" {
-                if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                    outlet_id = s.to_string();
-                }
-                continue;
-            }
-            dst.insert(k.clone(), v.clone());
-        }
-    }
-    let body: QrOrderingConfigDto = serde_json::from_value(merged)
-        .map_err(|e| ApiError::from_message(format!("HTTP 400 Invalid QR config patch: {e}"), locale))?;
+    let (body, outlet_id) =
+        merge_qr_ordering_config_patch(&current, &patch, &state.default_outlet_id)
+            .map_err(|e| ApiError::from_message(e, locale))?;
     let config = state
         .ipc
         .update_qr_ordering_config(body, actor)
@@ -194,12 +194,12 @@ async fn qr_update_config_handler(
         .ipc
         .list_table_qr_sessions(&outlet_id, Some(&status.base_url))
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "config": config,
-        "status": status,
-        "tableSessions": table_sessions,
-    })))
+    Ok(Json(QrOrderingConfigUpdateResponseDto {
+        ok: true,
+        config,
+        status,
+        table_sessions,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,7 +215,7 @@ async fn qr_nfc_tags_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrNfcTagsResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -253,7 +253,7 @@ async fn qr_nfc_tags_handler(
         &config.wifi_password,
         config.wifi_security,
     );
-    let wifi_only_wsc_b64 = if wsc_bytes.is_empty() {
+    let wifi_only_wsc_base64 = if wsc_bytes.is_empty() {
         None
     } else {
         Some(STANDARD.encode(&wsc_bytes))
@@ -294,33 +294,33 @@ async fn qr_nfc_tags_handler(
         }
         let ndef_bytes = encode_ndef_message_bytes(&records);
         let fits = ndef_bytes.len() <= usable_bytes;
-        tags.push(serde_json::json!({
-            "tableLabel": label,
-            "nfcMenuUrl": nfc_url,
-            "nfcTagMode": mode,
-            "nfcRecordLayout": layout,
-            "nfcChipType": chip,
-            "hasActiveSignedSession": active_sess.is_some(),
-            "ndefBytesLength": ndef_bytes.len(),
-            "usableChipBytes": usable_bytes,
-            "fitsSelectedChip": fits,
-            "ndefMessageBase64": STANDARD.encode(&ndef_bytes),
-        }));
+        tags.push(QrNfcTagEntryDto {
+            table_label: label.clone(),
+            nfc_menu_url: nfc_url,
+            nfc_tag_mode: mode,
+            nfc_record_layout: layout,
+            nfc_chip_type: chip,
+            has_active_signed_session: active_sess.is_some(),
+            ndef_bytes_length: ndef_bytes.len(),
+            usable_chip_bytes: usable_bytes,
+            fits_selected_chip: fits,
+            ndef_message_base64: STANDARD.encode(&ndef_bytes),
+        });
     }
 
-    Ok(Json(serde_json::json!({
-        "config": config,
-        "status": status,
-        "wifiOnlyWscBase64": wifi_only_wsc_b64,
-        "tags": tags,
-    })))
+    Ok(Json(QrNfcTagsResponseDto {
+        config,
+        status,
+        wifi_only_wsc_base64,
+        tags,
+    }))
 }
 
 async fn qr_brand_asset_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<BrandAssetBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrBrandAssetResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -350,15 +350,15 @@ async fn qr_brand_asset_handler(
         .ipc
         .list_table_qr_sessions(outlet_id, Some(&status.base_url))
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "kind": body.kind.to_ascii_uppercase(),
-        "filename": filename,
-        "imageUrl": image_url,
-        "config": config,
-        "status": status,
-        "tableSessions": table_sessions,
-    })))
+    Ok(Json(QrBrandAssetResponseDto {
+        ok: true,
+        kind: body.kind.to_ascii_uppercase(),
+        filename,
+        image_url,
+        config,
+        status,
+        table_sessions,
+    }))
 }
 
 async fn qr_brand_preview_get_handler(
@@ -420,7 +420,7 @@ async fn qr_brand_preview_post_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<BrandPreviewPostBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrBrandPreviewResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -441,14 +441,14 @@ async fn qr_brand_preview_post_handler(
             body.brand_theme.as_ref(),
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "html": html })))
+    Ok(Json(QrBrandPreviewResponseDto { ok: true, html }))
 }
 
 async fn list_table_sessions_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrTableSessionsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -469,7 +469,7 @@ async fn list_table_sessions_handler(
         .ipc
         .list_table_qr_sessions(outlet_id, Some(&status.base_url))
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "sessions": sessions })))
+    Ok(Json(QrTableSessionsListResponseDto { sessions }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -484,7 +484,7 @@ async fn open_table_session_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<OpenTableSessionBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrOpenTableSessionResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -530,12 +530,12 @@ async fn open_table_session_handler(
         .ipc
         .list_table_qr_sessions(&outlet_id, Some(&status.base_url))
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "session": session,
-        "tableSessions": table_sessions,
-        "qrUrl": qr_url,
-    })))
+    Ok(Json(QrOpenTableSessionResponseDto {
+        ok: true,
+        session,
+        table_sessions,
+        qr_url,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -549,7 +549,7 @@ async fn revoke_table_session_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<RevokeTableSessionBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrRevokeTableSessionResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -578,19 +578,19 @@ async fn revoke_table_session_handler(
         .ipc
         .list_table_qr_sessions(outlet_id, Some(&status.base_url))
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "revoked": revoked,
-        "revokedCount": if revoked { 1 } else { 0 },
-        "tableSessions": table_sessions,
-    })))
+    Ok(Json(QrRevokeTableSessionResponseDto {
+        ok: true,
+        revoked,
+        revoked_count: if revoked { 1 } else { 0 },
+        table_sessions,
+    }))
 }
 
 async fn list_guest_orders_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrGuestOrdersListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -632,14 +632,14 @@ async fn list_guest_orders_handler(
         .iter()
         .filter(|c| c.status == GuestServiceCallStatus::Pending)
         .count();
-    Ok(Json(serde_json::json!({
-        "orders": orders,
-        "pendingCount": pending_count,
-        "tableSessions": table_sessions,
-        "status": status,
-        "serviceCalls": service_calls,
-        "pendingServiceCallsCount": pending_service_calls_count,
-    })))
+    Ok(Json(QrGuestOrdersListResponseDto {
+        orders,
+        pending_count,
+        table_sessions,
+        status,
+        service_calls,
+        pending_service_calls_count,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -655,7 +655,7 @@ async fn accept_guest_order_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<AcceptGuestOrderBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrAcceptGuestOrderResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -698,19 +698,24 @@ async fn accept_guest_order_handler(
         .ipc
         .list_guest_orders(outlet_id)
         .unwrap_or_default();
-    let mut payload = serde_json::json!({
-        "ok": true,
-        "orders": orders,
-        "result": &res,
-    });
-    if let (Some(dst), Ok(serde_json::Value::Object(src))) =
-        (payload.as_object_mut(), serde_json::to_value(&res))
-    {
-        for (k, v) in src {
-            dst.insert(k, v);
-        }
-    }
-    Ok(Json(payload))
+    let held_bills = state.ipc.list_held_bills(outlet_id).unwrap_or_default();
+    let active_profile = state
+        .ipc
+        .get_verified_business_profile_mode()
+        .unwrap_or(rube_shared_contracts::ipc_commands::BusinessProfile::Hybrid);
+    let kds_raw = state
+        .ipc
+        .list_kitchen_orders_all_stations(outlet_id, false)
+        .unwrap_or_default();
+    let kds_tickets = filter_server_kds_tickets_for_profile(kds_raw, active_profile);
+    Ok(Json(QrAcceptGuestOrderResponseDto {
+        ok: true,
+        orders,
+        held_bills,
+        kds_tickets,
+        flattened: res.clone(),
+        result: res,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -725,7 +730,7 @@ async fn reject_guest_order_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<RejectGuestOrderBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrRejectGuestOrderResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -754,14 +759,19 @@ async fn reject_guest_order_handler(
             actor_id,
         )
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "order": order })))
+    let orders = state.ipc.list_guest_orders(outlet_id).unwrap_or_default();
+    Ok(Json(QrRejectGuestOrderResponseDto {
+        ok: true,
+        order,
+        orders,
+    }))
 }
 
 async fn list_service_calls_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrServiceCallsListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -778,11 +788,11 @@ async fn list_service_calls_handler(
         .map(String::as_str)
         .unwrap_or(&state.default_outlet_id);
     let _open_only = q.get("openOnly").map(|v| v != "0").unwrap_or(true);
-    let calls = state
+    let service_calls = state
         .ipc
         .list_guest_service_calls(outlet_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "serviceCalls": calls })))
+    Ok(Json(QrServiceCallsListResponseDto { service_calls }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -796,7 +806,7 @@ async fn ack_service_call_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<AckServiceCallBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<QrAckServiceCallResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -824,7 +834,15 @@ async fn ack_service_call_handler(
         .ipc
         .acknowledge_guest_service_call(outlet_id, &body.call_id, actor_id, actor_name)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "call": call })))
+    let service_calls = state
+        .ipc
+        .list_guest_service_calls(outlet_id)
+        .unwrap_or_default();
+    Ok(Json(QrAckServiceCallResponseDto {
+        ok: true,
+        call,
+        service_calls,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -834,7 +852,7 @@ async fn ack_service_call_handler(
 async fn cloud_status_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudStatusResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -850,17 +868,17 @@ async fn cloud_status_handler(
         .engine
         .list_cloud_recent_outbox(50)
         .unwrap_or_default();
-    Ok(Json(serde_json::json!({
-        "status": status,
-        "recentOutbox": recent_outbox,
-    })))
+    Ok(Json(CloudStatusResponseDto {
+        status,
+        recent_outbox,
+    }))
 }
 
 async fn cloud_config_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<UpdateCloudConfigInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudConfigUpdateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -883,14 +901,18 @@ async fn cloud_config_handler(
         .cloud_worker
         .get_status()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "config": config, "status": status })))
+    Ok(Json(CloudConfigUpdateResponseDto {
+        ok: true,
+        config,
+        status,
+    }))
 }
 
 async fn cloud_outbox_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudOutboxListResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -903,13 +925,13 @@ async fn cloud_outbox_handler(
         .engine
         .list_cloud_recent_outbox(limit)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "records": records })))
+    Ok(Json(CloudOutboxListResponseDto { records }))
 }
 
 async fn cloud_pairing_start_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudPairingStartApiResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -937,7 +959,7 @@ async fn cloud_pairing_start_handler(
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
         .unwrap_or_else(|| "HYBRID".to_string());
-    let started = state
+    let pairing = state
         .cloud_worker
         .start_qr_pairing(
             &settings.store_name,
@@ -948,13 +970,21 @@ async fn cloud_pairing_start_handler(
         )
         .await
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "pairing": started })))
+    let status = state
+        .cloud_worker
+        .get_status()
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    Ok(Json(CloudPairingStartApiResponseDto {
+        ok: true,
+        pairing,
+        status,
+    }))
 }
 
 async fn cloud_pairing_poll_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudPairingPollApiResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -967,14 +997,21 @@ async fn cloud_pairing_poll_handler(
         .poll_qr_pairing(session_user.as_ref().map(|u| u.id.as_str()))
         .await
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let status = state.cloud_worker.get_status().ok();
-    Ok(Json(serde_json::json!({ "ok": true, "poll": poll, "status": status })))
+    let status = state
+        .cloud_worker
+        .get_status()
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    Ok(Json(CloudPairingPollApiResponseDto {
+        ok: true,
+        poll,
+        status,
+    }))
 }
 
 async fn cloud_flush_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudFlushApiResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -987,8 +1024,16 @@ async fn cloud_flush_handler(
         .flush_pending_once()
         .await
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let status = state.cloud_worker.get_status().ok();
-    Ok(Json(serde_json::json!({ "ok": true, "result": result, "status": status })))
+    let status = state
+        .cloud_worker
+        .get_status()
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    Ok(Json(CloudFlushApiResponseDto {
+        ok: true,
+        flush_result: result.clone(),
+        result,
+        status,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1001,7 +1046,7 @@ async fn cloud_test_alert_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<TestAlertBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudTestAlertApiResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1022,17 +1067,22 @@ async fn cloud_test_alert_handler(
         .send_test_alert(outlet_id, req_name)
         .await
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "enqueued": enqueued,
-        "flushResult": flush_result,
-    })))
+    let status = state
+        .cloud_worker
+        .get_status()
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    Ok(Json(CloudTestAlertApiResponseDto {
+        ok: true,
+        enqueued,
+        flush_result,
+        status,
+    }))
 }
 
 async fn cloud_disconnect_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<CloudDisconnectApiResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1045,7 +1095,7 @@ async fn cloud_disconnect_handler(
         .disconnect_and_revoke(session_user.as_ref().map(|u| u.id.as_str()))
         .await
         .map_err(|e| ApiError::from_message(e, locale))?;
-    Ok(Json(serde_json::json!({ "ok": true, "status": status })))
+    Ok(Json(CloudDisconnectApiResponseDto { ok: true, status }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1058,7 +1108,7 @@ async fn update_check_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpdateCheckBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpdateCheckApiResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1071,13 +1121,16 @@ async fn update_check_handler(
         .check_for_updates(body.feed_url.as_deref())
         .await
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let status = state.cloud_worker.get_status().ok();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "checkResult": res,
-        "result": res,
-        "status": status,
-    })))
+    let status = state
+        .cloud_worker
+        .get_status()
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    Ok(Json(UpdateCheckApiResponseDto {
+        ok: true,
+        check_result: res.clone(),
+        result: res,
+        status,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1093,7 +1146,7 @@ async fn update_apply_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<UpdateApplyBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<UpdateApplyApiResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -1158,11 +1211,14 @@ async fn update_apply_handler(
         .download_and_apply_update(&owner.id, body.feed_url.as_deref(), body.dry_run.unwrap_or(false))
         .await
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let status = state.cloud_worker.get_status().ok();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "applyResult": res,
-        "result": res,
-        "status": status,
-    })))
+    let status = state
+        .cloud_worker
+        .get_status()
+        .map_err(|e| ApiError::from_message(e, locale))?;
+    Ok(Json(UpdateApplyApiResponseDto {
+        ok: true,
+        apply_result: res.clone(),
+        result: res,
+        status,
+    }))
 }

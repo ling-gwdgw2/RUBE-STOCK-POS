@@ -1,5 +1,13 @@
 //! Modular Axum Routes: Desktop Management & Approval for Staff Mobile Barcode Scanner (`staff_scanner.rs`).
 
+use crate::api_contracts::staff_scanner::{
+    StaffScannerApproveAllResponseDto, StaffScannerApproveDraftResponseDto,
+    StaffScannerApproveDraftResultDto, StaffScannerDeleteDraftResponseDto,
+    StaffScannerDraftErrorDto, StaffScannerImportCsvResponseDto, StaffScannerOkStateResponseDto,
+    StaffScannerRejectDraftResponseDto, StaffScannerRevokeDeviceResponseDto,
+    StaffScannerStateResponseDto,
+};
+use crate::api_contracts::ApiErrorBodyDto;
 use crate::auth_rbac::is_server_variant_in_profile;
 use crate::error_i18n::{localize_server_message, ApiError, ApiResult};
 use crate::network_util::{percent_decode_uri_component, percent_encode_uri_component};
@@ -76,7 +84,7 @@ fn disambiguate_auto_sku(base_sku: &str, existing_upper: &HashSet<String>) -> St
     format!("{base}-{}", epoch_millis_now() % 10_000)
 }
 
-fn build_state_response(state: &AppState) -> serde_json::Value {
+fn build_state_response(state: &AppState) -> StaffScannerStateResponseDto {
     let config = state.engine.get_staff_scanner_config().unwrap_or_default();
     let status = state.staff_scanner.get_runtime_status(Some(&config));
     let devices = state.engine.list_staff_devices().unwrap_or_default();
@@ -109,14 +117,14 @@ fn build_state_response(state: &AppState) -> serde_json::Value {
         })
         .collect();
 
-    serde_json::json!({
-        "config": config,
-        "status": status,
-        "devices": devices,
-        "drafts": drafts,
-        "pendingCount": state.engine.get_staff_pending_drafts_count().unwrap_or(0),
-        "masterDictionaryCount": state.engine.get_staff_master_dictionary_count().unwrap_or(0),
-    })
+    StaffScannerStateResponseDto {
+        config,
+        status,
+        devices,
+        drafts,
+        pending_count: state.engine.get_staff_pending_drafts_count().unwrap_or(0),
+        master_dictionary_count: state.engine.get_staff_master_dictionary_count().unwrap_or(0),
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -140,7 +148,7 @@ fn approve_single_draft(
     actor_user_id: &str,
     locale: LocaleCode,
     overrides: Option<&ApproveDraftOverrides>,
-) -> Result<serde_json::Value, String> {
+) -> Result<StaffScannerApproveDraftResultDto, String> {
     let barcode_lock = normalize_key(Some(&draft.barcode));
     {
         let mut drafts_set = state
@@ -162,7 +170,7 @@ fn approve_single_draft(
         }
     }
 
-    let result = (|| -> Result<serde_json::Value, String> {
+    let result = (|| -> Result<StaffScannerApproveDraftResultDto, String> {
         let fresh = state
             .engine
             .get_staff_draft_by_id(&draft.draft_id, None)?
@@ -492,17 +500,8 @@ fn approve_single_draft(
             }
         }
 
-        let upserted_val = serde_json::to_value(&upserted).unwrap_or_else(|_| serde_json::json!({}));
-        let hydrated = state
-            .media
-            .hydrate_catalog_variant_values(vec![upserted_val])
-            .into_iter()
-            .next()
-            .unwrap_or(serde_json::Value::Null);
-        let approved_img_url = hydrated
-            .get("imageUrl")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
+        let hydrated = state.media.hydrate_catalog_variant(upserted);
+        let approved_img_url = hydrated.image_url.clone();
 
         if let Ok(Some(finalized)) = state
             .ipc
@@ -511,14 +510,11 @@ fn approve_single_draft(
             updated_draft = finalized;
         }
 
-        let mut out = serde_json::json!({
-            "draft": updated_draft,
-            "variant": hydrated,
-        });
-        if let Some(warn) = image_save_warning {
-            out["imageSaveWarning"] = serde_json::Value::String(warn);
-        }
-        Ok(out)
+        Ok(StaffScannerApproveDraftResultDto {
+            draft: updated_draft,
+            variant: hydrated,
+            image_save_warning,
+        })
     })();
 
     if let Ok(mut drafts_set) = state.staff_approvals_in_flight_drafts.lock() {
@@ -568,7 +564,7 @@ async fn serve_draft_image_handler(
             .into_response(),
         _ => (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "Draft image not found" })),
+            Json(ApiErrorBodyDto::new("Draft image not found")),
         )
             .into_response(),
     }
@@ -577,7 +573,7 @@ async fn serve_draft_image_handler(
 async fn get_state_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerStateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -599,7 +595,7 @@ async fn update_config_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(mut body): Json<UpdateStaffScannerConfigInput>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerOkStateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     state
         .ensure_seeded_if_appropriate()
@@ -622,15 +618,16 @@ async fn update_config_handler(
         .update_staff_scanner_config(body)
         .map_err(|e| ApiError::from_message(e, locale))?;
     let _ = state.staff_scanner.sync_with_config(&cfg).await;
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    Ok(Json(resp))
+    Ok(Json(StaffScannerOkStateResponseDto {
+        ok: true,
+        state: build_state_response(&state),
+    }))
 }
 
 async fn rotate_pairing_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerOkStateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -642,9 +639,10 @@ async fn rotate_pairing_handler(
         .engine
         .rotate_staff_pairing_code()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    Ok(Json(resp))
+    Ok(Json(StaffScannerOkStateResponseDto {
+        ok: true,
+        state: build_state_response(&state),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -657,7 +655,7 @@ async fn revoke_device_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<RevokeDeviceBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerRevokeDeviceResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -669,10 +667,11 @@ async fn revoke_device_handler(
         .engine
         .revoke_staff_device(body.device_id.as_deref().unwrap_or(""))
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    resp["device"] = serde_json::to_value(device).unwrap_or(serde_json::Value::Null);
-    Ok(Json(resp))
+    Ok(Json(StaffScannerRevokeDeviceResponseDto {
+        ok: true,
+        device,
+        state: build_state_response(&state),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -685,7 +684,7 @@ async fn import_master_csv_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ImportCsvBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerImportCsvResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -707,17 +706,18 @@ async fn import_master_csv_handler(
         .engine
         .import_staff_master_catalog_csv(&csv)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    resp["importedCount"] = import_res.imported_count.into();
-    resp["totalCount"] = import_res.total_count.into();
-    Ok(Json(resp))
+    Ok(Json(StaffScannerImportCsvResponseDto {
+        ok: true,
+        imported_count: import_res.imported_count,
+        total_count: import_res.total_count,
+        state: build_state_response(&state),
+    }))
 }
 
 async fn clear_master_csv_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerOkStateResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -729,9 +729,10 @@ async fn clear_master_csv_handler(
         .engine
         .clear_staff_master_catalog()
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    Ok(Json(resp))
+    Ok(Json(StaffScannerOkStateResponseDto {
+        ok: true,
+        state: build_state_response(&state),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -745,7 +746,7 @@ async fn approve_draft_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ApproveDraftBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerApproveDraftResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -773,14 +774,13 @@ async fn approve_draft_handler(
         .unwrap_or("USR-OWNER-01");
     let approved = approve_single_draft(&state, &draft, actor, locale, body.overrides.as_ref())
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut resp = build_state_response(&state);
-    if let (Some(dst), Some(src)) = (resp.as_object_mut(), approved.as_object()) {
-        dst.insert("ok".into(), true.into());
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
-    }
-    Ok(Json(resp))
+    Ok(Json(StaffScannerApproveDraftResponseDto {
+        ok: true,
+        draft: approved.draft,
+        variant: approved.variant,
+        image_save_warning: approved.image_save_warning,
+        state: build_state_response(&state),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -793,7 +793,7 @@ async fn approve_all_drafts_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<ApproveAllBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerApproveAllResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -819,21 +819,22 @@ async fn approve_all_drafts_handler(
         .map(|u| u.id.as_str())
         .unwrap_or("USR-OWNER-01");
     let mut approved_count = 0usize;
-    let mut errors: Vec<serde_json::Value> = Vec::new();
+    let mut errors: Vec<StaffScannerDraftErrorDto> = Vec::new();
     for draft in &pending {
         match approve_single_draft(&state, draft, actor, locale, overrides_map.get(&draft.draft_id)) {
             Ok(_) => approved_count += 1,
-            Err(err) => errors.push(serde_json::json!({
-                "draftId": draft.draft_id,
-                "error": localize_server_message(&err, locale),
-            })),
+            Err(err) => errors.push(StaffScannerDraftErrorDto {
+                draft_id: draft.draft_id.clone(),
+                error: localize_server_message(&err, locale),
+            }),
         }
     }
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    resp["approvedCount"] = approved_count.into();
-    resp["errors"] = serde_json::Value::Array(errors);
-    Ok(Json(resp))
+    Ok(Json(StaffScannerApproveAllResponseDto {
+        ok: true,
+        approved_count,
+        errors,
+        state: build_state_response(&state),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -847,7 +848,7 @@ async fn reject_draft_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<RejectDraftBody>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerRejectDraftResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -878,17 +879,18 @@ async fn reject_draft_handler(
         .engine
         .mark_staff_draft_rejected(&draft_id, actor, body.reason.as_deref())
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    resp["draft"] = serde_json::to_value(draft).unwrap_or(serde_json::Value::Null);
-    Ok(Json(resp))
+    Ok(Json(StaffScannerRejectDraftResponseDto {
+        ok: true,
+        draft,
+        state: build_state_response(&state),
+    }))
 }
 
 async fn delete_draft_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     AxumPath(raw_draft_id): AxumPath<String>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<StaffScannerDeleteDraftResponseDto>> {
     let locale = state.get_safe_request_locale(&headers);
     let session_user = state
         .resolve_session_user(&headers)
@@ -915,8 +917,9 @@ async fn delete_draft_handler(
         .engine
         .delete_staff_draft(&draft_id)
         .map_err(|e| ApiError::from_message(e, locale))?;
-    let mut resp = build_state_response(&state);
-    resp["ok"] = true.into();
-    resp["removed"] = removed.into();
-    Ok(Json(resp))
+    Ok(Json(StaffScannerDeleteDraftResponseDto {
+        ok: true,
+        removed,
+        state: build_state_response(&state),
+    }))
 }
