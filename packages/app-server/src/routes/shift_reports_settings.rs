@@ -1296,9 +1296,12 @@ async fn post_ups_state_handler(
         battery_charge_percent: body.battery_charge_percent,
         estimated_runtime_seconds: runtime_secs,
     };
-    let next_state = tokio::task::spawn_blocking(move || ups_mon.handle_hid_power_report(report))
-        .await
-        .map_err(|e| ApiError::from_message(format!("HTTP 500 UPS state worker error: {e}"), locale))?;
+    let next_state =
+        tokio::task::spawn_blocking(move || ups_mon.handle_manual_override_report(report))
+            .await
+            .map_err(|e| {
+                ApiError::from_message(format!("HTTP 500 UPS state worker error: {e}"), locale)
+            })?;
     let new_ckpts = state.ups_monitor.get_emergency_checkpoint_count();
     let event = UpsPowerStateEvent {
         ac_present: body.ac_present,

@@ -1190,7 +1190,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
       const res = await posTransport.executePrepBuild({
         outletId,
         compositeVariantId: prepVariantId,
-        buildQtyMilli: qtyMilli,
+        builtQtyMilli: qtyMilli,
         performedByUserId: currentUser.id,
       });
       await onRefreshState();
@@ -1620,6 +1620,7 @@ export const WarehouseWorkspace: React.FC<WarehouseWorkspaceProps> = ({
         handleReceivePo={handleReceivePo}
         isLaos={isLaos}
         lastReceivedPoBatch={lastReceivedPoBatch}
+        onRefreshState={onRefreshState}
         onToast={onToast}
         poHistory={poHistory}
         poLandedCosts={poLandedCosts}

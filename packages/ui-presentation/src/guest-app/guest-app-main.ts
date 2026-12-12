@@ -41,6 +41,7 @@ const lastRenderSigs = {
   brandStory: '',
   ordersData: '',
   themeSig: '',
+  cartSheet: '',
 };
 
 const state: GuestAppState = {
@@ -1338,6 +1339,7 @@ function reconcileCartWithMenu() {
 function openCartSheet() {
   if (!state.menu || isOrderingLocked()) return;
   state.cartError = '';
+  lastRenderSigs.cartSheet = '';
   reconcileCartWithMenu();
   renderCartSheet();
   openDialogSheet(document.getElementById('cartSheetBackdrop'));
@@ -1346,10 +1348,11 @@ function openCartSheet() {
 
 function closeCartSheet() {
   state.cartError = '';
+  lastRenderSigs.cartSheet = '';
   void closeDialogSheet(document.getElementById('cartSheetBackdrop'));
 }
 
-function renderCartSheet() {
+function renderCartSheet(forceRender?: boolean) {
   const container = document.getElementById('cartSheetContent');
   if (!container || !state.menu) return;
   reconcileCartWithMenu();
@@ -1358,6 +1361,34 @@ function renderCartSheet() {
   const orderingLocked = isOrderingLocked();
   const unavailableCount = state.cart.filter(function (l) { return Boolean(l.unavailable); }).length;
   const subtotal = state.cart.reduce(function (s, l) { return s + computeCartLineTotalSatang(l); }, 0);
+  const cartSheetSig = JSON.stringify({
+    lang: state.lang,
+    submitting: state.submitting,
+    cartError: state.cartError,
+    isLockedTable: isLockedTable,
+    lockedTableLabel: state.menu.lockedTableLabel || '',
+    selectedTable: state.selectedTable || '',
+    tableLabels: state.menu.tableLabels || [],
+    orderingLocked: orderingLocked,
+    lockReason: orderingLocked ? getLockReasonText() : '',
+    unavailableCount: unavailableCount,
+    subtotal: subtotal,
+    lines: state.cart.map(function (l) {
+      return {
+        k: l.lineKey,
+        q: l.quantityCount,
+        p: l.unitPriceSatang,
+        n: l.itemName,
+        u: Boolean(l.unavailable),
+        m: l.modifiers.map(function (x) { return x.id + ':' + x.priceDeltaSatang; }),
+        note: l.note,
+      };
+    }),
+  });
+  if (!forceRender && lastRenderSigs.cartSheet === cartSheetSig) {
+    return;
+  }
+  lastRenderSigs.cartSheet = cartSheetSig;
 
   let html =
     '<div class="sheet-header">' +

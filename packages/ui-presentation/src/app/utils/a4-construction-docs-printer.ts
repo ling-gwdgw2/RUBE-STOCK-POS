@@ -33,6 +33,16 @@ import type {
 import type { SalesOrderHistoryDto } from '../types.ts';
 import { resolveBackendAssetUrl } from '../api/pos-transport.ts';
 
+function formatPrintableVariantSuffix(variantName: string | null | undefined): string {
+  const clean = String(variantName ?? '').trim();
+  if (!clean) return '';
+  const low = clean.toLowerCase();
+  if (clean === 'ปกติ' || clean === 'ປົກກະຕິ' || low === 'standard' || low === 'default') {
+    return '';
+  }
+  return ` (${escHtml(clean)})`;
+}
+
 function escHtml(input: string | number | null | undefined): string {
   return String(input ?? '')
     .replace(/&/g, '&amp;')
@@ -707,7 +717,7 @@ export async function renderConstructionA4DocumentHtml(
           <tr>
             <td class="center">${idx + 1}</td>
             <td>
-              <div class="bold">${escHtml(item.itemName)}${item.variantName ? ` (${escHtml(item.variantName)})` : ''}</div>
+              <div class="bold">${escHtml(item.itemName)}${formatPrintableVariantSuffix(item.variantName)}</div>
               <div class="sub mono">${escHtml(item.sku)}</div>
               ${subNotes.length > 0 ? `<div class="sub">${escHtml(subNotes.join(' · '))}</div>` : ''}
             </td>
@@ -883,7 +893,7 @@ export async function renderConstructionA4DocumentHtml(
           <tr>
             <td class="center">${idx + 1}</td>
             <td>
-              <div class="bold">${escHtml(item.itemName)}${item.variantName ? ` (${escHtml(item.variantName)})` : ''}</div>
+              <div class="bold">${escHtml(item.itemName)}${formatPrintableVariantSuffix(item.variantName)}</div>
               <div class="sub mono">${escHtml(item.sku)}</div>
               ${item.cutInstructionsSnapshot ? `<div class="sub bold">${escHtml(s.cutPrefix)} ${escHtml(item.cutInstructionsSnapshot)}</div>` : ''}
             </td>
@@ -1078,7 +1088,7 @@ export async function renderConstructionA4DocumentHtml(
           <tr>
             <td class="center">${idx + 1}</td>
             <td>
-              <div class="bold">${escHtml(item.itemName)}${item.variantName ? ` (${escHtml(item.variantName)})` : ''}</div>
+              <div class="bold">${escHtml(item.itemName)}${formatPrintableVariantSuffix(item.variantName)}</div>
               <div class="sub mono">${escHtml(item.sku)}</div>
             </td>
             <td>${escHtml(item.returnCondition === 'DAMAGED' ? s.condDamaged : s.condResellable)}</td>

@@ -1201,7 +1201,7 @@ export const App: React.FC = () => {
     }
   };
 
-  if (!bootstrap.onboarded) {
+  if (!bootstrap.onboarded || bootstrap.isPreviewWizard) {
     return (
       <I18nProvider
         fiscalConfig={activeFiscalConfig}

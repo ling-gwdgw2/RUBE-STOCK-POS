@@ -3,13 +3,14 @@
  * Extracted from WarehouseWorkspace.tsx (Stage R4).
  */
 
-import { UI_INTERACTION } from '../ui/UiPrimitives.tsx';
+import { ModalDialog, UI_INTERACTION } from '../ui/UiPrimitives.tsx';
+import { posTransport } from '../../api/pos-transport.ts';
 import { formatMicroUnitCostForInput } from '../../../../../shared-contracts/src/currency.ts';
 import { Plus, X, Printer } from 'lucide-react';
 import { type BootstrapPayload, type CatalogVariantDetailDto, type VariantUomPackDto } from '../../types.ts';
 import { type BarcodeQueueEntry } from '../BarcodeLabelPrintWorkspace.tsx';
 import { getWarehouseProfileCopy } from '../../utils/profile-domain.ts';
-import React, { type Dispatch, type SetStateAction } from 'react';
+import React, { useState, type Dispatch, type SetStateAction } from 'react';
 import { useI18n } from '../../i18n/index.tsx';
 
 import type { WmsSubTab } from './warehouse-types.ts';
@@ -24,6 +25,7 @@ export interface WarehousePurchaseOrderTabProps {
   handleReceivePo: () => Promise<void>;
   isLaos: boolean;
   lastReceivedPoBatch: { poNumber: string; items: BarcodeQueueEntry[]; } | null;
+  onRefreshState?: (() => Promise<void>) | undefined;
   onToast: (msg: string, tone?: "success" | "warn" | "error" | undefined) => void;
   poHistory: { id: string; poNumber: string; supplierName: string; status: string; subtotalSatang: number; totalLandedCostSatang: number; grandTotalSatang: number; lineCount: number; receivedAt: string | null; createdAt: string; }[];
   poLandedCosts: { costType: "FREIGHT" | "CUSTOMS_DUTY" | "INSURANCE" | "HANDLING" | "OTHER"; description: string; amountBahtInput: string; }[];
@@ -49,6 +51,7 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
   handleReceivePo,
   isLaos,
   lastReceivedPoBatch,
+  onRefreshState,
   onToast,
   poHistory,
   poLandedCosts,
@@ -66,6 +69,58 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
 }) => {
   const { locale, money, pick } = useI18n();
   const profileCopy = getWarehouseProfileCopy(bootstrap.profile, locale);
+  const [supplierModalOpen, setSupplierModalOpen] = useState(false);
+  const [supplierSaving, setSupplierSaving] = useState(false);
+  const [supCode, setSupCode] = useState('');
+  const [supName, setSupName] = useState('');
+  const [supPhone, setSupPhone] = useState('');
+  const [supTaxId, setSupTaxId] = useState('');
+
+  const handleSaveNewSupplier = async () => {
+    const cleanCode = supCode.trim().toUpperCase();
+    const cleanName = supName.trim();
+    if (!cleanCode || !cleanName) {
+      onToast(
+        pick(
+          'กรุณากรอกรหัสและชื่อผู้จำหน่าย (Supplier)',
+          'ກະລຸນາປ້ອນລະຫັດ ແລະ ຊື່ຜູ້ຈຳໜ່າຍ (Supplier)',
+          'Please enter supplier code and name'
+        ),
+        'warn'
+      );
+      return;
+    }
+    setSupplierSaving(true);
+    try {
+      const res = await posTransport.upsertSupplier({
+        code: cleanCode,
+        name: cleanName,
+        ...(supPhone.trim() ? { phone: supPhone.trim() } : {}),
+        ...(supTaxId.trim() ? { taxId: supTaxId.trim() } : {}),
+      });
+      if (onRefreshState) {
+        await onRefreshState();
+      }
+      setPoSupplierId(res.supplier.id);
+      setSupCode('');
+      setSupName('');
+      setSupPhone('');
+      setSupTaxId('');
+      setSupplierModalOpen(false);
+      onToast(
+        pick(
+          `เพิ่มผู้จำหน่าย "${res.supplier.name}" สำเร็จ`,
+          `ເພີ່ມຜູ້ຈຳໜ່າຍ "${res.supplier.name}" ສຳເລັດ`,
+          `Added supplier "${res.supplier.name}"`
+        ),
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSupplierSaving(false);
+    }
+  };
   return (
 <>
       {subTab === 'PO_LANDED' && (
@@ -88,18 +143,29 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
                   )}
                 </p>
               </div>
-              <select
-                aria-label={pick('เลือกผู้จำหน่ายสำหรับใบรับสินค้า', 'ເລືອກຜູ້ຈຳໜ່າຍສຳລັບໃບຮັບສິນຄ້າ', 'Select PO Supplier')}
-                value={poSupplierId}
-                onChange={(e) => setPoSupplierId(e.target.value)}
-                className={`h-11 max-w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
-              >
-                {bootstrap.suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} — {s.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2 max-w-full">
+                <select
+                  aria-label={pick('เลือกผู้จำหน่ายสำหรับใบรับสินค้า', 'ເລືອກຜູ້ຈຳໜ່າຍສຳລັບໃບຮັບສິນຄ້າ', 'Select PO Supplier')}
+                  value={poSupplierId}
+                  onChange={(e) => setPoSupplierId(e.target.value)}
+                  className={`h-11 max-w-full rounded-[4px] border border-hairline bg-canvas px-3 text-xs text-ink ${UI_INTERACTION.focusSelect}`}
+                >
+                  {bootstrap.suppliers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.code} — {s.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSupplierModalOpen(true)}
+                  className={`inline-flex h-11 items-center gap-1.5 rounded-[48px] border border-hairline bg-canvas px-4 text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{pick('เพิ่มผู้จำหน่าย', 'ເພີ່ມຜູ້ຈຳໜ່າຍ', 'Add Supplier')}</span>
+                </button>
+              </div>
             </div>
 
             {/* PO Item Lines */}
@@ -454,6 +520,107 @@ export const WarehousePurchaseOrderTab: React.FC<WarehousePurchaseOrderTabProps>
           </div>
         </div>
       )}
+
+      <ModalDialog
+        open={supplierModalOpen}
+        canDismiss={!supplierSaving}
+        onClose={() => {
+          if (!supplierSaving) setSupplierModalOpen(false);
+        }}
+        labelledBy="new-supplier-modal-title"
+        maxWidthClass="max-w-md"
+      >
+        <div className="border-b border-hairline px-5 py-4 flex items-center justify-between gap-2">
+          <h2 id="new-supplier-modal-title" className="font-google-display text-[17px] font-medium text-ink">
+            {pick('เพิ่มผู้จำหน่ายใหม่ (Supplier)', 'ເພີ່ມຜູ້ຈຳໜ່າຍໃໝ່ (Supplier)', 'Add New Supplier')}
+          </h2>
+          <button
+            type="button"
+            disabled={supplierSaving}
+            aria-label={pick('ปิดหน้าต่าง', 'ປິດໜ້າຕ່າງ', 'Close dialog')}
+            onClick={() => setSupplierModalOpen(false)}
+            className="rounded-full p-1 text-ink-muted hover:bg-surface-1 hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="p-5 space-y-4 text-xs">
+          <div>
+            <label htmlFor="new-supplier-code" className="block font-medium text-ink-muted mb-1">
+              {pick('รหัสผู้จำหน่าย *', 'ລະຫັດຜູ້ຈຳໜ່າຍ *', 'Supplier Code *')}
+            </label>
+            <input
+              id="new-supplier-code"
+              type="text"
+              value={supCode}
+              onChange={(e) => setSupCode(e.target.value)}
+              placeholder="SUP-001"
+              className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-sm text-ink ${UI_INTERACTION.focusControl}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="new-supplier-name" className="block font-medium text-ink-muted mb-1">
+              {pick('ชื่อบริษัท / ผู้จำหน่าย *', 'ຊື່ບໍລິສັດ / ຜູ້ຈຳໜ່າຍ *', 'Supplier Name *')}
+            </label>
+            <input
+              id="new-supplier-name"
+              type="text"
+              value={supName}
+              onChange={(e) => setSupName(e.target.value)}
+              placeholder={pick('เช่น บจก. ไทยเบฟเวอเรจ', 'ເຊັ່ນ ບໍລິສັດ ຈຳໜ່າຍວັດສະດຸ', 'e.g. Acme Distributors Ltd.')}
+              className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-sm text-ink ${UI_INTERACTION.focusControl}`}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="new-supplier-phone" className="block font-medium text-ink-muted mb-1">
+                {pick('เบอร์ติดต่อ (ไม่บังคับ)', 'ເບີໂທຕິດຕໍ່ (ບໍ່ບັງຄັບ)', 'Phone (Optional)')}
+              </label>
+              <input
+                id="new-supplier-phone"
+                type="text"
+                value={supPhone}
+                onChange={(e) => setSupPhone(e.target.value)}
+                placeholder="02-123-4567"
+                className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-sm text-ink ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+            <div>
+              <label htmlFor="new-supplier-taxid" className="block font-medium text-ink-muted mb-1">
+                {pick('เลขผู้เสียภาษี (ไม่บังคับ)', 'ເລກຜູ້ເສຍອາກອນ (ບໍ່ບັງຄັບ)', 'Tax ID (Optional)')}
+              </label>
+              <input
+                id="new-supplier-taxid"
+                type="text"
+                value={supTaxId}
+                onChange={(e) => setSupTaxId(e.target.value)}
+                placeholder="0105560000001"
+                className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-sm text-ink ${UI_INTERACTION.focusControl}`}
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={supplierSaving}
+              onClick={() => setSupplierModalOpen(false)}
+              className={`h-10 rounded-[48px] border border-hairline bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+            >
+              {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={supplierSaving}
+              onClick={() => void handleSaveNewSupplier()}
+              className={`h-10 rounded-[48px] bg-primary px-5 text-xs font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+            >
+              {supplierSaving
+                ? pick('กำลังบันทึก...', 'ກຳລັງບັນທຶກ...', 'Saving...')
+                : pick('บันทึกผู้จำหน่าย', 'ບັນທຶກຜູ້ຈຳໜ່າຍ', 'Save Supplier')}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
       </>
   );
 };

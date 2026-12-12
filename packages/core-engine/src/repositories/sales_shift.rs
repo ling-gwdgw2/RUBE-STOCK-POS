@@ -200,7 +200,8 @@ impl CoreEngine {
             .map_err(|e| e.to_string())?;
         if term_exists.is_none() {
             db.execute(
-                "INSERT INTO pos_terminals (id, outlet_id, terminal_name) VALUES (?1, ?2, ?3)",
+                "INSERT OR IGNORE INTO pos_terminals (id, outlet_id, terminal_name, role, cluster_epoch)
+                 VALUES (?1, ?2, ?3, 'PRIMARY_LEADER', 1)",
                 params![terminal_id, outlet_id, terminal_id],
             )
             .map_err(|e| e.to_string())?;

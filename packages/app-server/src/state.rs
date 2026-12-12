@@ -408,7 +408,7 @@ impl AppState {
                         let mon = Arc::clone(&ups_monitor);
                         let _ = tokio::task::spawn_blocking(move || {
                             if let Some(report) = poll_os_power_status() {
-                                mon.handle_hid_power_report(report);
+                                mon.handle_os_poll_report(report);
                             }
                         })
                         .await;

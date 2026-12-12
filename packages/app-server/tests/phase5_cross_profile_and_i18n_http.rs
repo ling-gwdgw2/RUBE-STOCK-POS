@@ -296,7 +296,6 @@ async fn test_cross_profile_http_isolation_auto_stop_qr_and_trilingual_zero_thai
     }
 
     state.guest_qr.stop().await;
-    state.guest_qr.stop().await;
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -535,6 +534,165 @@ async fn test_typed_api_contract_drift_regression_all_9_fixed_endpoints() {
     assert_eq!(st_ta, StatusCode::OK, "cloud test-alert failed: {ta_res}");
     assert!(ta_res["flushResult"].is_object());
     assert!(ta_res["status"]["config"].is_object(), "cloud test-alert missing status: {ta_res}");
+
+    state.guest_qr.stop().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn test_pass3_live_e2e_bug_regressions() {
+    let (root, state, router) = create_app("pass3_regressions", true);
+
+    // 1. Onboard TH HYBRID with demo catalog
+    let (st_onb, onb_res) = send_json(
+        &router,
+        Method::POST,
+        "/api/onboarding/complete",
+        Some(json!({
+            "businessProfile": "HYBRID",
+            "countryCode": "TH",
+            "uiLocale": "th",
+            "storeName": "Pass3 Regression Store",
+            "taxId": "0105566001234",
+            "branchCode": "00000",
+            "rdPosRegNo": "RD-PASS3-01",
+            "promptPayId": "0812345678",
+            "ownerDisplayName": "Owner",
+            "ownerUsername": "owner",
+            "ownerPin": "999999",
+            "recoveryPassphrase": "PASS3-RECOVERY-KEY-2026",
+            "loadDemoSampleCatalog": true,
+            "openingCashSatang": 50_000
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(st_onb, StatusCode::OK, "onboarding failed: {onb_res}");
+    let token = onb_res["sessionToken"].as_str().unwrap().to_string();
+    let auth = format!("Bearer {token}");
+
+    // 2. Bug #1 (UPS LOW_POWER_READ_ONLY_LOCK persists across OS AC poll and blocks POST /api/pos/checkout with 423)
+    let (st_ups, ups_res) = send_json(
+        &router,
+        Method::POST,
+        "/api/hal/ups-state",
+        Some(json!({ "acPresent": false, "batteryChargePercent": 15 })),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(st_ups, StatusCode::OK, "ups-state failed: {ups_res}");
+    assert_eq!(ups_res["isWriteLocked"], json!(true));
+    assert_eq!(ups_res["upsBanner"]["batteryChargePercent"], json!(15));
+
+    // Simulate OS desktop background AC-online poll trying to overwrite HIL lock
+    state.ups_monitor.handle_os_poll_report(
+        rube_hal_drivers::ups::UpsHidPowerReport {
+            ac_present: true,
+            battery_charge_percent: 100,
+            estimated_runtime_seconds: 3_600,
+        },
+    );
+    assert!(
+        state.ups_monitor.is_write_locked_by_low_battery(),
+        "OS AC poll must not clear active HIL low-battery lock"
+    );
+
+    let (st_blocked, blocked_res) = send_json(
+        &router,
+        Method::POST,
+        "/api/pos/checkout",
+        Some(json!({
+            "outletId": "OUTLET-HQ",
+            "paymentMethod": "CASH",
+            "cashTenderedSatang": 1000,
+            "taxMode": "INCLUSIVE",
+            "discountSatang": 0,
+            "lines": [{ "variantId": "VAR-RET-WATER", "quantityMilli": 1000, "unitPriceSatang": 700 }]
+        })),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(
+        st_blocked,
+        StatusCode::LOCKED,
+        "Checkout during LOW_POWER_READ_ONLY_LOCK must return 423 Locked: {blocked_res}"
+    );
+
+    // Restore AC online -> lock clears
+    let (st_restore, _) = send_json(
+        &router,
+        Method::POST,
+        "/api/hal/ups-state",
+        Some(json!({ "acPresent": true, "batteryChargePercent": 100 })),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(st_restore, StatusCode::OK);
+    assert!(!state.ups_monitor.is_write_locked_by_low_battery());
+
+    // 3. Bug #2 (POST /api/warehouse/build-prep accepts both builtQtyMilli and buildQtyMilli alias)
+    let (st_pb1, pb1) = send_json(
+        &router,
+        Method::POST,
+        "/api/warehouse/build-prep",
+        Some(json!({
+            "outletId": "OUTLET-HQ",
+            "compositeVariantId": "VAR-RAW-BOBA",
+            "builtQtyMilli": 1000,
+            "performedByUserId": "USR-OWNER-01"
+        })),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(st_pb1, StatusCode::OK, "build-prep canonical builtQtyMilli failed: {pb1}");
+
+    let (st_pb2, pb2) = send_json(
+        &router,
+        Method::POST,
+        "/api/warehouse/build-prep",
+        Some(json!({
+            "outletId": "OUTLET-HQ",
+            "compositeVariantId": "VAR-RAW-BOBA",
+            "buildQtyMilli": 1000,
+            "performedByUserId": "USR-OWNER-01"
+        })),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(st_pb2, StatusCode::OK, "build-prep alias buildQtyMilli failed: {pb2}");
+
+    // 4. Bug #3 (POST /api/shift/open on newly created branch outlet OUTLET-BR02 succeeds without NOT NULL pos_terminals.role error)
+    let (st_out, out_res) = send_json(
+        &router,
+        Method::POST,
+        "/api/warehouse/outlet",
+        Some(json!({ "code": "BR02", "name": "Branch 02", "isWarehouse": false })),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(st_out, StatusCode::OK, "register outlet failed: {out_res}");
+    let new_outlet_id = out_res["outlets"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|o| o["code"] == "BR02"))
+        .and_then(|o| o["id"].as_str())
+        .expect("BR02 outlet must be present in outlets list")
+        .to_string();
+
+    let (st_shf, shf_res) = send_json(
+        &router,
+        Method::POST,
+        "/api/shift/open",
+        Some(json!({
+            "outletId": new_outlet_id,
+            "openedByUserId": "USR-OWNER-01",
+            "openingCashSatang": 20_000,
+            "notes": "Branch 02 opening float"
+        })),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(st_shf, StatusCode::OK, "open shift on new outlet failed: {shf_res}");
+    assert_eq!(shf_res["shift"]["outletId"], json!(new_outlet_id));
 
     state.guest_qr.stop().await;
     let _ = fs::remove_dir_all(&root);

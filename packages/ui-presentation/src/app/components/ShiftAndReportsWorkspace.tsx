@@ -1050,10 +1050,13 @@ export const ShiftAndReportsWorkspace: React.FC<ShiftAndReportsWorkspaceProps> =
                       </div>
                       <div className="text-right tabular-nums-google">
                         <div className="font-google-display text-sm font-medium text-ink">
-                          {m.movementType === 'OPENING_FLOAT' || m.movementType === 'PAID_IN'
-                            ? '+'
-                            : '-'}
-                          {money(m.amountSatang)}
+                          {!showExpectedCash && (m.amountSatang == null || m.amountSatang === 0)
+                            ? pick('ซ่อนยอด', 'ເຊື່ອງຍອດ', 'Redacted')
+                            : `${
+                                m.movementType === 'OPENING_FLOAT' || m.movementType === 'PAID_IN'
+                                  ? '+'
+                                  : '-'
+                              }${money(m.amountSatang ?? 0)}`}
                         </div>
                         {showExpectedCash && m.expectedCashAfterSatang !== null && (
                           <div className="text-[11px] text-ink-muted">

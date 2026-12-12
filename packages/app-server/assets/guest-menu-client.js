@@ -314,7 +314,8 @@
     brandHero: "",
     brandStory: "",
     ordersData: "",
-    themeSig: ""
+    themeSig: "",
+    cartSheet: ""
   };
   var state = {
     lang: readInitialLangFromUrl() || BOOT.defaultLocale || "th",
@@ -1481,6 +1482,7 @@
   function openCartSheet() {
     if (!state.menu || isOrderingLocked()) return;
     state.cartError = "";
+    lastRenderSigs.cartSheet = "";
     reconcileCartWithMenu();
     renderCartSheet();
     openDialogSheet(document.getElementById("cartSheetBackdrop"));
@@ -1488,9 +1490,10 @@
   }
   function closeCartSheet() {
     state.cartError = "";
+    lastRenderSigs.cartSheet = "";
     void closeDialogSheet(document.getElementById("cartSheetBackdrop"));
   }
-  function renderCartSheet() {
+  function renderCartSheet(forceRender) {
     const container = document.getElementById("cartSheetContent");
     if (!container || !state.menu) return;
     reconcileCartWithMenu();
@@ -1503,6 +1506,36 @@
     const subtotal = state.cart.reduce(function(s, l) {
       return s + computeCartLineTotalSatang(l);
     }, 0);
+    const cartSheetSig = JSON.stringify({
+      lang: state.lang,
+      submitting: state.submitting,
+      cartError: state.cartError,
+      isLockedTable,
+      lockedTableLabel: state.menu.lockedTableLabel || "",
+      selectedTable: state.selectedTable || "",
+      tableLabels: state.menu.tableLabels || [],
+      orderingLocked,
+      lockReason: orderingLocked ? getLockReasonText() : "",
+      unavailableCount,
+      subtotal,
+      lines: state.cart.map(function(l) {
+        return {
+          k: l.lineKey,
+          q: l.quantityCount,
+          p: l.unitPriceSatang,
+          n: l.itemName,
+          u: Boolean(l.unavailable),
+          m: l.modifiers.map(function(x) {
+            return x.id + ":" + x.priceDeltaSatang;
+          }),
+          note: l.note
+        };
+      })
+    });
+    if (!forceRender && lastRenderSigs.cartSheet === cartSheetSig) {
+      return;
+    }
+    lastRenderSigs.cartSheet = cartSheetSig;
     let html = '<div class="sheet-header"><h1 class="sheet-title" id="cartSheetTitle">' + esc(L().cartTitle) + '</h1><button type="button" class="close-btn" id="closeCartSheetBtn" aria-label="Close">' + GUEST_ICONS.close + "</button></div>";
     if (orderingLocked) {
       html += '<div class="banner banner-warn" style="margin-bottom:12px;"><span>' + esc(getLockReasonText()) + "</span></div>";

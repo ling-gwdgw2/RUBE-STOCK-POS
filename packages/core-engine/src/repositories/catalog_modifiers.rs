@@ -37,6 +37,7 @@ pub struct UpsertSupplierInput {
     pub code: String,
     pub name: String,
     pub tax_id: Option<String>,
+    #[serde(alias = "contactPhone")]
     pub phone: Option<String>,
 }
 
@@ -813,13 +814,19 @@ impl CoreEngine {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| format!("ITM-{}", variant_id.strip_prefix("VAR-").unwrap_or(&variant_id)));
+        let default_variant_label = match self.get_fiscal_config_on_db(db) {
+            Ok(cfg) if cfg.country_code == rube_shared_contracts::currency::CountryCode::La => {
+                "ປົກກະຕິ"
+            }
+            _ => "ปกติ",
+        };
         let item_name = input.item_name.trim().to_string();
         let variant_name = input
             .variant_name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("ปกติ")
+            .unwrap_or(default_variant_label)
             .to_string();
         let sku = input.sku.trim().to_string();
         let barcode = input

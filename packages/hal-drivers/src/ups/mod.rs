@@ -60,6 +60,10 @@ struct MonitorInner {
     last_checkpoint_error: Option<String>,
     last_battery_charge_percent: u8,
     last_estimated_runtime_seconds: u32,
+    /// When a manual/HIL power-loss simulation (`ac_present == false`) is active,
+    /// ignore OS desktop AC-online polls so the simulated write lock stays enforced
+    /// until restored explicitly (or until real OS power actually goes off-AC).
+    manual_override_active: bool,
 }
 
 pub struct UpsPowerHidMonitor {
@@ -99,6 +103,7 @@ impl UpsPowerHidMonitor {
                 last_checkpoint_error: None,
                 last_battery_charge_percent: 100,
                 last_estimated_runtime_seconds: 3_600,
+                manual_override_active: false,
             }),
             low_battery_threshold_pct,
             checkpoint_min_interval,
@@ -194,6 +199,30 @@ impl UpsPowerHidMonitor {
                 wal_checkpoint_flushed: ckpt_flushed,
             },
         }
+    }
+
+    /// Processes an explicit HIL / operator-injected UPS report (`/api/hal/ups-state`).
+    /// While `ac_present == false`, marks `manual_override_active = true` so periodic OS
+    /// desktop AC-online polling does not silently clear the simulated read-only write lock.
+    pub fn handle_manual_override_report(&self, report: UpsHidPowerReport) -> UpsProtectionState {
+        if let Ok(mut g) = self.inner.lock() {
+            g.manual_override_active = !report.ac_present;
+        }
+        self.handle_hid_power_report(report)
+    }
+
+    /// Processes a periodic native OS power poll (`GetSystemPowerStatus` / `/sys/class/power_supply`).
+    /// If a manual/HIL off-AC simulation is active and the OS reports AC online, preserves the
+    /// active simulated UPS state instead of clearing the lock 3 seconds later.
+    pub fn handle_os_poll_report(&self, report: UpsHidPowerReport) -> UpsProtectionState {
+        if report.ac_present {
+            if let Ok(g) = self.inner.lock() {
+                if g.manual_override_active {
+                    return g.current_state;
+                }
+            }
+        }
+        self.handle_hid_power_report(report)
     }
 
     pub fn handle_hid_power_report(&self, report: UpsHidPowerReport) -> UpsProtectionState {
@@ -456,5 +485,38 @@ mod tests {
         assert_eq!(locked, UpsProtectionState::LowPowerReadOnlyLock);
         assert_eq!(checkpoints.load(Ordering::SeqCst), 3);
         assert_eq!(state_changes.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn test_manual_hil_override_not_cleared_by_os_ac_online_poll() {
+        let monitor = UpsPowerHidMonitor::new(20, Arc::new(|_| {}), None);
+
+        // Simulate HIL operator triggering 15% critical battery write lock
+        let st = monitor.handle_manual_override_report(UpsHidPowerReport {
+            ac_present: false,
+            battery_charge_percent: 15,
+            estimated_runtime_seconds: 90,
+        });
+        assert_eq!(st, UpsProtectionState::LowPowerReadOnlyLock);
+        assert!(monitor.is_write_locked_by_low_battery());
+
+        // Desktop OS background poll reports AC online (100%): must NOT overwrite active HIL lock
+        let polled = monitor.handle_os_poll_report(UpsHidPowerReport {
+            ac_present: true,
+            battery_charge_percent: 100,
+            estimated_runtime_seconds: 3_600,
+        });
+        assert_eq!(polled, UpsProtectionState::LowPowerReadOnlyLock);
+        assert!(monitor.is_write_locked_by_low_battery());
+        assert_eq!(monitor.get_active_ui_alert_banner().battery_charge_percent, 15);
+
+        // Explicit manual AC restore clears override and unlocks writes
+        let restored = monitor.handle_manual_override_report(UpsHidPowerReport {
+            ac_present: true,
+            battery_charge_percent: 100,
+            estimated_runtime_seconds: 3_600,
+        });
+        assert_eq!(restored, UpsProtectionState::NormalAcOnline);
+        assert!(!monitor.is_write_locked_by_low_battery());
     }
 }

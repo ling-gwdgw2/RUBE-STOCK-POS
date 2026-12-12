@@ -27,7 +27,9 @@ export function isSeededConstructionCategoryId(categoryId: string | null | undef
 }
 
 export function isYardStation(station: string | null | undefined): boolean {
-  return typeof station === 'string' && station.trim().toUpperCase().startsWith('YARD_');
+  if (typeof station !== 'string') return false;
+  const upper = station.trim().toUpperCase();
+  return upper === 'YARD' || upper.startsWith('YARD_');
 }
 
 export function isKdsTicketInProfileDomain(

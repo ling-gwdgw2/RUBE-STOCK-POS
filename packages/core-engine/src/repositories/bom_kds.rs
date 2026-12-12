@@ -25,6 +25,7 @@ use std::collections::HashMap;
 pub struct ExecuteProductionBuildInput {
     pub outlet_id: Option<String>,
     pub composite_variant_id: String,
+    #[serde(alias = "buildQtyMilli")]
     pub built_qty_milli: MilliUnit,
     pub performed_by_user_id: String,
     pub batch_reference: Option<String>,

@@ -206,7 +206,17 @@ async function requestJson<T>(
         ...customHeaders,
       },
     });
-    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    const rawText = await res.text().catch(() => '');
+    let data = {} as T & { error?: string };
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as T & { error?: string };
+      } catch {
+        if (!res.ok) {
+          data = { error: `HTTP ${res.status}: ${rawText.slice(0, 240)}` } as T & { error?: string };
+        }
+      }
+    }
     if (!res.ok) {
       // BUG-07: Never wipe cashier session on Manager Override failures (server also returns HTTP 403)
       const isOverrideError =
@@ -865,7 +875,7 @@ export const posTransport = {
   executePrepBuild(input: {
     outletId?: string;
     compositeVariantId: string;
-    buildQtyMilli: number;
+    builtQtyMilli: number;
     performedByUserId: string;
   }): Promise<PosApiEndpointMap['POST /api/warehouse/build-prep']['res']> {
     return requestTypedApi('POST /api/warehouse/build-prep', undefined, {

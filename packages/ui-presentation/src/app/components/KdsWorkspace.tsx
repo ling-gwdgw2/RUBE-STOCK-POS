@@ -294,9 +294,17 @@ export const KdsWorkspace: React.FC<KdsWorkspaceProps> = ({
     }
   };
 
+  const normalizeYardStation = (st: string): string => {
+    const upper = st.trim().toUpperCase();
+    return upper === 'YARD' || upper === 'YARD_GENERAL' ? 'YARD_MAIN' : upper;
+  };
   const profileTickets = filterByActiveProfile(tickets);
   const filteredTickets = profileTickets.filter((t) =>
-    stationFilter === 'ALL' ? true : t.station === stationFilter
+    stationFilter === 'ALL'
+      ? true
+      : isConstructionYard
+        ? normalizeYardStation(t.station) === stationFilter
+        : t.station === stationFilter
   );
 
   const queuedCount = profileTickets.filter((t) => t.status === 'QUEUED').length;

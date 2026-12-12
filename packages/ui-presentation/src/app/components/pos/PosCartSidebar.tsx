@@ -159,6 +159,7 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
   vatDisplayName,
 }) => {
   const { money, pick, t } = useI18n();
+  const isUpsWriteLocked = bootstrap.upsBanner?.severity === 'CRITICAL_LOW_BATTERY_LOCK';
   return (
       <aside className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-[var(--rube-sticky-top,16px)] lg:h-[calc(100dvh-6.25rem)] flex flex-col">
         <div className="rube-card-elevated rounded-2xl flex flex-col flex-1 min-h-0 overflow-hidden">
@@ -780,9 +781,9 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
             <div className="space-y-2">
               <button
                 type="button"
-                disabled={cart.length === 0 || processingCheckout}
+                disabled={cart.length === 0 || processingCheckout || isUpsWriteLocked}
                 onClick={() => void openCheckoutModal('CASH')}
-                className={`flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 font-google-display text-[15px] font-semibold tracking-[0.2px] text-white shadow-xs hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+                className={`flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 font-google-display text-[15px] font-semibold tracking-[0.2px] text-white shadow-xs hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed ${UI_INTERACTION.focusButtonPrimary}`}
               >
                 <Banknote className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>
@@ -800,13 +801,14 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
                   disabled={
                     cart.length === 0 ||
                     processingCheckout ||
+                    isUpsWriteLocked ||
                     cartSummary.paymentTermsMode === 'CREDIT_AR' ||
                     (cartSummary.paymentTermsMode === 'DEPOSIT' &&
                       (cartSummary.payableNowSatang <= 0 ||
                         cartSummary.payableNowSatang >= cartSummary.totalSatang))
                   }
                   onClick={() => void executeFinalCheckout('CASH', undefined, true)}
-                  className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-primary bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-semibold text-primary whitespace-nowrap hover:bg-primary-soft/45 ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-primary bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-semibold text-primary whitespace-nowrap hover:bg-primary-soft/45 disabled:opacity-50 disabled:cursor-not-allowed ${UI_INTERACTION.focusButton}`}
                 >
                   <Banknote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">{t('pos.quickCash')}</span>
@@ -814,9 +816,9 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
 
                 <button
                   type="button"
-                  disabled={cart.length === 0 || processingCheckout || cartSummary.payableNowSatang <= 0}
+                  disabled={cart.length === 0 || processingCheckout || isUpsWriteLocked || cartSummary.payableNowSatang <= 0}
                   onClick={() => void openCheckoutModal('SPLIT')}
-                  className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-medium text-ink whitespace-nowrap hover:border-primary hover:text-primary ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-[11px] xl:text-xs font-medium text-ink whitespace-nowrap hover:border-primary hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed ${UI_INTERACTION.focusButton}`}
                 >
                   <Layers className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                   <span className="truncate">{t('pos.splitPay')}</span>
@@ -826,9 +828,9 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 <button
                   type="button"
-                  disabled={cart.length === 0 || processingCheckout || cartSummary.payableNowSatang <= 0}
+                  disabled={cart.length === 0 || processingCheckout || isUpsWriteLocked || cartSummary.payableNowSatang <= 0}
                   onClick={() => void openCheckoutModal('PROMPTPAY_QR')}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 disabled:opacity-50 disabled:cursor-not-allowed ${UI_INTERACTION.focusButton}`}
                 >
                   <QrCode className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{isLaos ? 'LAOQR' : 'Thai QR'}</span>
@@ -836,8 +838,9 @@ export const PosCartSidebar: React.FC<PosCartSidebarProps> = ({
 
                 <button
                   type="button"
+                  disabled={isUpsWriteLocked}
                   onClick={() => void handleHoldCurrentBill()}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+                  className={`flex h-9 items-center justify-center gap-1.5 rounded-full border border-hairline bg-canvas px-2.5 font-google-display text-xs font-medium text-primary hover:border-primary hover:bg-surface-1 disabled:opacity-50 disabled:cursor-not-allowed ${UI_INTERACTION.focusButton}`}
                 >
                   <PauseCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>

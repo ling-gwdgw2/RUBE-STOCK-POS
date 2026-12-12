@@ -79,7 +79,7 @@ import {
   QrOrderingInboxPanel,
   TableQrSlipModal,
 } from './QrOrderingInboxPanel.tsx';
-import { ConfirmDialog, handleTabListKeyDown, UI_INTERACTION } from './ui/UiPrimitives.tsx';
+import { ConfirmDialog, handleTabListKeyDown, ModalDialog, UI_INTERACTION } from './ui/UiPrimitives.tsx';
 import { VoidOrderAuthModal, type VoidTargetOrderSummary } from './VoidOrderAuthModal.tsx';
 import {
   applyManualQtyToCartLines,
@@ -530,6 +530,18 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   const [slipVerificationModal, setSlipVerificationModal] =
     useState<SlipConfirmationModalDto | null>(null);
   const [processingCheckout, setProcessingCheckout] = useState(false);
+
+  // Manager/Owner Override PIN modal when Cashier requests >10% bill discount (works across ALL business profiles)
+  const [discountOverridePending, setDiscountOverridePending] = useState<{
+    method: 'CASH' | 'PROMPTPAY_QR' | 'CARD' | 'SPLIT';
+    verifiedSlipRaw?: string | undefined;
+    instantExactCash: boolean;
+    discountSatang: number;
+    subtotalSatang: number;
+  } | null>(null);
+  const [discountOverridePin, setDiscountOverridePin] = useState('');
+  const [discountOverrideError, setDiscountOverrideError] = useState<string | null>(null);
+  const [discountOverrideBusy, setDiscountOverrideBusy] = useState(false);
 
   // Non-blocking Post-Checkout Change & Last Sale Banner (auto-dismisses when next customer item enters cart)
   const [lastCompletedSaleSummary, setLastCompletedSaleSummary] =
@@ -2504,8 +2516,20 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
   const executeFinalCheckout = async (
     method: 'CASH' | 'PROMPTPAY_QR' | 'CARD' | 'SPLIT',
     verifiedSlipRaw?: string,
-    instantExactCash = false
+    instantExactCash = false,
+    explicitOverrideToken?: string
   ) => {
+    if (bootstrap.upsBanner?.severity === 'CRITICAL_LOW_BATTERY_LOCK') {
+      onToast(
+        pick(
+          'ระบบเข้าสู่โหมดอ่านอย่างเดียวเนื่องจากแบตเตอรี่ UPS ต่ำมาก (Low-Battery Write Lock) — ไม่สามารถบันทึกบิลขายได้จนกว่าไฟจะกลับมาปกติ',
+          'ລະບົບເຂົ້າສູ່ໂໝດອ່ານຢ່າງດຽວເນື່ອງຈາກແບັດເຕີຣີ UPS ຕ່ຳຫຼາຍ — ບໍ່ສາມາດບັນທຶກບິນຂາຍໄດ້ຈົນກວ່າໄຟຈະກັບມາປົກກະຕິ',
+          'System is in Read-Only Lock due to critically low UPS battery — sales checkout is disabled until AC power returns.'
+        ),
+        'error'
+      );
+      return;
+    }
     if (checkoutInFlightRef.current || processingCheckout || cart.length === 0) return;
     checkoutInFlightRef.current = true;
 
@@ -2688,9 +2712,33 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
       const snapshotDiscount = cartSummary.discountSatang;
       const snapshotQueueOrTable = queueOrTableLabel.trim();
 
+      const hasInlineConstructionPin =
+        bootstrap.profile === 'CONSTRUCTION' &&
+        Boolean(constructionDraft.managerOverridePin.trim());
+      const requiresDiscountOverrideModal =
+        currentUser.role === 'CASHIER' &&
+        !explicitOverrideToken &&
+        !hasInlineConstructionPin &&
+        snapshotSubtotal > 0 &&
+        BigInt(snapshotDiscount) * 10n > BigInt(snapshotSubtotal);
+
+      if (requiresDiscountOverrideModal) {
+        setDiscountOverridePin('');
+        setDiscountOverrideError(null);
+        setDiscountOverridePending({
+          method,
+          ...(verifiedSlipRaw ? { verifiedSlipRaw } : {}),
+          instantExactCash,
+          discountSatang: snapshotDiscount,
+          subtotalSatang: snapshotSubtotal,
+        });
+        return;
+      }
+
       setProcessingCheckout(true);
-      let constructionOverrideToken: string | undefined;
+      let resolvedOverrideToken: string | undefined = explicitOverrideToken;
       if (
+        !resolvedOverrideToken &&
         bootstrap.profile === 'CONSTRUCTION' &&
         currentUser.role === 'CASHIER' &&
         constructionDraft.managerOverridePin.trim()
@@ -2699,7 +2747,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           constructionDraft.managerOverridePin.trim(),
           'POS_CHECKOUT'
         );
-        constructionOverrideToken = verified.overrideToken;
+        resolvedOverrideToken = verified.overrideToken;
       }
 
       const constructionMetaPayload =
@@ -2739,7 +2787,7 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
             heldBillClaimToken: activeHeldBillMeta.claimToken,
           }
           : {}),
-        ...(constructionOverrideToken ? { overrideToken: constructionOverrideToken } : {}),
+        ...(resolvedOverrideToken ? { overrideToken: resolvedOverrideToken } : {}),
         ...(constructionMetaPayload ? { constructionMeta: constructionMetaPayload } : {}),
         lines: cart.map((l) => ({
           variantId: l.variantId,
@@ -3742,6 +3790,136 @@ export const PosRegisterWorkspace: React.FC<PosRegisterWorkspaceProps> = ({
           await voidAuthContext.onConfirmVoid(params);
         }}
       />
+
+      <ModalDialog
+        open={Boolean(discountOverridePending)}
+        canDismiss={!discountOverrideBusy}
+        onClose={() => {
+          if (!discountOverrideBusy) {
+            setDiscountOverridePending(null);
+            setDiscountOverridePin('');
+            setDiscountOverrideError(null);
+          }
+        }}
+        labelledBy={`${uid}-discount-override-title`}
+        maxWidthClass="max-w-md"
+      >
+        <div className="border-b border-hairline px-5 py-4">
+          <h2
+            id={`${uid}-discount-override-title`}
+            className="font-google-display text-[17px] font-medium text-ink"
+          >
+            {pick(
+              'อนุมัติส่วนลดเกิน 10% (Manager PIN)',
+              'ອະນຸມັດສ່ວນຫຼຸດເກີນ 10% (Manager PIN)',
+              'Approve >10% Bill Discount (Manager PIN)'
+            )}
+          </h2>
+        </div>
+        <form
+          className="p-5 space-y-4 text-xs"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!discountOverridePending || discountOverrideBusy) return;
+            const pin = discountOverridePin.trim();
+            if (!pin) {
+              setDiscountOverrideError(
+                pick(
+                  'กรุณากรอกรหัส PIN ผู้จัดการหรือเจ้าของร้าน',
+                  'ກະລຸນາປ້ອນລະຫັດ PIN ຜູ້ຈັດການ ຫຼື ເຈົ້າຂອງຮ້ານ',
+                  'Please enter Manager or Owner PIN'
+                )
+              );
+              return;
+            }
+            setDiscountOverrideBusy(true);
+            setDiscountOverrideError(null);
+            const pending = discountOverridePending;
+            void posTransport
+              .verifyManagerOverridePin(pin, 'POS_CHECKOUT')
+              .then(async (verified) => {
+                setDiscountOverridePending(null);
+                setDiscountOverridePin('');
+                setDiscountOverrideError(null);
+                setDiscountOverrideBusy(false);
+                await executeFinalCheckout(
+                  pending.method,
+                  pending.verifiedSlipRaw,
+                  pending.instantExactCash,
+                  verified.overrideToken
+                );
+              })
+              .catch((err) => {
+                setDiscountOverrideError(err instanceof Error ? err.message : String(err));
+                setDiscountOverrideBusy(false);
+              });
+          }}
+        >
+          <div className="rounded-[4px] border border-hairline bg-surface-1 p-3.5 space-y-1">
+            <div className="font-medium text-ink">
+              {pick(
+                'ส่วนลดท้ายบิลเกินสิทธิ์แคชเชียร์ (10%) ต้องได้รับอนุมัติจากผู้จัดการ/เจ้าของร้าน',
+                'ສ່ວນຫຼຸດທ້າຍບິນເກີນສິດແຄັດເຊຍ (10%) ຕ້ອງໄດ້ຮັບອະນຸມັດຈາກຜູ້ຈັດການ/ເຈົ້າຂອງຮ້ານ',
+                'Bill discount exceeds the 10% cashier limit and requires Manager/Owner approval.'
+              )}
+            </div>
+            {discountOverridePending && (
+              <div className="text-ink-muted tabular-nums-google">
+                {pick('ส่วนลด', 'ສ່ວນຫຼຸດ', 'Discount')}:{' '}
+                <strong className="text-ink">{money(discountOverridePending.discountSatang)}</strong>{' '}
+                / {pick('ยอดก่อนลด', 'ຍອດກ່ອນຫຼຸດ', 'Subtotal')}{' '}
+                <strong className="text-ink">{money(discountOverridePending.subtotalSatang)}</strong>
+              </div>
+            )}
+          </div>
+          <div>
+            <label htmlFor={`${uid}-discount-override-pin`} className="block font-medium text-ink-muted mb-1">
+              {pick('รหัส PIN ผู้จัดการ / เจ้าของร้าน', 'ລະຫັດ PIN ຜູ້ຈັດການ / ເຈົ້າຂອງຮ້ານ', 'Manager / Owner PIN')}
+            </label>
+            <input
+              id={`${uid}-discount-override-pin`}
+              type="password"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={discountOverridePin}
+              onChange={(e) => {
+                setDiscountOverridePin(e.target.value);
+                if (discountOverrideError) setDiscountOverrideError(null);
+              }}
+              placeholder="••••••"
+              className={`h-11 w-full rounded-[4px] border border-hairline bg-canvas px-3 text-base tracking-[0.25em] text-ink ${UI_INTERACTION.focusControl}`}
+            />
+          </div>
+          {discountOverrideError && (
+            <div role="alert" className="rounded-[4px] border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {discountOverrideError}
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={discountOverrideBusy}
+              onClick={() => {
+                setDiscountOverridePending(null);
+                setDiscountOverridePin('');
+                setDiscountOverrideError(null);
+              }}
+              className={`h-10 rounded-[48px] border border-hairline bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface-1 ${UI_INTERACTION.focusButton}`}
+            >
+              {pick('ยกเลิก', 'ຍົກເລີກ', 'Cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={discountOverrideBusy || !discountOverridePin.trim()}
+              className={`h-10 rounded-[48px] bg-primary px-5 text-xs font-medium text-white hover:bg-primary-hover ${UI_INTERACTION.focusButtonPrimary}`}
+            >
+              {discountOverrideBusy
+                ? pick('กำลังตรวจสอบ PIN...', 'ກຳລັງກວດສອບ PIN...', 'Verifying PIN...')
+                : pick('อนุมัติ & ชำระเงิน', 'ອະນຸມັດ & ຊຳລະເງິນ', 'Approve & Checkout')}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       <TableQrSlipModal
         open={tableQrModalOpen}

@@ -590,7 +590,9 @@ async fn guest_html_handler(
     State(state): State<Arc<GuestQrInnerState>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    let outlet_id = state.resolve_effective_outlet_id(q.get("o").map(String::as_str));
+    let outlet_id = state.resolve_effective_outlet_id(
+        q.get("o").or_else(|| q.get("outlet")).map(String::as_str),
+    );
     let store = match state.ipc.get_store_identity_settings(&outlet_id) {
         Ok(s) => s,
         Err(e) => return json_err(extract_http_status_code(&e), e),
@@ -606,10 +608,12 @@ async fn guest_html_handler(
         .unwrap_or(fiscal.ui_locale);
     let initial_table: String = q
         .get("t")
+        .or_else(|| q.get("table"))
         .map(|s| s.trim().chars().take(24).collect())
         .unwrap_or_default();
     let initial_token: String = q
         .get("s")
+        .or_else(|| q.get("token"))
         .map(|s| s.trim().chars().take(80).collect())
         .unwrap_or_default();
     let is_captive = q.get("captive").map(|v| v == "1").unwrap_or(false);
@@ -671,13 +675,17 @@ async fn guest_menu_handler(
     if !allowed {
         return json_err(StatusCode::TOO_MANY_REQUESTS, "HTTP 429 Too Many Requests".to_string());
     }
-    let outlet_id = state.resolve_effective_outlet_id(q.get("o").map(String::as_str));
+    let outlet_id = state.resolve_effective_outlet_id(
+        q.get("o").or_else(|| q.get("outlet")).map(String::as_str),
+    );
     let table_param: String = q
         .get("t")
+        .or_else(|| q.get("table"))
         .map(|s| s.trim().chars().take(24).collect())
         .unwrap_or_default();
     let token_param: String = q
         .get("s")
+        .or_else(|| q.get("token"))
         .map(|s| s.trim().chars().take(80).collect())
         .unwrap_or_default();
     let is_captive = q.get("captive").map(|v| v == "1").unwrap_or(false);
@@ -716,7 +724,9 @@ async fn guest_image_handler(
     let Some(decoded) = percent_decode_uri_component(&raw_filename) else {
         return json_err(StatusCode::BAD_REQUEST, "Invalid image path".to_string());
     };
-    let outlet_id = state.resolve_effective_outlet_id(q.get("o").map(String::as_str));
+    let outlet_id = state.resolve_effective_outlet_id(
+        q.get("o").or_else(|| q.get("outlet")).map(String::as_str),
+    );
     let qr_cfg = state.ipc.get_qr_ordering_config().unwrap_or_default();
     let brand_theme = normalize_guest_brand_theme_config(qr_cfg.brand_theme.as_ref());
     let is_brand_asset = brand_theme.logo_image_file.as_deref() == Some(decoded.as_str())
@@ -971,7 +981,9 @@ async fn guest_order_status_handler(
         return json_err(StatusCode::BAD_REQUEST, "Missing order id".to_string());
     }
     let token = q.get("token").map(|s| s.trim()).filter(|s| !s.is_empty());
-    let outlet_id = state.resolve_effective_outlet_id(q.get("o").map(String::as_str));
+    let outlet_id = state.resolve_effective_outlet_id(
+        q.get("o").or_else(|| q.get("outlet")).map(String::as_str),
+    );
     match state.ipc.get_guest_order_status_by_id(&outlet_id, order_id, token) {
         Ok(Some(order)) => Json(serde_json::json!({ "order": order })).into_response(),
         Ok(None) => json_err(StatusCode::NOT_FOUND, "Order not found".to_string()),
@@ -1000,13 +1012,17 @@ async fn guest_table_orders_handler(
     if !allowed {
         return json_err(StatusCode::TOO_MANY_REQUESTS, "HTTP 429 Too Many Requests".to_string());
     }
-    let outlet_id = state.resolve_effective_outlet_id(q.get("o").map(String::as_str));
+    let outlet_id = state.resolve_effective_outlet_id(
+        q.get("o").or_else(|| q.get("outlet")).map(String::as_str),
+    );
     let table_param: String = q
         .get("t")
+        .or_else(|| q.get("table"))
         .map(|s| s.trim().chars().take(24).collect())
         .unwrap_or_default();
     let token_param: String = q
         .get("s")
+        .or_else(|| q.get("token"))
         .map(|s| s.trim().chars().take(80).collect())
         .unwrap_or_default();
 

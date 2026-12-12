@@ -1596,8 +1596,8 @@ impl CoreEngine {
 
             let yard_station = spec
                 .map(|s| enum_to_string(&s.yard_station))
-                .filter(|s| !s.is_empty() && s != "NONE")
-                .unwrap_or_else(|| "YARD".to_string());
+                .filter(|s| !s.is_empty() && s != "NONE" && s != "YARD")
+                .unwrap_or_else(|| "YARD_MAIN".to_string());
 
             prepared_lines.push(PreparedDeliveryLine {
                 rem,
@@ -1643,8 +1643,15 @@ impl CoreEngine {
             let primary_station = prepared_lines
                 .first()
                 .map(|l| l.yard_station.as_str())
-                .unwrap_or("YARD");
+                .filter(|s| !s.is_empty() && *s != "NONE" && *s != "YARD")
+                .unwrap_or("YARD_MAIN");
+            let is_la = fiscal.country_code == rube_shared_contracts::currency::CountryCode::La;
             let ko_id = new_prefixed_id("KO-YARD");
+            let trip_queue_label = if is_la {
+                format!("{delivery_number} (ຖ້ຽວ #{trip_sequence})")
+            } else {
+                format!("{delivery_number} (เที่ยว #{trip_sequence})")
+            };
             db.execute(
                 "INSERT INTO kitchen_orders (id, sales_order_id, outlet_id, station, queue_number, status)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1653,7 +1660,7 @@ impl CoreEngine {
                     sales_order_id,
                     so_outlet_id,
                     primary_station,
-                    format!("{delivery_number} (เที่ยว #{trip_sequence})"),
+                    trip_queue_label,
                     ko_status,
                 ],
             )
@@ -1661,17 +1668,35 @@ impl CoreEngine {
 
             for pl in &prepared_lines {
                 let mut summary = pl.rem.item_name.clone();
-                if !pl.rem.variant_name.is_empty() && pl.rem.variant_name != "Standard" {
-                    summary.push_str(&format!(" ({})", pl.rem.variant_name));
+                let v_trim = pl.rem.variant_name.trim();
+                let is_default_variant = v_trim.is_empty()
+                    || v_trim.eq_ignore_ascii_case("standard")
+                    || v_trim.eq_ignore_ascii_case("default")
+                    || v_trim == "ปกติ"
+                    || v_trim == "ປົກກະຕິ";
+                if !is_default_variant {
+                    summary.push_str(&format!(" ({v_trim})"));
                 }
                 let mut mod_notes = Vec::new();
                 if !pl.rem.bin_location.is_empty() {
-                    mod_notes.push(format!("ช่อง {}", pl.rem.bin_location));
+                    if is_la {
+                        mod_notes.push(format!("ຊ່ອງ {}", pl.rem.bin_location));
+                    } else {
+                        mod_notes.push(format!("ช่อง {}", pl.rem.bin_location));
+                    }
                 }
                 if !pl.rem.cut_instructions.is_empty() {
-                    mod_notes.push(format!("ตัด: {}", pl.rem.cut_instructions));
+                    if is_la {
+                        mod_notes.push(format!("ຕັດ: {}", pl.rem.cut_instructions));
+                    } else {
+                        mod_notes.push(format!("ตัด: {}", pl.rem.cut_instructions));
+                    }
                 }
-                mod_notes.push(format!("หน่วย: {}", pl.rem.sold_uom_name));
+                if is_la {
+                    mod_notes.push(format!("ໜ່ວຍ: {}", pl.rem.sold_uom_name));
+                } else {
+                    mod_notes.push(format!("หน่วย: {}", pl.rem.sold_uom_name));
+                }
                 db.execute(
                     "INSERT INTO kitchen_order_items (
                        id, kitchen_order_id, sales_order_item_id, item_summary_text,
